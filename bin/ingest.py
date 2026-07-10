@@ -12,7 +12,7 @@ Per ogni file della cartella sorgente:
   - office (docx/pptx/xlsx e varianti)
                        -> sempre via Docling (unico backend che li supporta),
                           indipendentemente dal backend OCR configurato per la KB.
-  - audio/video        -> sempre via Docling ASR (Whisper MLX, nativo Apple Silicon),
+  - audio/video        -> sempre via Docling ASR (Whisper nativo, openai-whisper),
                           indipendentemente dal backend OCR configurato per la KB.
   - OpenDocument (odt/ods/odp e varianti)
                        -> non supportati da Docling: segnalati con istruzioni di
@@ -323,25 +323,44 @@ def ocr_docling(path: Path, g: dict) -> str:
     _looks_garbled), nel qual caso si forza l'OCR a piena pagina su tutto il
     documento.
 
-    OCR engine: ocrmac (Vision framework nativo Apple, via Neural Engine) invece
-    di EasyOCR — su M4 misurato ~3x più rapido a parità (o leggero miglioramento)
-    di qualità del testo riconosciuto, senza costo aggiuntivo di RAM/VRAM.
-    Accelerator espliciti su MPS per i modelli torch (layout, table structure).
+    OCR engine selezionato via DOCLING_PLATFORM (stesso global.env riusabile su
+    Mac e Linux):
+      mac   -> ocrmac (Vision framework Apple, Neural Engine), accelerator MPS.
+      linux -> EasyOCR (CPU, supporto reale multilingua incl. italiano),
+               accelerator forzato a CPU (nessuna GPU CUDA/MPS su questo host).
     Vedi https://docling-project.github.io/docling/ per i riferimenti.
     """
     py = g.get("DOCLING_PYTHON", "/Users/luca/.venv/bin/python")
+    platform = g.get("DOCLING_PLATFORM", "linux").strip().lower()
     langs = [l.strip() for l in g.get("DOCLING_LANG", "it,en").split(",") if l.strip()]
-    locales = [_LOCALE_MAP.get(l, l) for l in langs]
     timeout = int(g.get("DOCLING_TIMEOUT", "3600"))
 
     probe = _docling_probe_text(path, py, min(timeout, 120))
     force_full_page = _looks_garbled(probe)
 
+    if platform == "mac":
+        locales = [_LOCALE_MAP.get(l, l) for l in langs]
+        ocr_import = "OcrMacOptions"
+        ocr_ctor = (
+            "OcrMacOptions(\n"
+            f"    lang={locales!r}, recognition='accurate', force_full_page_ocr={force_full_page!r},\n"
+            ")"
+        )
+        accelerator_device = "MPS"
+    else:
+        ocr_import = "EasyOcrOptions"
+        ocr_ctor = (
+            "EasyOcrOptions(\n"
+            f"    lang={langs!r}, force_full_page_ocr={force_full_page!r},\n"
+            ")"
+        )
+        accelerator_device = "CPU"
+
     code = (
         "import sys\n"
         "from docling.datamodel.base_models import InputFormat\n"
         "from docling.datamodel.pipeline_options import (\n"
-        "    AcceleratorDevice, AcceleratorOptions, OcrMacOptions, PdfPipelineOptions,\n"
+        f"    AcceleratorDevice, AcceleratorOptions, {ocr_import}, PdfPipelineOptions,\n"
         "    TableFormerMode, TableStructureOptions,\n"
         ")\n"
         "from docling.document_converter import DocumentConverter, PdfFormatOption\n"
@@ -352,14 +371,12 @@ def ocr_docling(path: Path, g: dict) -> str:
         "opts.table_structure_options = TableStructureOptions(\n"
         "    do_cell_matching=True, mode=TableFormerMode.ACCURATE,\n"
         ")\n"
-        "opts.ocr_options = OcrMacOptions(\n"
-        f"    lang={locales!r}, recognition='accurate', force_full_page_ocr={force_full_page!r},\n"
-        ")\n"
+        f"opts.ocr_options = {ocr_ctor}\n"
         "opts.images_scale = 2.0\n"
         "opts.do_formula_enrichment = True\n"
         "opts.do_code_enrichment = True\n"
         "opts.accelerator_options = AcceleratorOptions(\n"
-        "    device=AcceleratorDevice.MPS, num_threads=8,\n"
+        f"    device=AcceleratorDevice.{accelerator_device}, num_threads=8,\n"
         ")\n"
         "\n"
         "converter = DocumentConverter(\n"
@@ -403,29 +420,35 @@ def ocr_docling_office(path: Path, g: dict) -> str:
 # ---------------------------------------------------------------- Docling: audio/video (ASR)
 
 def ocr_docling_audio(path: Path, g: dict) -> str:
-    """Audio/video via la pipeline ASR di Docling: trascrizione con Whisper in
-    variante MLX (nativa Apple Silicon, nessuna dipendenza da openai-whisper),
-    forzata esplicitamente — niente fallback silenzioso su whisper nativo se
-    mlx-whisper non fosse installato, per evitare di girare su CPU senza saperlo.
+    """Audio/video via la pipeline ASR di Docling: trascrizione con Whisper.
+    Variante selezionata via DOCLING_PLATFORM (stesso global.env riusabile su
+    Mac e Linux):
+      mac   -> WHISPER_TURBO_MLX (nativo Apple Silicon, richiede mlx-whisper).
+      linux -> WHISPER_TURBO (openai-whisper, CPU). Forzata esplicitamente:
+               niente fallback silenzioso su un altro backend se il modello
+               richiesto non fosse installato, per evitare di scoprirlo a metà
+               ingest.
     Richiede ffmpeg sul PATH (demuxing audio, anche dai container video).
     Lingua presa dal primo codice in DOCLING_LANG (stesso campo usato per l'OCR)."""
     if shutil.which("ffmpeg") is None:
         raise RuntimeError(
             "ffmpeg non trovato sul PATH: richiesto per l'OCR audio/video. "
-            "Installa con 'brew install ffmpeg'."
+            "Installa con 'brew install ffmpeg' (mac) o 'apt install ffmpeg' (linux)."
         )
     py = g.get("DOCLING_PYTHON", "/Users/luca/.venv/bin/python")
+    platform = g.get("DOCLING_PLATFORM", "linux").strip().lower()
     lang = next((l.strip() for l in g.get("DOCLING_LANG", "it,en").split(",") if l.strip()), "en")
     timeout = int(g.get("DOCLING_TIMEOUT", "3600"))
+    whisper_spec = "WHISPER_TURBO_MLX" if platform == "mac" else "WHISPER_TURBO"
     code = (
         "import sys\n"
-        "from docling.datamodel.asr_model_specs import WHISPER_TURBO_MLX\n"
+        f"from docling.datamodel.asr_model_specs import {whisper_spec}\n"
         "from docling.datamodel.base_models import InputFormat\n"
         "from docling.datamodel.pipeline_options import AsrPipelineOptions\n"
         "from docling.document_converter import AudioFormatOption, DocumentConverter\n"
         "from docling.pipeline.asr_pipeline import AsrPipeline\n"
         "\n"
-        f"asr_options = WHISPER_TURBO_MLX.model_copy(update={{'language': {lang!r}}})\n"
+        f"asr_options = {whisper_spec}.model_copy(update={{'language': {lang!r}}})\n"
         "opts = AsrPipelineOptions(asr_options=asr_options)\n"
         "converter = DocumentConverter(format_options={\n"
         "    InputFormat.AUDIO: AudioFormatOption(pipeline_cls=AsrPipeline, pipeline_options=opts)\n"
