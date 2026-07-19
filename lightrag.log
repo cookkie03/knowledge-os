@@ -1,0 +1,363 @@
+2026-07-19 12:46:36,307 - lightrag - INFO - Ollama LLM Options: {'num_ctx': 4096, 'num_predict': 2048}
+2026-07-19 12:46:36,307 - lightrag - INFO - Ollama Embedding Options: {'num_ctx': 8192}
+2026-07-19 12:46:36,368 - lightrag - INFO - Embedding config: binding=ollama model=qwen3-embedding:0.6b embedding_dim=1024 max_token_size=8192
+2026-07-19 12:46:36,368 - lightrag - INFO - Send embedding dimension: False by env var (dimensions=1024, has_param=True, binding=ollama)
+2026-07-19 12:46:36,368 - lightrag - INFO - Embedding max_token_size: 8192 (from ollama provider default)
+2026-07-19 12:46:36,368 - lightrag - INFO - Reranking is disabled
+2026-07-19 12:46:36,737 - lightrag - INFO - [] Loaded graph from /home/luca/SecondBrain/.lightrag/rag_storage/graph_chunk_entity_relation.graphml with 6 nodes, 5 edges
+2026-07-19 12:46:36,739 - lightrag - INFO - Role LLM Configuration (initialized):
+2026-07-19 12:46:36,740 - lightrag - INFO -  - extract: ollama/gemma4:e4b, host=http://localhost:11434, max_async=1, timeout=900
+2026-07-19 12:46:36,740 - lightrag - INFO -  - keyword: ollama/gemma4:e4b, host=http://localhost:11434, max_async=1, timeout=900
+2026-07-19 12:46:36,740 - lightrag - INFO -  - query: ollama/gemma4:e4b, host=http://localhost:11434, max_async=1, timeout=900
+2026-07-19 12:46:36,740 - lightrag - INFO -  - vlm: ollama/gemma4:e4b, host=http://localhost:11434, max_async=1, timeout=900
+2026-07-19 12:46:36,740 - lightrag - INFO - Role LLM Option:
+2026-07-19 12:46:36,740 - lightrag - INFO -  - extract: Ollama {'num_ctx': 4096, 'num_predict': 2048}
+2026-07-19 12:46:36,740 - lightrag - INFO -  - keyword: Ollama {'num_ctx': 4096, 'num_predict': 2048}
+2026-07-19 12:46:36,740 - lightrag - INFO -  - query: Ollama {'num_ctx': 4096, 'num_predict': 2048}
+2026-07-19 12:46:36,740 - lightrag - INFO -  - vlm: Ollama {'num_ctx': 4096, 'num_predict': 2048}
+2026-07-19 12:46:36,870 - lightrag - INFO - WebUI assets mounted at /webui
+2026-07-19 12:46:36,884 - uvicorn.error - INFO - Started server process [1728306]
+2026-07-19 12:46:36,884 - uvicorn.error - INFO - Waiting for application startup.
+2026-07-19 12:46:36,894 - lightrag - INFO - [] Process 1728306 KV load full_docs with 380 records
+2026-07-19 12:46:36,894 - lightrag - INFO - [] Process 1728306 KV load text_chunks with 1 records
+2026-07-19 12:46:36,894 - lightrag - INFO - [] Process 1728306 KV load full_entities with 1 records
+2026-07-19 12:46:36,895 - lightrag - INFO - [] Process 1728306 KV load full_relations with 1 records
+2026-07-19 12:46:36,895 - lightrag - INFO - [] Process 1728306 KV load entity_chunks with 6 records
+2026-07-19 12:46:36,895 - lightrag - INFO - [] Process 1728306 KV load relation_chunks with 5 records
+2026-07-19 12:46:36,895 - lightrag - INFO - [] Process 1728306 KV load llm_response_cache with 6 records
+2026-07-19 12:46:36,898 - lightrag - INFO - [] Process 1728306 doc status load doc_status with 385 records
+2026-07-19 12:46:36,899 - uvicorn.error - INFO - Application startup complete.
+2026-07-19 12:46:36,899 - uvicorn.error - ERROR - [Errno 98] error while attempting to bind on address ('127.0.0.1', 9623): address already in use
+2026-07-19 12:46:36,899 - uvicorn.error - INFO - Waiting for application shutdown.
+2026-07-19 12:46:36,900 - lightrag - INFO - Successfully finalized 12 storages
+2026-07-19 12:46:36,900 - uvicorn.error - INFO - Application shutdown complete.
+2026-07-19 12:46:43,509 - lightrag - INFO - Ollama LLM Options: {'num_ctx': 4096, 'num_predict': 2048}
+2026-07-19 12:46:43,509 - lightrag - INFO - Ollama Embedding Options: {'num_ctx': 8192}
+2026-07-19 12:46:43,568 - lightrag - INFO - Embedding config: binding=ollama model=qwen3-embedding:0.6b embedding_dim=1024 max_token_size=8192
+2026-07-19 12:46:43,568 - lightrag - INFO - Send embedding dimension: False by env var (dimensions=1024, has_param=True, binding=ollama)
+2026-07-19 12:46:43,568 - lightrag - INFO - Embedding max_token_size: 8192 (from ollama provider default)
+2026-07-19 12:46:43,568 - lightrag - INFO - Reranking is disabled
+2026-07-19 12:46:43,941 - lightrag - INFO - [] Loaded graph from /home/luca/SecondBrain/.lightrag/rag_storage/graph_chunk_entity_relation.graphml with 6 nodes, 5 edges
+2026-07-19 12:46:43,943 - lightrag - INFO - Role LLM Configuration (initialized):
+2026-07-19 12:46:43,943 - lightrag - INFO -  - extract: ollama/gemma4:e4b, host=http://localhost:11434, max_async=1, timeout=900
+2026-07-19 12:46:43,943 - lightrag - INFO -  - keyword: ollama/gemma4:e4b, host=http://localhost:11434, max_async=1, timeout=900
+2026-07-19 12:46:43,943 - lightrag - INFO -  - query: ollama/gemma4:e4b, host=http://localhost:11434, max_async=1, timeout=900
+2026-07-19 12:46:43,943 - lightrag - INFO -  - vlm: ollama/gemma4:e4b, host=http://localhost:11434, max_async=1, timeout=900
+2026-07-19 12:46:43,943 - lightrag - INFO - Role LLM Option:
+2026-07-19 12:46:43,943 - lightrag - INFO -  - extract: Ollama {'num_ctx': 4096, 'num_predict': 2048}
+2026-07-19 12:46:43,943 - lightrag - INFO -  - keyword: Ollama {'num_ctx': 4096, 'num_predict': 2048}
+2026-07-19 12:46:43,943 - lightrag - INFO -  - query: Ollama {'num_ctx': 4096, 'num_predict': 2048}
+2026-07-19 12:46:43,944 - lightrag - INFO -  - vlm: Ollama {'num_ctx': 4096, 'num_predict': 2048}
+2026-07-19 12:46:44,074 - lightrag - INFO - WebUI assets mounted at /webui
+2026-07-19 12:46:44,088 - uvicorn.error - INFO - Started server process [1728558]
+2026-07-19 12:46:44,088 - uvicorn.error - INFO - Waiting for application startup.
+2026-07-19 12:46:44,098 - lightrag - INFO - [] Process 1728558 KV load full_docs with 380 records
+2026-07-19 12:46:44,098 - lightrag - INFO - [] Process 1728558 KV load text_chunks with 1 records
+2026-07-19 12:46:44,098 - lightrag - INFO - [] Process 1728558 KV load full_entities with 1 records
+2026-07-19 12:46:44,098 - lightrag - INFO - [] Process 1728558 KV load full_relations with 1 records
+2026-07-19 12:46:44,099 - lightrag - INFO - [] Process 1728558 KV load entity_chunks with 6 records
+2026-07-19 12:46:44,099 - lightrag - INFO - [] Process 1728558 KV load relation_chunks with 5 records
+2026-07-19 12:46:44,099 - lightrag - INFO - [] Process 1728558 KV load llm_response_cache with 6 records
+2026-07-19 12:46:44,102 - lightrag - INFO - [] Process 1728558 doc status load doc_status with 385 records
+2026-07-19 12:46:44,102 - uvicorn.error - INFO - Application startup complete.
+2026-07-19 12:46:44,103 - uvicorn.error - ERROR - [Errno 98] error while attempting to bind on address ('127.0.0.1', 9623): address already in use
+2026-07-19 12:46:44,103 - uvicorn.error - INFO - Waiting for application shutdown.
+2026-07-19 12:46:44,104 - lightrag - INFO - Successfully finalized 12 storages
+2026-07-19 12:46:44,104 - uvicorn.error - INFO - Application shutdown complete.
+2026-07-19 12:46:50,745 - lightrag - INFO - Ollama LLM Options: {'num_ctx': 4096, 'num_predict': 2048}
+2026-07-19 12:46:50,745 - lightrag - INFO - Ollama Embedding Options: {'num_ctx': 8192}
+2026-07-19 12:46:50,804 - lightrag - INFO - Embedding config: binding=ollama model=qwen3-embedding:0.6b embedding_dim=1024 max_token_size=8192
+2026-07-19 12:46:50,804 - lightrag - INFO - Send embedding dimension: False by env var (dimensions=1024, has_param=True, binding=ollama)
+2026-07-19 12:46:50,804 - lightrag - INFO - Embedding max_token_size: 8192 (from ollama provider default)
+2026-07-19 12:46:50,804 - lightrag - INFO - Reranking is disabled
+2026-07-19 12:46:51,177 - lightrag - INFO - [] Loaded graph from /home/luca/SecondBrain/.lightrag/rag_storage/graph_chunk_entity_relation.graphml with 6 nodes, 5 edges
+2026-07-19 12:46:51,179 - lightrag - INFO - Role LLM Configuration (initialized):
+2026-07-19 12:46:51,179 - lightrag - INFO -  - extract: ollama/gemma4:e4b, host=http://localhost:11434, max_async=1, timeout=900
+2026-07-19 12:46:51,179 - lightrag - INFO -  - keyword: ollama/gemma4:e4b, host=http://localhost:11434, max_async=1, timeout=900
+2026-07-19 12:46:51,179 - lightrag - INFO -  - query: ollama/gemma4:e4b, host=http://localhost:11434, max_async=1, timeout=900
+2026-07-19 12:46:51,180 - lightrag - INFO -  - vlm: ollama/gemma4:e4b, host=http://localhost:11434, max_async=1, timeout=900
+2026-07-19 12:46:51,180 - lightrag - INFO - Role LLM Option:
+2026-07-19 12:46:51,180 - lightrag - INFO -  - extract: Ollama {'num_ctx': 4096, 'num_predict': 2048}
+2026-07-19 12:46:51,180 - lightrag - INFO -  - keyword: Ollama {'num_ctx': 4096, 'num_predict': 2048}
+2026-07-19 12:46:51,180 - lightrag - INFO -  - query: Ollama {'num_ctx': 4096, 'num_predict': 2048}
+2026-07-19 12:46:51,180 - lightrag - INFO -  - vlm: Ollama {'num_ctx': 4096, 'num_predict': 2048}
+2026-07-19 12:46:51,310 - lightrag - INFO - WebUI assets mounted at /webui
+2026-07-19 12:46:51,324 - uvicorn.error - INFO - Started server process [1728768]
+2026-07-19 12:46:51,324 - uvicorn.error - INFO - Waiting for application startup.
+2026-07-19 12:46:51,333 - lightrag - INFO - [] Process 1728768 KV load full_docs with 380 records
+2026-07-19 12:46:51,334 - lightrag - INFO - [] Process 1728768 KV load text_chunks with 1 records
+2026-07-19 12:46:51,334 - lightrag - INFO - [] Process 1728768 KV load full_entities with 1 records
+2026-07-19 12:46:51,334 - lightrag - INFO - [] Process 1728768 KV load full_relations with 1 records
+2026-07-19 12:46:51,334 - lightrag - INFO - [] Process 1728768 KV load entity_chunks with 6 records
+2026-07-19 12:46:51,334 - lightrag - INFO - [] Process 1728768 KV load relation_chunks with 5 records
+2026-07-19 12:46:51,335 - lightrag - INFO - [] Process 1728768 KV load llm_response_cache with 6 records
+2026-07-19 12:46:51,338 - lightrag - INFO - [] Process 1728768 doc status load doc_status with 385 records
+2026-07-19 12:46:51,338 - uvicorn.error - INFO - Application startup complete.
+2026-07-19 12:46:51,339 - uvicorn.error - ERROR - [Errno 98] error while attempting to bind on address ('127.0.0.1', 9623): address already in use
+2026-07-19 12:46:51,339 - uvicorn.error - INFO - Waiting for application shutdown.
+2026-07-19 12:46:51,339 - lightrag - INFO - Successfully finalized 12 storages
+2026-07-19 12:46:51,339 - uvicorn.error - INFO - Application shutdown complete.
+2026-07-19 12:46:57,984 - lightrag - INFO - Ollama LLM Options: {'num_ctx': 4096, 'num_predict': 2048}
+2026-07-19 12:46:57,984 - lightrag - INFO - Ollama Embedding Options: {'num_ctx': 8192}
+2026-07-19 12:46:58,043 - lightrag - INFO - Embedding config: binding=ollama model=qwen3-embedding:0.6b embedding_dim=1024 max_token_size=8192
+2026-07-19 12:46:58,043 - lightrag - INFO - Send embedding dimension: False by env var (dimensions=1024, has_param=True, binding=ollama)
+2026-07-19 12:46:58,043 - lightrag - INFO - Embedding max_token_size: 8192 (from ollama provider default)
+2026-07-19 12:46:58,044 - lightrag - INFO - Reranking is disabled
+2026-07-19 12:46:58,411 - lightrag - INFO - [] Loaded graph from /home/luca/SecondBrain/.lightrag/rag_storage/graph_chunk_entity_relation.graphml with 6 nodes, 5 edges
+2026-07-19 12:46:58,414 - lightrag - INFO - Role LLM Configuration (initialized):
+2026-07-19 12:46:58,414 - lightrag - INFO -  - extract: ollama/gemma4:e4b, host=http://localhost:11434, max_async=1, timeout=900
+2026-07-19 12:46:58,414 - lightrag - INFO -  - keyword: ollama/gemma4:e4b, host=http://localhost:11434, max_async=1, timeout=900
+2026-07-19 12:46:58,414 - lightrag - INFO -  - query: ollama/gemma4:e4b, host=http://localhost:11434, max_async=1, timeout=900
+2026-07-19 12:46:58,414 - lightrag - INFO -  - vlm: ollama/gemma4:e4b, host=http://localhost:11434, max_async=1, timeout=900
+2026-07-19 12:46:58,414 - lightrag - INFO - Role LLM Option:
+2026-07-19 12:46:58,414 - lightrag - INFO -  - extract: Ollama {'num_ctx': 4096, 'num_predict': 2048}
+2026-07-19 12:46:58,414 - lightrag - INFO -  - keyword: Ollama {'num_ctx': 4096, 'num_predict': 2048}
+2026-07-19 12:46:58,414 - lightrag - INFO -  - query: Ollama {'num_ctx': 4096, 'num_predict': 2048}
+2026-07-19 12:46:58,414 - lightrag - INFO -  - vlm: Ollama {'num_ctx': 4096, 'num_predict': 2048}
+2026-07-19 12:46:58,544 - lightrag - INFO - WebUI assets mounted at /webui
+2026-07-19 12:46:58,558 - uvicorn.error - INFO - Started server process [1728826]
+2026-07-19 12:46:58,558 - uvicorn.error - INFO - Waiting for application startup.
+2026-07-19 12:46:58,568 - lightrag - INFO - [] Process 1728826 KV load full_docs with 380 records
+2026-07-19 12:46:58,568 - lightrag - INFO - [] Process 1728826 KV load text_chunks with 1 records
+2026-07-19 12:46:58,568 - lightrag - INFO - [] Process 1728826 KV load full_entities with 1 records
+2026-07-19 12:46:58,569 - lightrag - INFO - [] Process 1728826 KV load full_relations with 1 records
+2026-07-19 12:46:58,569 - lightrag - INFO - [] Process 1728826 KV load entity_chunks with 6 records
+2026-07-19 12:46:58,569 - lightrag - INFO - [] Process 1728826 KV load relation_chunks with 5 records
+2026-07-19 12:46:58,569 - lightrag - INFO - [] Process 1728826 KV load llm_response_cache with 6 records
+2026-07-19 12:46:58,572 - lightrag - INFO - [] Process 1728826 doc status load doc_status with 385 records
+2026-07-19 12:46:58,573 - uvicorn.error - INFO - Application startup complete.
+2026-07-19 12:46:58,573 - uvicorn.error - ERROR - [Errno 98] error while attempting to bind on address ('127.0.0.1', 9623): address already in use
+2026-07-19 12:46:58,574 - uvicorn.error - INFO - Waiting for application shutdown.
+2026-07-19 12:46:58,574 - lightrag - INFO - Successfully finalized 12 storages
+2026-07-19 12:46:58,574 - uvicorn.error - INFO - Application shutdown complete.
+2026-07-19 12:47:05,266 - lightrag - INFO - Ollama LLM Options: {'num_ctx': 4096, 'num_predict': 2048}
+2026-07-19 12:47:05,266 - lightrag - INFO - Ollama Embedding Options: {'num_ctx': 8192}
+2026-07-19 12:47:05,326 - lightrag - INFO - Embedding config: binding=ollama model=qwen3-embedding:0.6b embedding_dim=1024 max_token_size=8192
+2026-07-19 12:47:05,326 - lightrag - INFO - Send embedding dimension: False by env var (dimensions=1024, has_param=True, binding=ollama)
+2026-07-19 12:47:05,326 - lightrag - INFO - Embedding max_token_size: 8192 (from ollama provider default)
+2026-07-19 12:47:05,326 - lightrag - INFO - Reranking is disabled
+2026-07-19 12:47:05,694 - lightrag - INFO - [] Loaded graph from /home/luca/SecondBrain/.lightrag/rag_storage/graph_chunk_entity_relation.graphml with 6 nodes, 5 edges
+2026-07-19 12:47:05,696 - lightrag - INFO - Role LLM Configuration (initialized):
+2026-07-19 12:47:05,696 - lightrag - INFO -  - extract: ollama/gemma4:e4b, host=http://localhost:11434, max_async=1, timeout=900
+2026-07-19 12:47:05,696 - lightrag - INFO -  - keyword: ollama/gemma4:e4b, host=http://localhost:11434, max_async=1, timeout=900
+2026-07-19 12:47:05,696 - lightrag - INFO -  - query: ollama/gemma4:e4b, host=http://localhost:11434, max_async=1, timeout=900
+2026-07-19 12:47:05,696 - lightrag - INFO -  - vlm: ollama/gemma4:e4b, host=http://localhost:11434, max_async=1, timeout=900
+2026-07-19 12:47:05,696 - lightrag - INFO - Role LLM Option:
+2026-07-19 12:47:05,696 - lightrag - INFO -  - extract: Ollama {'num_ctx': 4096, 'num_predict': 2048}
+2026-07-19 12:47:05,696 - lightrag - INFO -  - keyword: Ollama {'num_ctx': 4096, 'num_predict': 2048}
+2026-07-19 12:47:05,697 - lightrag - INFO -  - query: Ollama {'num_ctx': 4096, 'num_predict': 2048}
+2026-07-19 12:47:05,697 - lightrag - INFO -  - vlm: Ollama {'num_ctx': 4096, 'num_predict': 2048}
+2026-07-19 12:47:05,827 - lightrag - INFO - WebUI assets mounted at /webui
+2026-07-19 12:47:05,841 - uvicorn.error - INFO - Started server process [1729036]
+2026-07-19 12:47:05,841 - uvicorn.error - INFO - Waiting for application startup.
+2026-07-19 12:47:05,851 - lightrag - INFO - [] Process 1729036 KV load full_docs with 380 records
+2026-07-19 12:47:05,851 - lightrag - INFO - [] Process 1729036 KV load text_chunks with 1 records
+2026-07-19 12:47:05,851 - lightrag - INFO - [] Process 1729036 KV load full_entities with 1 records
+2026-07-19 12:47:05,852 - lightrag - INFO - [] Process 1729036 KV load full_relations with 1 records
+2026-07-19 12:47:05,852 - lightrag - INFO - [] Process 1729036 KV load entity_chunks with 6 records
+2026-07-19 12:47:05,852 - lightrag - INFO - [] Process 1729036 KV load relation_chunks with 5 records
+2026-07-19 12:47:05,852 - lightrag - INFO - [] Process 1729036 KV load llm_response_cache with 6 records
+2026-07-19 12:47:05,855 - lightrag - INFO - [] Process 1729036 doc status load doc_status with 385 records
+2026-07-19 12:47:05,856 - uvicorn.error - INFO - Application startup complete.
+2026-07-19 12:47:05,857 - uvicorn.error - ERROR - [Errno 98] error while attempting to bind on address ('127.0.0.1', 9623): address already in use
+2026-07-19 12:47:05,857 - uvicorn.error - INFO - Waiting for application shutdown.
+2026-07-19 12:47:05,857 - lightrag - INFO - Successfully finalized 12 storages
+2026-07-19 12:47:05,857 - uvicorn.error - INFO - Application shutdown complete.
+2026-07-19 12:47:12,501 - lightrag - INFO - Ollama LLM Options: {'num_ctx': 4096, 'num_predict': 2048}
+2026-07-19 12:47:12,501 - lightrag - INFO - Ollama Embedding Options: {'num_ctx': 8192}
+2026-07-19 12:47:12,560 - lightrag - INFO - Embedding config: binding=ollama model=qwen3-embedding:0.6b embedding_dim=1024 max_token_size=8192
+2026-07-19 12:47:12,560 - lightrag - INFO - Send embedding dimension: False by env var (dimensions=1024, has_param=True, binding=ollama)
+2026-07-19 12:47:12,560 - lightrag - INFO - Embedding max_token_size: 8192 (from ollama provider default)
+2026-07-19 12:47:12,560 - lightrag - INFO - Reranking is disabled
+2026-07-19 12:47:12,929 - lightrag - INFO - [] Loaded graph from /home/luca/SecondBrain/.lightrag/rag_storage/graph_chunk_entity_relation.graphml with 6 nodes, 5 edges
+2026-07-19 12:47:12,931 - lightrag - INFO - Role LLM Configuration (initialized):
+2026-07-19 12:47:12,931 - lightrag - INFO -  - extract: ollama/gemma4:e4b, host=http://localhost:11434, max_async=1, timeout=900
+2026-07-19 12:47:12,931 - lightrag - INFO -  - keyword: ollama/gemma4:e4b, host=http://localhost:11434, max_async=1, timeout=900
+2026-07-19 12:47:12,931 - lightrag - INFO -  - query: ollama/gemma4:e4b, host=http://localhost:11434, max_async=1, timeout=900
+2026-07-19 12:47:12,931 - lightrag - INFO -  - vlm: ollama/gemma4:e4b, host=http://localhost:11434, max_async=1, timeout=900
+2026-07-19 12:47:12,931 - lightrag - INFO - Role LLM Option:
+2026-07-19 12:47:12,931 - lightrag - INFO -  - extract: Ollama {'num_ctx': 4096, 'num_predict': 2048}
+2026-07-19 12:47:12,931 - lightrag - INFO -  - keyword: Ollama {'num_ctx': 4096, 'num_predict': 2048}
+2026-07-19 12:47:12,931 - lightrag - INFO -  - query: Ollama {'num_ctx': 4096, 'num_predict': 2048}
+2026-07-19 12:47:12,931 - lightrag - INFO -  - vlm: Ollama {'num_ctx': 4096, 'num_predict': 2048}
+2026-07-19 12:47:13,062 - lightrag - INFO - WebUI assets mounted at /webui
+2026-07-19 12:47:13,076 - uvicorn.error - INFO - Started server process [1729274]
+2026-07-19 12:47:13,076 - uvicorn.error - INFO - Waiting for application startup.
+2026-07-19 12:47:13,085 - lightrag - INFO - [] Process 1729274 KV load full_docs with 380 records
+2026-07-19 12:47:13,086 - lightrag - INFO - [] Process 1729274 KV load text_chunks with 1 records
+2026-07-19 12:47:13,086 - lightrag - INFO - [] Process 1729274 KV load full_entities with 1 records
+2026-07-19 12:47:13,086 - lightrag - INFO - [] Process 1729274 KV load full_relations with 1 records
+2026-07-19 12:47:13,086 - lightrag - INFO - [] Process 1729274 KV load entity_chunks with 6 records
+2026-07-19 12:47:13,086 - lightrag - INFO - [] Process 1729274 KV load relation_chunks with 5 records
+2026-07-19 12:47:13,087 - lightrag - INFO - [] Process 1729274 KV load llm_response_cache with 6 records
+2026-07-19 12:47:13,090 - lightrag - INFO - [] Process 1729274 doc status load doc_status with 385 records
+2026-07-19 12:47:13,090 - uvicorn.error - INFO - Application startup complete.
+2026-07-19 12:47:13,091 - uvicorn.error - ERROR - [Errno 98] error while attempting to bind on address ('127.0.0.1', 9623): address already in use
+2026-07-19 12:47:13,091 - uvicorn.error - INFO - Waiting for application shutdown.
+2026-07-19 12:47:13,091 - lightrag - INFO - Successfully finalized 12 storages
+2026-07-19 12:47:13,091 - uvicorn.error - INFO - Application shutdown complete.
+2026-07-19 12:47:19,749 - lightrag - INFO - Ollama LLM Options: {'num_ctx': 4096, 'num_predict': 2048}
+2026-07-19 12:47:19,749 - lightrag - INFO - Ollama Embedding Options: {'num_ctx': 8192}
+2026-07-19 12:47:19,808 - lightrag - INFO - Embedding config: binding=ollama model=qwen3-embedding:0.6b embedding_dim=1024 max_token_size=8192
+2026-07-19 12:47:19,808 - lightrag - INFO - Send embedding dimension: False by env var (dimensions=1024, has_param=True, binding=ollama)
+2026-07-19 12:47:19,808 - lightrag - INFO - Embedding max_token_size: 8192 (from ollama provider default)
+2026-07-19 12:47:19,808 - lightrag - INFO - Reranking is disabled
+2026-07-19 12:47:20,188 - lightrag - INFO - [] Loaded graph from /home/luca/SecondBrain/.lightrag/rag_storage/graph_chunk_entity_relation.graphml with 6 nodes, 5 edges
+2026-07-19 12:47:20,190 - lightrag - INFO - Role LLM Configuration (initialized):
+2026-07-19 12:47:20,190 - lightrag - INFO -  - extract: ollama/gemma4:e4b, host=http://localhost:11434, max_async=1, timeout=900
+2026-07-19 12:47:20,190 - lightrag - INFO -  - keyword: ollama/gemma4:e4b, host=http://localhost:11434, max_async=1, timeout=900
+2026-07-19 12:47:20,190 - lightrag - INFO -  - query: ollama/gemma4:e4b, host=http://localhost:11434, max_async=1, timeout=900
+2026-07-19 12:47:20,190 - lightrag - INFO -  - vlm: ollama/gemma4:e4b, host=http://localhost:11434, max_async=1, timeout=900
+2026-07-19 12:47:20,190 - lightrag - INFO - Role LLM Option:
+2026-07-19 12:47:20,190 - lightrag - INFO -  - extract: Ollama {'num_ctx': 4096, 'num_predict': 2048}
+2026-07-19 12:47:20,190 - lightrag - INFO -  - keyword: Ollama {'num_ctx': 4096, 'num_predict': 2048}
+2026-07-19 12:47:20,190 - lightrag - INFO -  - query: Ollama {'num_ctx': 4096, 'num_predict': 2048}
+2026-07-19 12:47:20,191 - lightrag - INFO -  - vlm: Ollama {'num_ctx': 4096, 'num_predict': 2048}
+2026-07-19 12:47:20,321 - lightrag - INFO - WebUI assets mounted at /webui
+2026-07-19 12:47:20,335 - uvicorn.error - INFO - Started server process [1729356]
+2026-07-19 12:47:20,335 - uvicorn.error - INFO - Waiting for application startup.
+2026-07-19 12:47:20,345 - lightrag - INFO - [] Process 1729356 KV load full_docs with 380 records
+2026-07-19 12:47:20,346 - lightrag - INFO - [] Process 1729356 KV load text_chunks with 1 records
+2026-07-19 12:47:20,346 - lightrag - INFO - [] Process 1729356 KV load full_entities with 1 records
+2026-07-19 12:47:20,346 - lightrag - INFO - [] Process 1729356 KV load full_relations with 1 records
+2026-07-19 12:47:20,346 - lightrag - INFO - [] Process 1729356 KV load entity_chunks with 6 records
+2026-07-19 12:47:20,346 - lightrag - INFO - [] Process 1729356 KV load relation_chunks with 5 records
+2026-07-19 12:47:20,347 - lightrag - INFO - [] Process 1729356 KV load llm_response_cache with 6 records
+2026-07-19 12:47:20,350 - lightrag - INFO - [] Process 1729356 doc status load doc_status with 385 records
+2026-07-19 12:47:20,350 - uvicorn.error - INFO - Application startup complete.
+2026-07-19 12:47:20,351 - uvicorn.error - ERROR - [Errno 98] error while attempting to bind on address ('127.0.0.1', 9623): address already in use
+2026-07-19 12:47:20,351 - uvicorn.error - INFO - Waiting for application shutdown.
+2026-07-19 12:47:20,351 - lightrag - INFO - Successfully finalized 12 storages
+2026-07-19 12:47:20,351 - uvicorn.error - INFO - Application shutdown complete.
+2026-07-19 12:47:26,989 - lightrag - INFO - Ollama LLM Options: {'num_ctx': 4096, 'num_predict': 2048}
+2026-07-19 12:47:26,989 - lightrag - INFO - Ollama Embedding Options: {'num_ctx': 8192}
+2026-07-19 12:47:27,048 - lightrag - INFO - Embedding config: binding=ollama model=qwen3-embedding:0.6b embedding_dim=1024 max_token_size=8192
+2026-07-19 12:47:27,048 - lightrag - INFO - Send embedding dimension: False by env var (dimensions=1024, has_param=True, binding=ollama)
+2026-07-19 12:47:27,048 - lightrag - INFO - Embedding max_token_size: 8192 (from ollama provider default)
+2026-07-19 12:47:27,048 - lightrag - INFO - Reranking is disabled
+2026-07-19 12:47:27,418 - lightrag - INFO - [] Loaded graph from /home/luca/SecondBrain/.lightrag/rag_storage/graph_chunk_entity_relation.graphml with 6 nodes, 5 edges
+2026-07-19 12:47:27,420 - lightrag - INFO - Role LLM Configuration (initialized):
+2026-07-19 12:47:27,420 - lightrag - INFO -  - extract: ollama/gemma4:e4b, host=http://localhost:11434, max_async=1, timeout=900
+2026-07-19 12:47:27,420 - lightrag - INFO -  - keyword: ollama/gemma4:e4b, host=http://localhost:11434, max_async=1, timeout=900
+2026-07-19 12:47:27,420 - lightrag - INFO -  - query: ollama/gemma4:e4b, host=http://localhost:11434, max_async=1, timeout=900
+2026-07-19 12:47:27,421 - lightrag - INFO -  - vlm: ollama/gemma4:e4b, host=http://localhost:11434, max_async=1, timeout=900
+2026-07-19 12:47:27,421 - lightrag - INFO - Role LLM Option:
+2026-07-19 12:47:27,421 - lightrag - INFO -  - extract: Ollama {'num_ctx': 4096, 'num_predict': 2048}
+2026-07-19 12:47:27,421 - lightrag - INFO -  - keyword: Ollama {'num_ctx': 4096, 'num_predict': 2048}
+2026-07-19 12:47:27,421 - lightrag - INFO -  - query: Ollama {'num_ctx': 4096, 'num_predict': 2048}
+2026-07-19 12:47:27,421 - lightrag - INFO -  - vlm: Ollama {'num_ctx': 4096, 'num_predict': 2048}
+2026-07-19 12:47:27,552 - lightrag - INFO - WebUI assets mounted at /webui
+2026-07-19 12:47:27,566 - uvicorn.error - INFO - Started server process [1729574]
+2026-07-19 12:47:27,566 - uvicorn.error - INFO - Waiting for application startup.
+2026-07-19 12:47:27,576 - lightrag - INFO - [] Process 1729574 KV load full_docs with 380 records
+2026-07-19 12:47:27,577 - lightrag - INFO - [] Process 1729574 KV load text_chunks with 1 records
+2026-07-19 12:47:27,577 - lightrag - INFO - [] Process 1729574 KV load full_entities with 1 records
+2026-07-19 12:47:27,577 - lightrag - INFO - [] Process 1729574 KV load full_relations with 1 records
+2026-07-19 12:47:27,577 - lightrag - INFO - [] Process 1729574 KV load entity_chunks with 6 records
+2026-07-19 12:47:27,577 - lightrag - INFO - [] Process 1729574 KV load relation_chunks with 5 records
+2026-07-19 12:47:27,578 - lightrag - INFO - [] Process 1729574 KV load llm_response_cache with 6 records
+2026-07-19 12:47:27,581 - lightrag - INFO - [] Process 1729574 doc status load doc_status with 385 records
+2026-07-19 12:47:27,581 - uvicorn.error - INFO - Application startup complete.
+2026-07-19 12:47:27,582 - uvicorn.error - ERROR - [Errno 98] error while attempting to bind on address ('127.0.0.1', 9623): address already in use
+2026-07-19 12:47:27,582 - uvicorn.error - INFO - Waiting for application shutdown.
+2026-07-19 12:47:27,582 - lightrag - INFO - Successfully finalized 12 storages
+2026-07-19 12:47:27,582 - uvicorn.error - INFO - Application shutdown complete.
+2026-07-19 12:47:34,275 - lightrag - INFO - Ollama LLM Options: {'num_ctx': 4096, 'num_predict': 2048}
+2026-07-19 12:47:34,275 - lightrag - INFO - Ollama Embedding Options: {'num_ctx': 8192}
+2026-07-19 12:47:34,334 - lightrag - INFO - Embedding config: binding=ollama model=qwen3-embedding:0.6b embedding_dim=1024 max_token_size=8192
+2026-07-19 12:47:34,334 - lightrag - INFO - Send embedding dimension: False by env var (dimensions=1024, has_param=True, binding=ollama)
+2026-07-19 12:47:34,334 - lightrag - INFO - Embedding max_token_size: 8192 (from ollama provider default)
+2026-07-19 12:47:34,334 - lightrag - INFO - Reranking is disabled
+2026-07-19 12:47:34,701 - lightrag - INFO - [] Loaded graph from /home/luca/SecondBrain/.lightrag/rag_storage/graph_chunk_entity_relation.graphml with 6 nodes, 5 edges
+2026-07-19 12:47:34,703 - lightrag - INFO - Role LLM Configuration (initialized):
+2026-07-19 12:47:34,703 - lightrag - INFO -  - extract: ollama/gemma4:e4b, host=http://localhost:11434, max_async=1, timeout=900
+2026-07-19 12:47:34,704 - lightrag - INFO -  - keyword: ollama/gemma4:e4b, host=http://localhost:11434, max_async=1, timeout=900
+2026-07-19 12:47:34,704 - lightrag - INFO -  - query: ollama/gemma4:e4b, host=http://localhost:11434, max_async=1, timeout=900
+2026-07-19 12:47:34,704 - lightrag - INFO -  - vlm: ollama/gemma4:e4b, host=http://localhost:11434, max_async=1, timeout=900
+2026-07-19 12:47:34,704 - lightrag - INFO - Role LLM Option:
+2026-07-19 12:47:34,704 - lightrag - INFO -  - extract: Ollama {'num_ctx': 4096, 'num_predict': 2048}
+2026-07-19 12:47:34,704 - lightrag - INFO -  - keyword: Ollama {'num_ctx': 4096, 'num_predict': 2048}
+2026-07-19 12:47:34,704 - lightrag - INFO -  - query: Ollama {'num_ctx': 4096, 'num_predict': 2048}
+2026-07-19 12:47:34,704 - lightrag - INFO -  - vlm: Ollama {'num_ctx': 4096, 'num_predict': 2048}
+2026-07-19 12:47:34,834 - lightrag - INFO - WebUI assets mounted at /webui
+2026-07-19 12:47:34,848 - uvicorn.error - INFO - Started server process [1729663]
+2026-07-19 12:47:34,848 - uvicorn.error - INFO - Waiting for application startup.
+2026-07-19 12:47:34,858 - lightrag - INFO - [] Process 1729663 KV load full_docs with 380 records
+2026-07-19 12:47:34,858 - lightrag - INFO - [] Process 1729663 KV load text_chunks with 1 records
+2026-07-19 12:47:34,858 - lightrag - INFO - [] Process 1729663 KV load full_entities with 1 records
+2026-07-19 12:47:34,858 - lightrag - INFO - [] Process 1729663 KV load full_relations with 1 records
+2026-07-19 12:47:34,858 - lightrag - INFO - [] Process 1729663 KV load entity_chunks with 6 records
+2026-07-19 12:47:34,859 - lightrag - INFO - [] Process 1729663 KV load relation_chunks with 5 records
+2026-07-19 12:47:34,859 - lightrag - INFO - [] Process 1729663 KV load llm_response_cache with 6 records
+2026-07-19 12:47:34,862 - lightrag - INFO - [] Process 1729663 doc status load doc_status with 385 records
+2026-07-19 12:47:34,863 - uvicorn.error - INFO - Application startup complete.
+2026-07-19 12:47:34,863 - uvicorn.error - ERROR - [Errno 98] error while attempting to bind on address ('127.0.0.1', 9623): address already in use
+2026-07-19 12:47:34,863 - uvicorn.error - INFO - Waiting for application shutdown.
+2026-07-19 12:47:34,864 - lightrag - INFO - Successfully finalized 12 storages
+2026-07-19 12:47:34,864 - uvicorn.error - INFO - Application shutdown complete.
+2026-07-19 12:47:41,478 - lightrag - INFO - Ollama LLM Options: {'num_ctx': 4096, 'num_predict': 2048}
+2026-07-19 12:47:41,478 - lightrag - INFO - Ollama Embedding Options: {'num_ctx': 8192}
+2026-07-19 12:47:41,537 - lightrag - INFO - Embedding config: binding=ollama model=qwen3-embedding:0.6b embedding_dim=1024 max_token_size=8192
+2026-07-19 12:47:41,537 - lightrag - INFO - Send embedding dimension: False by env var (dimensions=1024, has_param=True, binding=ollama)
+2026-07-19 12:47:41,537 - lightrag - INFO - Embedding max_token_size: 8192 (from ollama provider default)
+2026-07-19 12:47:41,537 - lightrag - INFO - Reranking is disabled
+2026-07-19 12:47:41,906 - lightrag - INFO - [] Loaded graph from /home/luca/SecondBrain/.lightrag/rag_storage/graph_chunk_entity_relation.graphml with 6 nodes, 5 edges
+2026-07-19 12:47:41,908 - lightrag - INFO - Role LLM Configuration (initialized):
+2026-07-19 12:47:41,908 - lightrag - INFO -  - extract: ollama/gemma4:e4b, host=http://localhost:11434, max_async=1, timeout=900
+2026-07-19 12:47:41,908 - lightrag - INFO -  - keyword: ollama/gemma4:e4b, host=http://localhost:11434, max_async=1, timeout=900
+2026-07-19 12:47:41,908 - lightrag - INFO -  - query: ollama/gemma4:e4b, host=http://localhost:11434, max_async=1, timeout=900
+2026-07-19 12:47:41,908 - lightrag - INFO -  - vlm: ollama/gemma4:e4b, host=http://localhost:11434, max_async=1, timeout=900
+2026-07-19 12:47:41,908 - lightrag - INFO - Role LLM Option:
+2026-07-19 12:47:41,908 - lightrag - INFO -  - extract: Ollama {'num_ctx': 4096, 'num_predict': 2048}
+2026-07-19 12:47:41,908 - lightrag - INFO -  - keyword: Ollama {'num_ctx': 4096, 'num_predict': 2048}
+2026-07-19 12:47:41,908 - lightrag - INFO -  - query: Ollama {'num_ctx': 4096, 'num_predict': 2048}
+2026-07-19 12:47:41,908 - lightrag - INFO -  - vlm: Ollama {'num_ctx': 4096, 'num_predict': 2048}
+2026-07-19 12:47:42,039 - lightrag - INFO - WebUI assets mounted at /webui
+2026-07-19 12:47:42,053 - uvicorn.error - INFO - Started server process [1729809]
+2026-07-19 12:47:42,053 - uvicorn.error - INFO - Waiting for application startup.
+2026-07-19 12:47:42,063 - lightrag - INFO - [] Process 1729809 KV load full_docs with 380 records
+2026-07-19 12:47:42,063 - lightrag - INFO - [] Process 1729809 KV load text_chunks with 1 records
+2026-07-19 12:47:42,063 - lightrag - INFO - [] Process 1729809 KV load full_entities with 1 records
+2026-07-19 12:47:42,063 - lightrag - INFO - [] Process 1729809 KV load full_relations with 1 records
+2026-07-19 12:47:42,064 - lightrag - INFO - [] Process 1729809 KV load entity_chunks with 6 records
+2026-07-19 12:47:42,064 - lightrag - INFO - [] Process 1729809 KV load relation_chunks with 5 records
+2026-07-19 12:47:42,064 - lightrag - INFO - [] Process 1729809 KV load llm_response_cache with 6 records
+2026-07-19 12:47:42,067 - lightrag - INFO - [] Process 1729809 doc status load doc_status with 385 records
+2026-07-19 12:47:42,068 - uvicorn.error - INFO - Application startup complete.
+2026-07-19 12:47:42,068 - uvicorn.error - ERROR - [Errno 98] error while attempting to bind on address ('127.0.0.1', 9623): address already in use
+2026-07-19 12:47:42,068 - uvicorn.error - INFO - Waiting for application shutdown.
+2026-07-19 12:47:42,069 - lightrag - INFO - Successfully finalized 12 storages
+2026-07-19 12:47:42,069 - uvicorn.error - INFO - Application shutdown complete.
+2026-07-19 12:47:48,727 - lightrag - INFO - Ollama LLM Options: {'num_ctx': 4096, 'num_predict': 2048}
+2026-07-19 12:47:48,727 - lightrag - INFO - Ollama Embedding Options: {'num_ctx': 8192}
+2026-07-19 12:47:48,786 - lightrag - INFO - Embedding config: binding=ollama model=qwen3-embedding:0.6b embedding_dim=1024 max_token_size=8192
+2026-07-19 12:47:48,786 - lightrag - INFO - Send embedding dimension: False by env var (dimensions=1024, has_param=True, binding=ollama)
+2026-07-19 12:47:48,786 - lightrag - INFO - Embedding max_token_size: 8192 (from ollama provider default)
+2026-07-19 12:47:48,786 - lightrag - INFO - Reranking is disabled
+2026-07-19 12:47:49,150 - lightrag - INFO - [] Loaded graph from /home/luca/SecondBrain/.lightrag/rag_storage/graph_chunk_entity_relation.graphml with 6 nodes, 5 edges
+2026-07-19 12:47:49,152 - lightrag - INFO - Role LLM Configuration (initialized):
+2026-07-19 12:47:49,152 - lightrag - INFO -  - extract: ollama/gemma4:e4b, host=http://localhost:11434, max_async=1, timeout=900
+2026-07-19 12:47:49,152 - lightrag - INFO -  - keyword: ollama/gemma4:e4b, host=http://localhost:11434, max_async=1, timeout=900
+2026-07-19 12:47:49,152 - lightrag - INFO -  - query: ollama/gemma4:e4b, host=http://localhost:11434, max_async=1, timeout=900
+2026-07-19 12:47:49,152 - lightrag - INFO -  - vlm: ollama/gemma4:e4b, host=http://localhost:11434, max_async=1, timeout=900
+2026-07-19 12:47:49,152 - lightrag - INFO - Role LLM Option:
+2026-07-19 12:47:49,152 - lightrag - INFO -  - extract: Ollama {'num_ctx': 4096, 'num_predict': 2048}
+2026-07-19 12:47:49,153 - lightrag - INFO -  - keyword: Ollama {'num_ctx': 4096, 'num_predict': 2048}
+2026-07-19 12:47:49,153 - lightrag - INFO -  - query: Ollama {'num_ctx': 4096, 'num_predict': 2048}
+2026-07-19 12:47:49,153 - lightrag - INFO -  - vlm: Ollama {'num_ctx': 4096, 'num_predict': 2048}
+2026-07-19 12:47:49,282 - lightrag - INFO - WebUI assets mounted at /webui
+2026-07-19 12:47:49,296 - uvicorn.error - INFO - Started server process [1729890]
+2026-07-19 12:47:49,296 - uvicorn.error - INFO - Waiting for application startup.
+2026-07-19 12:47:49,306 - lightrag - INFO - [] Process 1729890 KV load full_docs with 380 records
+2026-07-19 12:47:49,307 - lightrag - INFO - [] Process 1729890 KV load text_chunks with 1 records
+2026-07-19 12:47:49,307 - lightrag - INFO - [] Process 1729890 KV load full_entities with 1 records
+2026-07-19 12:47:49,307 - lightrag - INFO - [] Process 1729890 KV load full_relations with 1 records
+2026-07-19 12:47:49,307 - lightrag - INFO - [] Process 1729890 KV load entity_chunks with 6 records
+2026-07-19 12:47:49,308 - lightrag - INFO - [] Process 1729890 KV load relation_chunks with 5 records
+2026-07-19 12:47:49,308 - lightrag - INFO - [] Process 1729890 KV load llm_response_cache with 6 records
+2026-07-19 12:47:49,311 - lightrag - INFO - [] Process 1729890 doc status load doc_status with 385 records
+2026-07-19 12:47:49,312 - uvicorn.error - INFO - Application startup complete.
+2026-07-19 12:47:49,312 - uvicorn.error - ERROR - [Errno 98] error while attempting to bind on address ('127.0.0.1', 9623): address already in use
+2026-07-19 12:47:49,312 - uvicorn.error - INFO - Waiting for application shutdown.
+2026-07-19 12:47:49,312 - lightrag - INFO - Successfully finalized 12 storages
+2026-07-19 12:47:49,313 - uvicorn.error - INFO - Application shutdown complete.
