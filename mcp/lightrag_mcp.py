@@ -27,6 +27,10 @@ SORT_DIRECTIONS = {"asc", "desc"}
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--kb", required=True)
+parser.add_argument("--transport", choices=("stdio", "http", "streamable-http", "sse"), default="stdio")
+parser.add_argument("--host", default="127.0.0.1")
+parser.add_argument("--port", type=int, default=8743)
+parser.add_argument("--path", default="/mcp")
 args, _ = parser.parse_known_args()
 
 registry = load_registry()
@@ -201,4 +205,12 @@ def find_documents(
 
 
 if __name__ == "__main__":
-    mcp.run()
+    if args.transport == "stdio":
+        mcp.run(transport="stdio")
+    else:
+        mcp.run(
+            transport=args.transport,
+            host=args.host,
+            port=args.port,
+            path=args.path,
+        )

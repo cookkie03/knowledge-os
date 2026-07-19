@@ -20,13 +20,13 @@ HOP_BY_HOP = {"connection", "content-length", "transfer-encoding", "keep-alive",
 async def lifespan(app: FastAPI):
     db.init_db()
     db.purge_expired()
-    app.state.http_client = httpx.AsyncClient(verify=config.OBSIDIAN_VERIFY_SSL, timeout=None)
-    log.info("shim avviato, issuer=%s, obsidian_mcp=%s", config.ISSUER_URL, config.OBSIDIAN_MCP_URL)
+    app.state.http_client = httpx.AsyncClient(verify=config.LIGHTRAG_MCP_VERIFY_SSL, timeout=None)
+    log.info("shim avviato, issuer=%s, lightrag_mcp=%s", config.ISSUER_URL, config.LIGHTRAG_MCP_URL)
     yield
     await app.state.http_client.aclose()
 
 
-app = FastAPI(title="Obsidian MCP OAuth Shim", lifespan=lifespan)
+app = FastAPI(title="LightRAG MCP OAuth Shim", lifespan=lifespan)
 
 
 # --------------------------------------------------------------------------
@@ -35,7 +35,7 @@ app = FastAPI(title="Obsidian MCP OAuth Shim", lifespan=lifespan)
 
 @app.get("/")
 async def root():
-    return {"status": "ok", "service": "obsidian-mcp-oauth-shim"}
+    return {"status": "ok", "service": "lightrag-mcp-oauth-shim"}
 
 
 @app.get("/.well-known/oauth-authorization-server")
@@ -101,7 +101,7 @@ def _consent_page(*, client_id, redirect_uri, state, code_challenge, code_challe
 <html lang="it">
 <head>
 <meta charset="utf-8">
-<title>Autorizza accesso a Obsidian MCP</title>
+<title>Autorizza accesso a LightRAG MCP</title>
 <style>
   body {{ font-family: -apple-system, sans-serif; max-width: 420px; margin: 80px auto; padding: 0 20px; }}
   .box {{ border: 1px solid #ddd; border-radius: 12px; padding: 24px; }}
@@ -115,8 +115,8 @@ def _consent_page(*, client_id, redirect_uri, state, code_challenge, code_challe
 </head>
 <body>
   <div class="box">
-    <h2>Autorizza accesso al tuo Obsidian</h2>
-    <p>Un client sta richiedendo accesso all'MCP del tuo vault Obsidian.</p>
+    <h2>Autorizza accesso al tuo LightRAG MCP</h2>
+    <p>Un client sta richiedendo accesso al tuo endpoint MCP LightRAG.</p>
     <p>Client ID: <code>{esc(client_id)}</code></p>
     {error_html}
     <form method="POST" action="/authorize">
@@ -273,16 +273,6 @@ async def token(request: Request):
 # MCP proxy
 # --------------------------------------------------------------------------
 
-def _current_obsidian_api_key() -> str:
-    try:
-        with open(config.OBSIDIAN_PLUGIN_DATA_JSON) as f:
-            key = json.load(f).get("apiKey")
-        if key:
-            return key
-    except (OSError, json.JSONDecodeError, KeyError):
-        pass
-    return config.OBSIDIAN_API_KEY
-
 
 def _unauthorized():
     return Response(
@@ -300,12 +290,11 @@ async def _proxy(request: Request, path: str):
     if not claims:
         return _unauthorized()
 
-    target_url = f"{config.OBSIDIAN_MCP_URL}/mcp/{path}"
+    target_url = config.LIGHTRAG_MCP_URL if not path else f"{config.LIGHTRAG_MCP_URL}/{path}"
     forward_headers = {
         k: v for k, v in request.headers.items()
         if k.lower() not in ({"host", "authorization"} | HOP_BY_HOP)
     }
-    forward_headers["authorization"] = f"Bearer {_current_obsidian_api_key()}"
 
     body = await request.body()
     client: httpx.AsyncClient = request.app.state.http_client
