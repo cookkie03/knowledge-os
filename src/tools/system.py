@@ -122,6 +122,23 @@ def global_env() -> dict[str, str]:
     env.setdefault("DOCLING_ENABLE_CODE_ENRICHMENT", "1")
     env.setdefault("DOCLING_ENABLE_FORMULA_ENRICHMENT", "1")
     env.setdefault("DOCLING_IMAGE_SCALE", "2.0")
+    # Resource guards for Docling children (see pipeline.resources): a hard cap
+    # enforced by a systemd scope, a soft gate on free memory, and a thread limit.
+    env.setdefault("DOCLING_NUM_THREADS", "4")
+    env.setdefault("DOCLING_TABLE_MODE", "ACCURATE")
+    env.setdefault("DOCLING_MEMORY_MAX", "4G")
+    # MemoryHigh is off by default: with swap disabled it only slows a runaway process to a
+    # crawl (measured) instead of killing it, so the hard MemoryMax is the real guard.
+    env.setdefault("DOCLING_MEMORY_HIGH", "")
+    env.setdefault("DOCLING_SWAP_MAX", "0")
+    env.setdefault("DOCLING_NICE", "10")
+    env.setdefault("DOCLING_MIN_AVAILABLE_MB", "1500")
+    env.setdefault("DOCLING_MAX_MEMORY_PRESSURE", "40")
+    env.setdefault("DOCLING_MEMORY_WAIT", "600")
+    # Cap for a detached ingestion worker when no systemd unit is installed.
+    env.setdefault("INGEST_MEMORY_MAX", "2G")
+    env.setdefault("INGEST_MEMORY_HIGH", "")
+    env.setdefault("INGEST_SWAP_MAX", "0")
     env.setdefault("PIPELINE_ENABLE_TEXT", "1")
     env.setdefault("PIPELINE_ENABLE_PDF", "1")
     env.setdefault("PIPELINE_ENABLE_IMAGES", "1")
@@ -144,6 +161,11 @@ def global_env() -> dict[str, str]:
     env.setdefault("TIMEOUT", "900")
     env.setdefault("MAX_ASYNC", "1")
     env.setdefault("EMBEDDING_TIMEOUT", "120")
+    # LightRAG defaults (8 parallel embedding calls, 3 parallel inserts) are too
+    # aggressive for a shared 13 GB machine; one insert at a time keeps peaks low.
+    env.setdefault("EMBEDDING_FUNC_MAX_ASYNC", "2")
+    env.setdefault("EMBEDDING_BATCH_NUM", "10")
+    env.setdefault("MAX_PARALLEL_INSERT", "1")
     env.setdefault("SUMMARY_LANGUAGE", "Italian")
     env.setdefault("MAX_GLEANING", "1")
     env.setdefault("CHUNK_SIZE", "1200")

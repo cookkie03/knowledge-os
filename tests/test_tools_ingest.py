@@ -154,6 +154,8 @@ def test_start_background_spawns_the_worker_command(sandbox, monkeypatch):
         return 4242
 
     monkeypatch.setattr(ingest_tools, "spawn_detached_job", fake_spawn)
+    # Keep the test hermetic: never talk to the real systemd user manager.
+    monkeypatch.setattr(ingest_tools.services, "unit_usable", lambda template, name: False)
     result = ingest_tools.start_background("notes", env=sandbox["env"])
     assert result["pid"] == 4242 and result["log"].endswith("ingest.log")
     assert recorded[0][0][-2:] == ["_worker_run", "notes"]

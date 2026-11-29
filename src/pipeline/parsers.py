@@ -13,6 +13,7 @@ Implements §7 of the monolithic plan:
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
 import os
@@ -28,6 +29,7 @@ from pipeline.json_parser import (
     convert_json_text,
     convert_jsonl_text,
 )
+from pipeline.resources import limited_command, validate_limit, wait_for_memory
 
 TEXT_EXT: set[str] = {
     ".md", ".markdown", ".txt", ".rst", ".org", ".tex", ".adoc", ".asciidoc",
@@ -88,6 +90,14 @@ class UnsupportedFormatError(ParserError):
 
 class LinuxConfigurationError(ParserError):
     """Raised when Mac-only options are requested in Linux mode."""
+
+
+class ParserOOMError(ParserError):
+    """Raised when a Docling child was killed by SIGKILL, i.e. ran out of memory."""
+
+
+class InsufficientMemoryError(ParserError):
+    """Raised when the machine stayed too short of memory to start a heavy parse."""
 
 
 def validate_safe_relative_path(
@@ -299,7 +309,40 @@ def get_linux_docling_config(env: dict[str, str] | None = None) -> dict[str, Any
         "enable_code": _bool_flag("DOCLING_ENABLE_CODE_ENRICHMENT", "1"),
         "enable_formula": _bool_flag("DOCLING_ENABLE_FORMULA_ENRICHMENT", "1"),
         "image_scale": float(env.get("DOCLING_IMAGE_SCALE", "2.0")),
+        "table_mode": _table_mode(env.get("DOCLING_TABLE_MODE", "ACCURATE")),
+        "num_threads": max(1, int(env.get("DOCLING_NUM_THREADS", "4"))),
+        "memory_max": validate_limit(env.get("DOCLING_MEMORY_MAX", "4G"), "DOCLING_MEMORY_MAX"),
+        "memory_high": validate_limit(env.get("DOCLING_MEMORY_HIGH", ""), "DOCLING_MEMORY_HIGH"),
+        "swap_max": validate_limit(env.get("DOCLING_SWAP_MAX", "0"), "DOCLING_SWAP_MAX"),
+        "nice": int(env.get("DOCLING_NICE", "10")),
+        "min_available_mb": int(env.get("DOCLING_MIN_AVAILABLE_MB", "1500")),
+        "max_pressure": float(env.get("DOCLING_MAX_MEMORY_PRESSURE", "40")),
+        "memory_wait": float(env.get("DOCLING_MEMORY_WAIT", "600")),
+        "light": False,
     }
+
+
+# Accept only the two TableFormer modes; the value is pasted into generated
+# Docling code, so anything else is rejected instead of being interpolated.
+def _table_mode(value):
+    mode = str(value).strip().upper()
+    if mode not in ("ACCURATE", "FAST"):
+        raise LinuxConfigurationError("DOCLING_TABLE_MODE must be ACCURATE or FAST, got {!r}".format(value))
+    return mode
+
+
+# Return a lower-memory copy of a Docling config, used to retry a file whose
+# first attempt was killed for lack of memory: smaller page images, no
+# code/formula enrichment, fast table model and at most two threads.
+def light_docling_config(config):
+    light = dict(config)
+    light["image_scale"] = 1.0
+    light["enable_code"] = False
+    light["enable_formula"] = False
+    light["table_mode"] = "FAST"
+    light["num_threads"] = min(config["num_threads"], 2)
+    light["light"] = True
+    return light
 
 
 def run_docling_subprocess(
@@ -307,18 +350,50 @@ def run_docling_subprocess(
     code: str,
     timeout: int = 3600,
     label: str = "Docling execution",
+    limits: dict[str, Any] | None = None,
 ) -> str:
-    """Execute Docling script inside isolated Python process to avoid memory leaks or crash propagation."""
+    """Execute Docling script inside isolated Python process to avoid memory leaks or crash propagation.
+
+    When `limits` is given (see docling_limits), the call first waits for enough
+    free memory and then runs the child in a memory-capped systemd scope. A child
+    killed by SIGKILL is reported as ParserOOMError so callers can retry lighter.
+    """
+    command = [python_bin, "-c", code]
+    if limits:
+        reason = wait_for_memory(limits["min_available_mb"], limits["max_pressure"], limits["memory_wait"])
+        if reason:
+            raise InsufficientMemoryError("{} not started: {}".format(label, reason))
+        command = limited_command(command, memory_max=limits["memory_max"], memory_high=limits["memory_high"],
+                                  swap_max=limits["swap_max"], nice=limits["nice"])
     result = subprocess.run(
-        [python_bin, "-c", code],
+        command,
         capture_output=True,
         text=True,
         timeout=timeout,
     )
+    # -9 is how Python reports SIGKILL (cgroup OOM kill, kernel OOM or oomd);
+    # 137 is the same condition seen through a shell wrapper.
+    if result.returncode in (-9, 137):
+        raise ParserOOMError("{} ran out of memory (killed, code {})".format(label, result.returncode))
     if result.returncode != 0:
         err_msg = (result.stderr or result.stdout)[-600:].strip()
         raise ParserError(f"{label} failed (code {result.returncode}): {err_msg}")
     return result.stdout
+
+
+# Pick the Docling runner: an injected one (tests) or the real subprocess bound
+# to this config's memory limits.
+def default_runner(config):
+    limits = {
+        "memory_max": config["memory_max"],
+        "memory_high": config["memory_high"],
+        "swap_max": config["swap_max"],
+        "nice": config["nice"],
+        "min_available_mb": config["min_available_mb"],
+        "max_pressure": config["max_pressure"],
+        "memory_wait": config["memory_wait"],
+    }
+    return functools.partial(run_docling_subprocess, limits=limits)
 
 
 def build_docling_visual_code(
@@ -355,7 +430,7 @@ def build_docling_visual_code(
         pipeline_imports += ", TableFormerMode, TableStructureOptions"
         table_setup = (
             "opts.table_structure_options = "
-            "TableStructureOptions(do_cell_matching=True, mode=TableFormerMode.ACCURATE)\n"
+            f"TableStructureOptions(do_cell_matching=True, mode=TableFormerMode.{config['table_mode']})\n"
         )
 
     code = (
@@ -373,7 +448,7 @@ def build_docling_visual_code(
         f"opts.images_scale = {image_scale!r}\n"
         f"opts.do_formula_enrichment = {do_formula!r}\n"
         f"opts.do_code_enrichment = {do_code!r}\n"
-        f"opts.accelerator_options = AcceleratorOptions(device=AcceleratorDevice.{accelerator}, num_threads=8)\n"
+        f"opts.accelerator_options = AcceleratorOptions(device=AcceleratorDevice.{accelerator}, num_threads={config['num_threads']!r})\n"
         "format_options = {InputFormat.PDF: PdfFormatOption(pipeline_options=opts)}\n"
         "if hasattr(InputFormat, 'IMAGE'):\n"
         "    try:\n"
@@ -562,26 +637,13 @@ def parse_json_file(
     )
 
 
-def parse_visual_document(
-    path: Path,
-    env: dict[str, str] | None = None,
-    runner: Callable[[str, str, int, str], str] | None = None,
-    binary_sha256: str | None = None,
-    source_uri: str = "",
-) -> dict[str, Any]:
-    """Parse PDF or image document using Linux Docling with OCR fallback (§7)."""
-    p = Path(path)
-    if not p.is_file():
-        raise FileNotFoundError(f"File not found: {path}")
-
-    b_sha = binary_sha256 or compute_file_sha256(p)
-    category = "pdf" if p.suffix.lower() in PDF_EXT else "images"
-    config = get_linux_docling_config(env)
-    exec_runner = runner or run_docling_subprocess
-
-    # Probe PDF text before conversion; a failed probe falls back to full-page OCR.
+# Run the Docling visual pipeline once with the given config.
+# For PDFs a cheap text probe on the first pages decides whether full-page OCR is
+# needed; a failed probe falls back to full-page OCR, but an out-of-memory kill
+# is never swallowed because the caller must retry with a lighter config.
+# Returns (markdown, force_full_page).
+def extract_visual_markdown(p, category, config, exec_runner):
     force_full_page = category == "images"
-    probe_sample = ""
     if category == "pdf":
         probe_code = (
             "import sys\n"
@@ -604,6 +666,8 @@ def parse_visual_document(
                 f"probe visual su {p.name}",
             )
             force_full_page = looks_garbled(probe_sample)
+        except (ParserOOMError, InsufficientMemoryError):
+            raise
         except Exception:
             force_full_page = True
 
@@ -614,6 +678,34 @@ def parse_visual_document(
         config["timeout"],
         f"Docling visual su {p.name}",
     )
+    return markdown_content, force_full_page
+
+
+def parse_visual_document(
+    path: Path,
+    env: dict[str, str] | None = None,
+    runner: Callable[[str, str, int, str], str] | None = None,
+    binary_sha256: str | None = None,
+    source_uri: str = "",
+) -> dict[str, Any]:
+    """Parse PDF or image document using Linux Docling with OCR fallback (§7)."""
+    p = Path(path)
+    if not p.is_file():
+        raise FileNotFoundError(f"File not found: {path}")
+
+    b_sha = binary_sha256 or compute_file_sha256(p)
+    category = "pdf" if p.suffix.lower() in PDF_EXT else "images"
+    config = get_linux_docling_config(env)
+    exec_runner = runner or default_runner(config)
+
+    # An out-of-memory kill is retried once with a lighter config: the file is
+    # more useful converted with lower quality than failed. The marker lands in
+    # the sidecar metadata so the degraded result stays visible.
+    try:
+        markdown_content, force_full_page = extract_visual_markdown(p, category, config, exec_runner)
+    except ParserOOMError:
+        config = light_docling_config(config)
+        markdown_content, force_full_page = extract_visual_markdown(p, category, config, exec_runner)
 
     d_hash = compute_text_sha256(markdown_content)
     canonical_id = generate_canonical_doc_id(b_sha)
@@ -627,6 +719,7 @@ def parse_visual_document(
         "ocr_engine": config["ocr_engine"],
         "accelerator": config["accelerator"],
         "force_full_page_ocr": force_full_page,
+        "light_mode": config["light"],
         "line_count": len(lines),
         "word_count": word_count,
         "char_count": len(markdown_content),
@@ -675,7 +768,7 @@ def parse_native_document(
 
     b_sha = binary_sha256 or compute_file_sha256(p)
     config = get_linux_docling_config(env)
-    exec_runner = runner or run_docling_subprocess
+    exec_runner = runner or default_runner(config)
 
     code = build_docling_native_code(p)
     markdown_content = exec_runner(
@@ -747,7 +840,7 @@ def parse_audio_document(
 
     b_sha = binary_sha256 or compute_file_sha256(p)
     config = get_linux_docling_config(env)
-    exec_runner = runner or run_docling_subprocess
+    exec_runner = runner or default_runner(config)
 
     code = build_docling_audio_code(p, config)
     markdown_content = exec_runner(

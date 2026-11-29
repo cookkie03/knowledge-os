@@ -33,7 +33,7 @@ from tools.memory import (
     run_dreaming_cycle,
 )
 from tools import ingest as ingest_tools
-from tools import services
+from tools import models, services
 from tools.retrieval import Retrieval
 
 def cmd_doctor(args: argparse.Namespace) -> None:
@@ -52,6 +52,7 @@ def cmd_service(args: argparse.Namespace) -> None:
         "status": cmd_service_status,
         "restart": cmd_service_restart,
         "logs": cmd_service_logs,
+        "ingest-timer": cmd_service_ingest_timer,
     }
     handlers[args.service_cmd](args)
 
@@ -83,6 +84,18 @@ def cmd_service_logs(args: argparse.Namespace) -> None:
             print(output)
         if result.returncode != 0:
             raise SystemExit(result.returncode)
+
+
+# Turn the periodic ingestion timer of a KB on or off, or show its state.
+def cmd_service_ingest_timer(args: argparse.Namespace) -> None:
+    if args.state == "status":
+        unit = services.kb_unit("ingest", args.name)[: -len(".service")] + ".timer"
+        print(f"{unit}: {services.service_status(unit)['details']}")
+        return
+    result = services.set_ingest_timer(args.name, args.state == "on")
+    if not result["ok"]:
+        raise SystemExit(result["error"] or f"could not change {result['unit']}")
+    print(f"{result['unit']}: {'enabled' if args.state == 'on' else 'disabled'}")
 
 
 def cmd_service_install_units(_: argparse.Namespace) -> None:
@@ -135,7 +148,14 @@ def _wait_for_port_release(port: int, timeout: float = 10.0) -> bool:
     return False
 
 
+# Stop a KB's server. A server run by its systemd unit is stopped through systemd,
+# otherwise Restart=on-failure could bring it straight back; a plain process (or a
+# leftover one) is then stopped by signalling whoever owns the port.
 def _stop_server(kb: dict) -> bool:
+    if services.unit_usable("lightrag-server@.service", kb["name"]):
+        unit = services.kb_unit("server", kb["name"])
+        if services.unit_is_active(unit):
+            services.stop_unit(unit)
     pid = port_pid(kb["port"])
     if not pid:
         return True
@@ -179,13 +199,14 @@ def _safe_kb_delete_target(kb: dict) -> Path:
     data_dir = Path(kb["data_dir"]).resolve()
     source_data_dir = (Path(kb["source_dir"]).resolve() / ".lightrag").resolve()
     repo_data_dir = (KB_ROOT / kb["name"]).resolve()
-    if data_dir == source_data_dir or data_dir == repo_data_dir:
+    if data_dir == source_data_dir or data_dir == repo_data_dir or data_dir == repo_data_dir / ".lightrag":
         return data_dir
     sys.exit(
         f"Safety refusal: unexpected data_dir for '{kb['name']}': {data_dir}\n"
         f"Only these paths are allowed:\n"
         f"  - {source_data_dir}\n"
-        f"  - {repo_data_dir}"
+        f"  - {repo_data_dir}/.lightrag"
+        f"\n  - {repo_data_dir}"
     )
 
 
@@ -330,6 +351,17 @@ def cmd_start(args: argparse.Namespace) -> None:
             f"Server '{args.name}' not healthy ma porta :{kb['port']} occupata. "
             f"Run `ragcli stop {args.name}` e poi rilancia `ragcli start {args.name}`."
         )
+    # Preferred: the systemd unit, which restarts the server after a crash and applies
+    # its memory caps. The per-KB env file was refreshed by write_kb_env above.
+    if services.unit_usable("lightrag-server@.service", kb["name"]):
+        unit = services.kb_unit("server", kb["name"])
+        started = services.start_unit(unit, block=True)
+        if started["ok"]:
+            if not _wait_for_health(kb["port"], timeout=60.0):
+                sys.exit(f"Il server di '{args.name}' did not become healthy. Controlla: journalctl --user -u {unit}")
+            print(f"Server '{args.name}' attivo su http://127.0.0.1:{kb['port']} (unit {unit})")
+            return
+        print(f"systemd unit failed ({started['error']}); starting a plain process instead.", file=sys.stderr)
     log_path = Path(kb["data_dir"]) / "lightrag.log"
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     with log_path.open("ab") as log_handle:
@@ -403,11 +435,17 @@ def cmd_remove(args: argparse.Namespace) -> None:
             f"Stop the server for '{args.name}' first with `ragcli stop {args.name}`."
         )
     delete_target = _safe_kb_delete_target(kb)
-    mcp_warnings = _deregister_all_mcp(kb)
+    # The MCP server is shared by all KBs (one registration), so removing a KB never unregisters it.
+    mcp_warnings: list[str] = []
     registry["kbs"] = [entry for entry in registry["kbs"] if entry["name"] != args.name]
     save_registry(registry)
     if delete_target.exists():
         shutil.rmtree(delete_target)
+    # The Catalog always lives in KB_ROOT/<name>, whatever the data location. It is removed
+    # too, otherwise a KB re-created with the same name would inherit stale file records.
+    catalog_dir = (KB_ROOT / kb["name"]).resolve()
+    if catalog_dir.parent == KB_ROOT.resolve() and catalog_dir.exists():
+        shutil.rmtree(catalog_dir)
     print(f"KB '{args.name}' removed.")
     print(f"  source preserved: {kb['source_dir']}")
     print(f"  deleted state   : {delete_target}")
@@ -425,12 +463,20 @@ def _emit(args: argparse.Namespace, data: dict, render=None) -> None:
     render(data)
 
 
+# Describe how a background worker was started, for terminal output.
+def _started_text(started: dict) -> str:
+    if started.get("mode") == "systemd":
+        state = "already running" if started.get("already_running") else "started"
+        return f"unit {started['unit']} {state}. Log: {started['log']}"
+    return f"PID {started['pid']}. Log: {started['log']}"
+
+
 # Start (default) or run in the foreground (--wait) one ingestion pass: folder
 # sources plus inbox, through the single worker in tools.ingest.
 def cmd_ingest(args: argparse.Namespace) -> None:
     if not getattr(args, "wait", False):
         started = ingest_tools.start_background(args.name)
-        _emit(args, started, lambda d: print(f"Ingestion started for '{d['kb']}' (PID {d['pid']}). Log: {d['log']}"))
+        _emit(args, started, lambda d: print(f"Ingestion for '{d['kb']}': {_started_text(d)}"))
         return
     report = ingest_tools.run(args.name, source_ids=args.source or None,
                               include_inbox=not args.no_inbox, lock_timeout=300.0)
@@ -451,7 +497,7 @@ def cmd_inbox_send(args: argparse.Namespace) -> None:
 # Start the single worker so pending inbox batches are processed.
 def cmd_inbox_consume(args: argparse.Namespace) -> None:
     started = ingest_tools.start_background(args.name)
-    _emit(args, started, lambda d: print(f"Worker started for '{d['kb']}' (PID {d['pid']}). Log: {d['log']}"))
+    _emit(args, started, lambda d: print(f"Worker for '{d['kb']}': {_started_text(d)}"))
 
 
 # Show inbox queue counts.
@@ -490,12 +536,22 @@ def cmd_source_ingest(args: argparse.Namespace) -> None:
         raise SystemExit(1)
 
 
-# Background entry point used by detached workers; prints the report and fails on a non-ok status.
+# Exit codes of the background worker, read by the systemd unit (see
+# deploy/systemd/lightrag-ingest@.service): "locked" and "server_down" are expected
+# conditions that must not trigger an immediate restart loop, any other failure may.
+EXIT_LOCKED = 75
+EXIT_SERVER_DOWN = 69
+WORKER_EXIT_CODES = {"locked": EXIT_LOCKED, "server_down": EXIT_SERVER_DOWN}
+
+
+# Background entry point used by detached workers; prints the report and exits with a
+# dedicated code when the pass could not run (another writer, or LightRAG down).
 def cmd_worker_run(args: argparse.Namespace) -> None:
     report = ingest_tools.run(args.name, lock_timeout=300.0)
     print(json.dumps(report, indent=2, ensure_ascii=False, default=str))
     if report["status"] != "ok":
-        raise SystemExit(f"Ingestion not run for '{args.name}': {report['status']}")
+        print(f"Ingestion not run for '{args.name}': {report['status']}", file=sys.stderr)
+        raise SystemExit(WORKER_EXIT_CODES.get(report["status"], 1))
 
 
 # Job commands: status, wait (poll until a final stage), list, retry.
@@ -779,6 +835,9 @@ def cmd_config_show(_args: argparse.Namespace) -> None:
     print(f"  Ollama Host:          {env.get('OLLAMA_HOST', 'http://localhost:11434')}")
     print(f"  LLM Model:            {env.get('LLM_MODEL', 'qwen3.5:4b')}")
     print(f"  Embedding Model:      {env.get('EMBEDDING_MODEL', 'embeddinggemma-2:latest')} (dim: {env.get('EMBEDDING_DIM', '768')})")
+    print("  Effective endpoint per role (no secrets shown):")
+    for settings in models.all_role_settings(env):
+        print(f"    {settings['role']:<14}{models.describe_role(settings)}")
     print(f"  Max Async:            {env.get('MAX_ASYNC', '1')} (concorrenza LLM)")
     print(f"  LLM Timeout:          {env.get('LLM_TIMEOUT', '900')}s")
     print("=" * 70)
@@ -852,6 +911,23 @@ def cmd_config_set(args: argparse.Namespace) -> None:
             )
         updates["DOCLING_ASR_ENGINE"] = asr_val
 
+    role = getattr(args, "role", None)
+    if role:
+        if role not in models.ROLES:
+            sys.exit(f"Error: unknown role {role!r}. Use one of: {', '.join(models.ROLES)}")
+        if getattr(args, "binding", None) and args.binding not in models.BINDINGS + ("null",):
+            sys.exit("Error: --binding must be ollama or openai.")
+        prefix = role.upper()
+        for field, suffix in (("binding", "BINDING"), ("host", "HOST"), ("model", "MODEL"),
+                              ("api_key_env", "API_KEY_ENV")):
+            value = getattr(args, field, None)
+            if value:
+                updates[f"{prefix}_{suffix}"] = value
+        if role == "embedding" and getattr(args, "dim", None):
+            updates["EMBEDDING_DIM"] = str(args.dim)
+    elif any(getattr(args, f, None) for f in ("binding", "host", "api_key_env")):
+        sys.exit("Error: --binding, --host and --api-key-env need --role.")
+
     if getattr(args, "ollama_host", None):
         updates["OLLAMA_HOST"] = args.ollama_host
 
@@ -877,6 +953,23 @@ def cmd_config_set(args: argparse.Namespace) -> None:
             sys.exit(f"KB '{args.kb}' not found.")
         write_kb_env(kb, env)
         print(f"Local environment for KB '{args.kb}' synchronized.")
+
+
+# Probe the endpoint of every role (or one) and print the result.
+# Exit status 1 when any enabled role fails.
+def cmd_config_probe(args: argparse.Namespace) -> None:
+    env = global_env()
+    failed = False
+    for settings in models.all_role_settings(env):
+        if args.role and settings["role"] != args.role:
+            continue
+        result = models.probe_role(settings, env)
+        mark = "ok  " if result["ok"] else "FAIL"
+        print(f"{mark} {settings['role']:<14}{models.describe_role(settings)} -> {result['details']}")
+        if not result["ok"]:
+            failed = True
+    if failed:
+        raise SystemExit(1)
 
 
 # Query and display available Ollama models.
@@ -1198,6 +1291,10 @@ def build_parser() -> argparse.ArgumentParser:
     service_logs.set_defaults(func=cmd_service_logs)
     service_install = service_sub.add_parser("install-units", help="installa le unit systemd --user del repo")
     service_install.set_defaults(func=cmd_service_install_units)
+    service_timer = service_sub.add_parser("ingest-timer", help="attiva/disattiva il passaggio periodico di ingest di una KB")
+    service_timer.add_argument("name", help="nome della KB")
+    service_timer.add_argument("state", choices=["on", "off", "status"])
+    service_timer.set_defaults(func=cmd_service_ingest_timer)
 
     # memory subcommand
     mem_parser = sub.add_parser("memory", help="manage memory for coding agents")
@@ -1316,7 +1413,17 @@ def build_parser() -> argparse.ArgumentParser:
     cfg_set.add_argument("--chunk-size", type=int, help="dimensione chunk in token")
     cfg_set.add_argument("--chunk-overlap", type=int, help="sovrapposizione chunk in token")
     cfg_set.add_argument("--kb", help="optional KB name to synchronize its .env")
+    cfg_set.add_argument("--role", help="model role to configure: " + ", ".join(models.ROLES))
+    cfg_set.add_argument("--binding", help="endpoint type for --role: ollama or openai (OpenAI-compatible)")
+    cfg_set.add_argument("--host", help="endpoint URL for --role (e.g. http://127.0.0.1:20128/v1)")
+    cfg_set.add_argument("--model", help="model name for --role")
+    cfg_set.add_argument("--api-key-env", dest="api_key_env",
+                         help="NAME of the environment variable holding the API key for --role (never the key itself)")
     cfg_set.set_defaults(func=cmd_config_set)
+
+    cfg_probe = cfg_sub.add_parser("probe", help="test the endpoint of each model role")
+    cfg_probe.add_argument("--role", help="probe one role only")
+    cfg_probe.set_defaults(func=cmd_config_probe)
 
     cfg_models = cfg_sub.add_parser("models", help="elenca i modelli disponibili su Ollama e lo stato attivo")
     cfg_models.set_defaults(func=cmd_config_models)

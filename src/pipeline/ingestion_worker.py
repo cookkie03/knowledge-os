@@ -26,6 +26,8 @@ from pathlib import Path
 from typing import Any, Callable
 
 from pipeline.indexer import (
+    DocumentTransientError,
+    is_credit_message,
     ProtectedIndexer,
     RecoveryFailedError,
     RecoverySucceededError,
@@ -436,6 +438,14 @@ class IngestionWorker:
                     err_text = f"Errore su '{rel_path}': {exc}"
                     logger.error(err_text)
                     errors_summary.append(err_text)
+                    # Exhausted provider credit hits every remaining document too: stop the
+                    # pass with a clear message. The documents stay retryable for the next pass.
+                    if isinstance(exc, DocumentTransientError) and is_credit_message(str(exc)):
+                        errors_summary.append(
+                            "Provider credits exhausted: pass stopped. Top up the account or switch "
+                            "endpoint (ragcli config set --role llm ...), then run the ingest again."
+                        )
+                        break
 
             # Step 6: Final state resolution
             final_stage = "COMPLETED" if counters["failed"] == 0 else "FAILED_RETRYABLE"

@@ -1,11 +1,17 @@
 [Unit]
-Description=Watchdog for LightRAG server %i
+Description=Health watchdog for LightRAG server %i
 After=lightrag-server@%i.service
-Requires=lightrag-server@%i.service
+# Wants (not Requires): restarting the server from this watchdog must not
+# restart the watchdog itself.
+Wants=lightrag-server@%i.service
 
 [Service]
 Type=simple
-ExecStart=/bin/sh -lc 'while :; do systemctl --user is-active --quiet lightrag-server@%i.service || systemctl --user restart lightrag-server@%i.service; sleep 30; done'
+EnvironmentFile=%h/.config/lightrag-kb/%i.env
+# Restart the server after three failed /health checks in a row (about 90s),
+# which also catches a hung server that systemd still sees as "active".
+# The 60s pause after a restart gives the server time to load its storage.
+ExecStart=/bin/sh -c 'fails=0; while :; do if curl -fsS --max-time 5 -o /dev/null "http://127.0.0.1:$$PORT/health"; then fails=0; else fails=$$((fails+1)); fi; if [ "$$fails" -ge 3 ]; then systemctl --user restart lightrag-server@%i.service; fails=0; sleep 60; fi; sleep 30; done'
 Restart=always
 RestartSec=5
 

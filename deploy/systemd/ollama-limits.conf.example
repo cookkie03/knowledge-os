@@ -1,0 +1,9 @@
+# Drop-in for the system ollama.service (needs root, outside this repo's installer):
+#   sudo install -D -m 0644 ollama-limits.conf.example /etc/systemd/system/ollama.service.d/knowledgeos-limits.conf
+#   sudo systemctl daemon-reload && sudo systemctl restart ollama
+# Keeps one model resident and one request at a time, so the LLM and the
+# embedding model are not loaded together; models are freed after 2 minutes.
+[Service]
+Environment="OLLAMA_MAX_LOADED_MODELS=1"
+Environment="OLLAMA_NUM_PARALLEL=1"
+Environment="OLLAMA_KEEP_ALIVE=2m"

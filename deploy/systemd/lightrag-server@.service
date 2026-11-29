@@ -2,12 +2,22 @@
 Description=LightRAG server for KB %i
 After=network-online.target
 Wants=network-online.target
+StartLimitIntervalSec=600
+StartLimitBurst=10
 
 [Service]
 Type=simple
-WorkingDirectory=__REPO_ROOT__
 EnvironmentFile=%h/.config/lightrag-kb/%i.env
-ExecStart=__LIGHTRAG_SERVER_BIN__ --host 127.0.0.1 --port ${PORT} --input-dir ${INPUT_DIR} --working-dir ${WORKING_DIR}
+Environment=PYTHONUNBUFFERED=1
+# Run from the KB's data directory (as `ragcli start` does) so relative files and
+# any .env are resolved there; values come from the per-KB env file.
+ExecStart=/bin/sh -c 'cd "$$DATA_DIR" && exec __LIGHTRAG_SERVER_BIN__ --host 127.0.0.1 --port "$$PORT" --input-dir "$$INPUT_DIR" --working-dir "$$WORKING_DIR"'
+
+# Hard memory cap: above MemoryMax the server is killed and restarted by systemd.
+# (No MemoryHigh: it would throttle a leaking server to a crawl instead of killing it.)
+# Override per KB with a drop-in if a large graph needs more.
+MemoryMax=4G
+TimeoutStopSec=30
 Restart=on-failure
 RestartSec=3
 

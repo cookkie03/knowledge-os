@@ -1,0 +1,34 @@
+[Unit]
+Description=KnowledgeOS ingestion pass for KB %i
+After=network-online.target lightrag-server@%i.service
+# A crashing worker is retried a few times, then left failed until the timer
+# (or a manual start) tries again; this prevents a tight crash loop.
+StartLimitIntervalSec=3600
+StartLimitBurst=5
+
+[Service]
+Type=oneshot
+WorkingDirectory=__REPO_ROOT__
+Environment=PYTHONUNBUFFERED=1
+ExecStart=__ENGINE_PYTHON__ __REPO_ROOT__/src/run_cli.py _worker_run %i
+
+# Resource limits for the worker itself. Docling children run in their own
+# memory-capped scopes (see DOCLING_MEMORY_MAX), so this only bounds the
+# worker's catalog and HTTP work. MemorySwapMax=0 makes the cgroup kill the
+# process instead of letting it thrash the shared swap.
+Nice=10
+CPUWeight=50
+IOSchedulingClass=idle
+MemoryMax=2G
+MemorySwapMax=0
+
+# Safety net against a hung pass (for oneshot units the start timeout covers the
+# whole run); ingestion is incremental, so the next pass continues where this one stopped.
+TimeoutStartSec=12h
+
+# Exit codes of `_worker_run`: 75 = another writer holds the KB lock (normal),
+# 69 = the LightRAG server is down (retried by the timer, never in a loop).
+SuccessExitStatus=75
+RestartPreventExitStatus=69 75
+Restart=on-failure
+RestartSec=60

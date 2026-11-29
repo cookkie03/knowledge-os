@@ -1,8 +1,11 @@
 # Project instructions
 
-## Code retrieval
-
-Use Graphify to retrieve relevant parts of the codebase whenever a user raises a question about the project, before investigating or answering. Verify relevant details against the source: the graph may be incomplete or stale. If Graphify is unavailable, say so and use direct code search instead.
+## Code search (graphify)
+- A graphify graph exists for this repo. For structural questions (who calls X, what depends on Y, how do A and B connect, where does Z live), use graphify first: MCP tools query_graph / get_neighbors / shortest_path, or `graphify query "<question>"`. Do this BEFORE Grep/Glob/Read.
+- Read GRAPH_REPORT.md only for architecture overviews, never for specific lookups.
+- Division of labor: graphify = cross-file structure and discovery; Serena = exact symbol bodies and symbol-level edits once the graph has named the target.
+- Fall back to Grep/Read only for literal strings, non-code files, or when the graph has no answer.
+- After code edits run `graphify update .` (or rely on the post-commit hook).
 
 ## Comments
 

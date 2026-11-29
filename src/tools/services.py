@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
 
+from tools import models
 from tools.kb import find_kb, load_registry
 from tools.system import global_env
 
@@ -15,6 +17,20 @@ LINUX_SYSTEMD_UNITS = (
     "lightrag-watchdog@.service",
     "lightrag-mcp.service",
 )
+
+
+# Units installed when present in the repo but not required (older checkouts and
+# tests ship only the three core units).
+OPTIONAL_UNITS = (
+    "lightrag-dreaming.service",
+    "lightrag-dreaming.timer",
+    "lightrag-ingest@.service",
+    "lightrag-ingest@.timer",
+)
+
+# Characters allowed in a KB name used as a systemd instance name. Restricting
+# them keeps the name a single, unescaped unit-name component.
+INSTANCE_NAME_PATTERN = re.compile(r"^[A-Za-z0-9_.-]+$")
 
 
 def _completed_process(args: list[str], returncode: int, stdout: str = "", stderr: str = "") -> subprocess.CompletedProcess[str]:
@@ -121,7 +137,7 @@ def install_user_units(repo_root: Path, home: Path, env: dict[str, str] | None =
     src_dir = repo_root / "deploy" / "systemd"
     if not src_dir.is_dir():
         src_dir = repo_root / "systemd"
-    for optional in ("lightrag-dreaming.service", "lightrag-dreaming.timer"):
+    for optional in OPTIONAL_UNITS:
         if (src_dir / optional).is_file():
             unit_names.append(optional)
     for name in unit_names:
@@ -245,4 +261,68 @@ def doctor_report() -> list[dict[str, object]]:
     for unit in status_linux_units(env):
         report.append(service_status(unit))
     report.append(_funnel_status(env))
+    # Probe every model role: a one-token chat call and a one-text embedding call.
+    for settings in models.all_role_settings(env):
+        result = models.probe_role(settings, env, timeout=15.0)
+        report.append({
+            "name": f"model:{settings['role']}",
+            "ok": result["ok"],
+            "details": f"{models.describe_role(settings)} -> {result['details']}",
+        })
     return report
+
+
+# ---- Per-KB unit control (ingest worker, LightRAG server) -------------------------
+
+# Build the unit name for a KB, e.g. kb_unit("ingest", "notes") ->
+# "lightrag-ingest@notes.service". Raises ValueError for names that are not a
+# plain instance name, so a crafted KB name can never reach systemctl.
+def kb_unit(kind: str, kb_name: str) -> str:
+    if not INSTANCE_NAME_PATTERN.match(kb_name or ""):
+        raise ValueError(f"KB name {kb_name!r} cannot be used as a systemd instance name.")
+    return f"lightrag-{kind}@{kb_name}.service"
+
+
+# True when the template unit is installed for this user, the user manager is
+# reachable and the KB name is a valid instance name. Callers fall back to a
+# plain detached process when this is False, so the system works without units.
+def unit_usable(template: str, kb_name: str) -> bool:
+    if not INSTANCE_NAME_PATTERN.match(kb_name or ""):
+        return False
+    if not (_systemd_user_dir() / template).is_file():
+        return False
+    return systemctl_user("show-environment").returncode == 0
+
+
+# True while a unit is running (a oneshot that is executing reports "activating").
+def unit_is_active(unit: str) -> bool:
+    result = systemctl_user("is-active", unit)
+    return result.stdout.strip() in ("active", "activating")
+
+
+# Start a unit. With block=False the call returns immediately (--no-block), which is
+# what adapters need so CLI and MCP never wait for an ingestion pass.
+# Starting an already running unit is a no-op, which makes this idempotent.
+# Returns {"ok": bool, "error": str}.
+def start_unit(unit: str, block: bool = False) -> dict[str, object]:
+    args = ["start"] if block else ["start", "--no-block"]
+    result = systemctl_user(*args, unit)
+    return {"ok": result.returncode == 0, "error": result.stderr.strip()}
+
+
+# Stop a unit; stopping an inactive unit is not an error.
+def stop_unit(unit: str) -> dict[str, object]:
+    result = systemctl_user("stop", unit)
+    return {"ok": result.returncode == 0, "error": result.stderr.strip()}
+
+
+# Enable or disable the periodic ingestion timer of a KB (and start or stop it now).
+# Returns {"ok": bool, "unit": str, "error": str}.
+def set_ingest_timer(kb_name: str, enabled: bool) -> dict[str, object]:
+    unit = kb_unit("ingest", kb_name)[: -len(".service")] + ".timer"
+    if not unit_usable("lightrag-ingest@.timer", kb_name):
+        return {"ok": False, "unit": unit,
+                "error": "ingest timer not installed; run `ragcli service install-units` first"}
+    action = "enable" if enabled else "disable"
+    result = systemctl_user(action, "--now", unit)
+    return {"ok": result.returncode == 0, "unit": unit, "error": result.stderr.strip()}

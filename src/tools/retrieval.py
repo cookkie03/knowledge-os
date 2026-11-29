@@ -682,7 +682,7 @@ class Retrieval:
             started = ingest_tools.start_background(kb, env=self.env)
         except Exception as exc:
             return {"error": "INBOX_CONSUME_FAILED", "kb": kb, "message": str(exc)}
-        return {"ok": True, "status": "queued", "pid": started["pid"], "job_id": job_id}
+        return {"ok": True, "status": "queued", "pid": started["pid"], "mode": started.get("mode"), "job_id": job_id}
 
     def inbox_status(self, kb: str) -> dict[str, Any]:
         """Return inbox queue counts and jobs."""
@@ -698,7 +698,7 @@ class Retrieval:
             started = ingest_tools.start_background(kb, env=self.env)
         except Exception as exc:
             return {"error": "SOURCE_INGEST_FAILED", "kb": kb, "message": str(exc)}
-        return {"ok": True, "status": "queued", "pid": started["pid"]}
+        return {"ok": True, "status": "queued", "pid": started["pid"], "mode": started.get("mode")}
 
     @staticmethod
     def _not_found(kb: str) -> dict[str, Any]:

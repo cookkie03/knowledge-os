@@ -1,0 +1,13 @@
+[Unit]
+Description=Periodic ingestion pass for KB %i
+
+[Timer]
+# First pass shortly after the timer starts, then a pause after each pass ends
+# (OnUnitInactiveSec counts from the end of the last run, so passes never overlap).
+OnBootSec=3min
+OnUnitInactiveSec=10min
+RandomizedDelaySec=30
+Unit=lightrag-ingest@%i.service
+
+[Install]
+WantedBy=timers.target

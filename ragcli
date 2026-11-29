@@ -9,6 +9,6 @@ done
 ROOT="$(cd "$(dirname "$SOURCE")" && pwd)"
 
 if [ -x "$ROOT/.venv/bin/python" ]; then
-  exec "$ROOT/.venv/bin/python" "$ROOT/src/cli/ragcli.py" "$@"
+  exec "$ROOT/.venv/bin/python" "$ROOT/src/run_cli.py" "$@"
 fi
-exec python3 "$ROOT/src/cli/ragcli.py" "$@"
+exec python3 "$ROOT/src/run_cli.py" "$@"

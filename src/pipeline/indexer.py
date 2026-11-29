@@ -75,6 +75,42 @@ class DocumentIndexingFailedError(LightRAGError):
     """Raised when LightRAG sets a document status to FAILED."""
 
 
+class DocumentTransientError(DocumentIndexingFailedError):
+    """A FAILED document whose error is a transient provider problem (rate limit,
+    5xx, timeout, exhausted credit). It must be retried by the next pass, never
+    kept as failed forever. `doc_id` is the LightRAG id of the failed document."""
+
+    def __init__(self, message: str, doc_id: str | None = None) -> None:
+        super().__init__(message)
+        self.doc_id = doc_id
+
+
+# Text fragments of provider errors that a later pass can recover from.
+TRANSIENT_MARKERS = (
+    "429", "rate limit", "too many requests", "502", "503", "504", "500 ",
+    "timeout", "timed out", "overloaded", "connection", "temporarily",
+    "insufficient", "credit", "balance", "quota", "payment required",
+)
+
+
+# True when a failure message says the provider has no credit left.
+def is_credit_message(message: str) -> bool:
+    text = (message or "").lower()
+    for marker in ("insufficient", "credit", "balance", "quota", "payment required"):
+        if marker in text:
+            return True
+    return False
+
+
+# True when a LightRAG failure message looks like a transient provider error.
+def is_transient_failure(message: str) -> bool:
+    text = (message or "").lower()
+    for marker in TRANSIENT_MARKERS:
+        if marker in text:
+            return True
+    return False
+
+
 class DocumentIndexingTimeoutError(LightRAGError):
     """Raised when a document does not reach PROCESSED within timeout."""
 
@@ -465,9 +501,10 @@ class LightRAGClient:
                     return doc
                 if status == "FAILED":
                     err = doc.get("error_message") or doc.get("detail") or "FAILED status in LightRAG"
-                    raise DocumentIndexingFailedError(
-                        f"Indexing failed in LightRAG for '{file_source}': {err}"
-                    )
+                    message = f"Indexing failed in LightRAG for '{file_source}': {err}"
+                    if is_transient_failure(str(err)):
+                        raise DocumentTransientError(message, doc_id=doc.get("id"))
+                    raise DocumentIndexingFailedError(message)
 
             time.sleep(poll_interval)
 
@@ -735,6 +772,17 @@ class ProtectedIndexer:
                     reused=False,
                     details=insert_res,
                 )
+            except DocumentTransientError as exc:
+                # A provider hiccup must not leave the document failed forever: drop the
+                # failed LightRAG record and keep the Catalog entry PENDING so the next
+                # pass submits it again instead of finding a duplicate FAILED document.
+                if exc.doc_id:
+                    self.client.delete_documents([exc.doc_id])
+                self.catalog.update_document_status(
+                    canonical_doc_id=canonical_id,
+                    lightrag_status="PENDING",
+                )
+                raise
             except Exception:
                 # Mark document FAILED in catalog
                 self.catalog.update_document_status(

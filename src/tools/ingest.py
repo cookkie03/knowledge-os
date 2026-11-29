@@ -10,9 +10,11 @@ from __future__ import annotations
 from pathlib import Path
 
 from pipeline.orchestrator import run_kb
+from pipeline.resources import limited_command
 from storage.catalog import Catalog, source_id_for
 from storage.inbox import get_inbox_status, load_inbox_jobs, queue_inbox_send, spawn_detached_job
 from storage.source_migration import migrate_registry_sources
+from tools import services
 from tools.kb import find_kb, load_registry, merged_runtime_env
 from tools.system import HOME, KB_ROOT, global_env
 
@@ -59,15 +61,32 @@ def run_all(source_ids: list[str] | None = None, include_inbox: bool = True,
     return {"kbs": reports}
 
 
-# Start one detached worker pass for a KB and return immediately with its pid and log.
-# Adapters use this instead of building worker commands themselves.
+# Start one background worker pass for a KB and return immediately.
+# Preferred path: the systemd unit lightrag-ingest@<kb>. It is idempotent (starting a
+# running unit does nothing, so there is never a second worker), survives restarts of
+# the MCP server and carries the unit's memory caps. If units are not installed, or
+# systemd refuses, a detached process is used instead, wrapped in a memory-capped scope
+# when possible. Adapters use this instead of building worker commands themselves.
+# Returns {"kb", "mode", "pid", "log", ...}; pid is None in systemd mode.
 def start_background(kb_name: str, env: dict[str, str] | None = None) -> dict:
     env = env or global_env()
     kb = _get_kb(kb_name, env)
+    if services.unit_usable("lightrag-ingest@.service", kb_name):
+        unit = services.kb_unit("ingest", kb_name)
+        already_running = services.unit_is_active(unit)
+        started = services.start_unit(unit)
+        if started["ok"]:
+            return {"kb": kb_name, "mode": "systemd", "unit": unit, "pid": None,
+                    "already_running": already_running,
+                    "log": f"journalctl --user -u {unit}"}
     log_path = Path(kb["data_dir"]) / "ingest.log"
     command = [env["ENGINE_PYTHON"], str(HOME / "src" / "run_cli.py"), "_worker_run", kb_name]
-    pid = spawn_detached_job(command, kb["data_dir"], log_path, env=merged_runtime_env(kb, env))
-    return {"kb": kb_name, "pid": pid, "log": str(log_path)}
+    runtime_env = merged_runtime_env(kb, env)
+    command = limited_command(command, memory_max=runtime_env.get("INGEST_MEMORY_MAX", ""),
+                              memory_high=runtime_env.get("INGEST_MEMORY_HIGH", ""),
+                              swap_max=runtime_env.get("INGEST_SWAP_MAX", ""))
+    pid = spawn_detached_job(command, kb["data_dir"], log_path, env=runtime_env)
+    return {"kb": kb_name, "mode": "detached", "pid": pid, "log": str(log_path)}
 
 
 # List jobs of a KB, newest first, optionally filtered by stage.
