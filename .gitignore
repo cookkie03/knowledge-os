@@ -36,3 +36,9 @@ docs/superpowers/
 .tokensave
 
 graphify-out/
+
+# Benchmark local data, caches and private corpora (M0b)
+bench/data/
+*.sqlite
+*.sqlite3
+bench/results/
