@@ -1,62 +1,65 @@
-# Knowledge OS — Benchmark Harness (M0b)
+# Knowledge OS - Benchmark Harness (M0b)
 
-Harness modulare per la valutazione comparativa di modelli di embedding multilingue, strategie di chunking e varianti di retrieval per Knowledge OS.
+Modular harness comparing multilingual embedding models, chunking strategies and retrieval variants.
 
-## Obiettivi e Principi Guida
+## Principles
 
-1. **Retrieval LLM-Free First (Decisione #1)**: La ricerca su corpus storico deve operare a bassa latenza e zero-token LLM in query path.
-2. **Robustness Over Speed (Decisione #10)**: Nessun crash > nessuna perdita dati > velocità. Batching contenuto per rispettare la finestra di contesto di Ollama (4.096 token su CPU) ed esecuzione controllata con priorità `nice -n 10`.
-3. **Rigida Tutela della Privacy**:
-   - Il repository è **pubblico**.
-   - Nessun testo di chat, titolo di file, query reale, dato personale o token è versionato.
-   - I corpus reali e i database di embedding risiedono esclusivamente in `bench/data/` (rigorosamente git-ignored).
-   - I test automatici in CI usano esclusivamente `bench/synthetic_fixtures.py`.
+1. **LLM-free retrieval**: no LLM tokens in the query path.
+2. **Robustness over speed**: no crash > no data loss > speed. Keep batches small (Ollama context is 4,096 tokens on CPU); run with `nice -n 10`.
+3. **Privacy (the repo is public)**: no chat text, titles, real queries, personal data or tokens are versioned. Real corpora and embedding DBs live only in `bench/data/` (git-ignored); results go to `bench/results/` (git-ignored). Tests use only synthetic data (`bench/synthetic_fixtures.py` and inline strings).
 
----
+## Modules
 
-## Architettura e Moduli
+- `config.py`: choice-rule parameters, duplicate thresholds, candidate models.
+- `chunker.py`: token chunker (~500 tokens, ~50 overlap), contextual header (`[SOURCE | DATE | TITLE]`), structure-aware Markdown chunker, content-addressed hashing. `chunk_text_tokens` raises `ValueError` unless `target_tokens > 0` and `0 <= overlap_tokens < target_tokens`.
+- `runner.py`: embedding cache, dense / weighted-fusion / exact-identifier retrieval, small-to-big expansion, `truncate_and_normalize(matrix, dim)`.
+- `variants.py`: pure builders for the A/B variants (`build_contextual_header_chunks`, `build_markdown_chunks`).
+- `speed_bench.py`: throughput levers (batch size, chunk size, peak RSS).
+- `run_m0b.py`: orchestrator.
 
-- `bench/config.py`: Definizione formale dei parametri della regola di scelta e soglie di duplicazione.
-- `bench/chunker.py`: Chunker unificato (~500 token, overlap ~50), varianti con intestazione contestuale (`[SOURCE | DATE | TITLE]`), chunker strutturale per Markdown (rispetta tabelle e blocchi di codice) e content-addressed hashing (SHA-256 su testo normalizzato per deduplica con provenance, Issue #23).
-- `bench/runner.py`: Motore di retrieval vettoriale e lessicale (Dense Cosine, BM25, Fusione lineare pesata, Reciprocal Rank Fusion, Small-to-big context expansion su finestre di vicinato).
-- `bench/speed_bench.py`: Profilazione empirica delle leve di throughput (scaling batch size, token per chunk, picco RSS memoria).
-- `bench/synthetic_fixtures.py`: Dataset e query sintetiche per unit test in `tests/test_benchmark_harness.py`.
-- `bench/run_m0b.py`: Script orchestratore che calcola la matrice comparativa completa.
+## Choice rule
 
----
-
-## Regola di Scelta Ufficiale ($S$)
-
-Per selezionare in modo deterministico il modello e la pipeline da congelare nei metadati dell'indice (#2):
-
-$$Q = 0.5 \cdot \text{MRR} + 0.5 \cdot \text{Recall@10}$$
-
-$$S = Q - 0.01 \cdot \left(e^{t/2} - 1\right)$$
-
-Dove:
-- $Q \in [0, 1]$ rappresenta la qualità di retrieval su tutte le 40 query del benchmark.
-- $t$ è il tempo medio di inferenza espresso in **secondi per chunk**.
-- Penalità di lentezza: per modelli veloci ($t < 0.5\text{s}$), la penalità è trascurabile; per modelli molto lenti ($t > 3\text{s}$), la penalità esponenziale scoraggia configurazioni non sostenibili su CPU.
-- **Tie-breaking**: se due configurazioni hanno uno score $S$ entro $\Delta \le 0.01$, viene scelta la configurazione più veloce. Differenze di qualità inferiori a una query ($1/40 = 0.025$) sono considerate pareggi statistici.
-
----
-
-## Soglie di Calibrazione Duplicati (Issue #23, #25)
-
-Basate sulla distribuzione di similarità coseno tra coppie di chunk nel sottocorpus:
-- **Stesso Contenuto ($\ge 0.95$)**: contenuto identico o con minime variazioni di spaziatura/punteggiatura. Trigger per merge immediato delle sorgenti di provenienza.
-- **Quasi Duplicato ($\ge 0.88$)**: cluster di note clonate o riassunti ad altissima sovrapposizione semantica. Raggruppati in visualizzazione senza cancellazione delle sorgenti.
-
----
-
-## Esecuzione dei Test
-
-Per eseguire i test unitari sintetici:
-```bash
-pytest tests/test_benchmark_harness.py -v
+```
+Q = 0.5 * MRR + 0.5 * recall@10
+S = Q - 0.01 * (exp(t / 2) - 1)      # t = seconds per chunk
 ```
 
-Per eseguire il benchmark reale (richiede Ollama attivo con i modelli candidati e dati in `bench/data/`):
+Ties: scores within 0.01 pick the faster config; quality differences below one query (1/40 = 0.025) are ties.
+
+## Retrieval details
+
+- **Embedding cache**: SQLite table `embeddings_v2`, key `(model, dim, sha256 of the exact embedded text)`. Changed text (or header) is re-embedded. The legacy `embeddings` table (keyed by `chunk_id`) is left untouched and ignored; no manual migration is needed.
+- **Small-to-big** (`neighbor_window`): neighbors are added only from the *same conversation* as the ranked chunk and are returned separately as `context_chunks` per query. Metrics (recall@5/10, MRR) use the ranked chunks only, so **conversation-level metrics are identical with or without expansion**.
+- **Exact identifier boost** (+0.2 on chunks containing the identifier): triggers only on UUIDs, hex strings >= 8 chars, e-mail addresses, file paths (path-like `/` or known extension) and codes of >= 4 chars with a digit plus letters or `_ - .`. Plain words, years and short/numeric-only tokens do not trigger.
+- **Structural chunking**: a fenced code block or table larger than `target_tokens` stays in one chunk up to `hard_max_tokens` (default 3000, below the 4096 context). Above that it is split at line boundaries only (a single over-long line is kept whole), each code part re-wrapped in its own fence with the same language tag, each table part repeating the header row.
+
+## Duplicates
+
+Only **byte-identical normalized content** (SHA-256 of the normalized text) shares a chunk. Similarity is never a merge; matches are linked clusters and no source is dropped:
+
+- `strong_near_duplicate` (cosine >= 0.95, formerly `same_content_merge`): linked, flagged for review.
+- `near_duplicate_cluster` (cosine >= 0.88): grouped in display.
+
+Thresholds depend on dimension; recalibrate with `--dim` (default 512: truncate + L2-renormalize).
+
+## Running
+
+Tests (synthetic, no Ollama):
 ```bash
-python3 bench/run_m0b.py
+pytest tests/test_benchmark_harness.py tests/test_benchmark_chunker.py \
+       tests/test_benchmark_runner.py tests/test_benchmark_speed.py tests/test_benchmark_variants.py
 ```
+
+Benchmark (needs Ollama with the candidate models and data in `bench/data/`):
+```bash
+python3 bench/run_m0b.py [--only a,b,c] [--model qwen3-embedding:0.6b] [--dim 512]
+python3 bench/speed_bench.py
+```
+
+`--only` variants: `baseline, instruct, truncation, fusion, exact_ident, small_to_big, bge_m3, gemma_reference, contextual_header, structural_chunking, duplicate_calibration, paired`. A subset run writes `m0b_benchmark_report_<variants>.json`; the full run writes `m0b_benchmark_report.json`. `--model` is the primary model; `--dim` applies to `contextual_header`, `structural_chunking` and `duplicate_calibration`. All rows share one schema (`model, dim, variant, quality_Q, score_S, s_per_chunk, peak_ram_mb, metrics`).
+
+- `contextual_header`: embeds `[SOURCE | DATE | TITLE]` + text and compares it with the baseline at the same dim (title falls back to the conversation id).
+- `structural_chunking`: reads `bench/data/markdown_sample/*.md` and `bench/data/markdown_queries.jsonl` (same schema as `queries.jsonl`, `target_conversation_id` = file stem); compares `chunk_markdown_structural` with plain token chunking. Skipped if the files are absent.
+- Labels: Qwen3 reductions to 512/256 are `mrl_*` (Matryoshka-trained); BGE-M3 is not, so its 512-dim row is `truncation_512`.
+
+Speed bench: one untimed warm-up, batch sizes up to 32 chunks (corpus sample cycled if small), 3 repeats each, reporting median/min/max s/chunk. 250/500/1000-token cases are built with the chunker's tiktoken encoder and the actual token count is recorded. The recommended batch size and its reason are computed from the measured medians (smallest batch within 5% of the best).
