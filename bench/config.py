@@ -25,10 +25,13 @@ def compute_score(quality: float, seconds_per_chunk: float) -> float:
     penalty = SPEED_PENALTY_COEFF * (math.exp(seconds_per_chunk * SPEED_EXP_FACTOR) - 1.0)
     return quality - penalty
 
-# Duplicate detection thresholds (calibrated on subcorpus)
-# Initial heuristics to calibrate
-DEFAULT_SAME_CONTENT_THRESHOLD = 0.96
+# Duplicate detection thresholds (cosine similarity; initial heuristics, recalibrate per dim).
+# IMPORTANT: ONLY byte-identical normalized content (SHA-256 of the normalized text, see
+# chunker.compute_chunk_hash) shares a chunk. Any similarity-based match below is a
+# LINKED CLUSTER for display/review - never a merge, and no source is ever dropped.
+DEFAULT_STRONG_NEAR_DUPLICATE_THRESHOLD = 0.95  # formerly "same_content_merge"
 DEFAULT_NEAR_DUPLICATE_THRESHOLD = 0.88
+DEFAULT_CALIBRATION_DIM = 512
 
 # Models to evaluate
 CANDIDATE_MODELS = [
