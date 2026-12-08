@@ -233,7 +233,6 @@ src/knowledge_os/
   cli.py            the kos command    integrations.py   client registration
 tests/              offline test suite (synthetic fixtures, fake embedder)
 docs/               glossary and architecture decision records
-legacy/             the previous LightRAG-based implementation, kept for reference
 ```
 
 ## Development
