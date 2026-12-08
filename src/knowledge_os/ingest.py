@@ -127,7 +127,11 @@ def ingest_source(db, embedder, config, source, log, force=False, allow_mass_del
     stats = {"scanned": 0, "added": 0, "updated": 0, "unchanged": 0, "deleted": 0, "empty": 0,
              "failed": 0, "embedded_chunks": 0, "seconds": 0.0}
     started = time.monotonic()
-    store.record_source_run(db, name, "running")
+    # Only full runs report in source_runs: a targeted capture runs alongside a
+    # full ingest and would otherwise mark that still-running source as done.
+    full_run = only_paths is None
+    if full_run:
+        store.record_source_run(db, name, "running")
     try:
         if hasattr(adapter, "prepare") and only_paths is None:
             adapter.prepare(source, config, log)
@@ -194,12 +198,14 @@ def ingest_source(db, embedder, config, source, log, force=False, allow_mass_del
             # that is about to reuse them.
             store.collect_garbage(db)
         stats["seconds"] = round(time.monotonic() - started, 1)
-        store.record_source_run(db, name, "ok", stats)
+        if full_run:
+            store.record_source_run(db, name, "ok", stats)
         return stats
     except BaseException as error:
         stats["seconds"] = round(time.monotonic() - started, 1)
         reason = "interrupted" if isinstance(error, KeyboardInterrupt) else str(error)
-        store.record_source_run(db, name, "failed", stats, reason)
+        if full_run:
+            store.record_source_run(db, name, "failed", stats, reason)
         raise
 
 

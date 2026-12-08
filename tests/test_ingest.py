@@ -173,6 +173,15 @@ def test_targeted_run_proceeds_while_a_full_run_holds_the_lock(make_runtime, not
         full_run.release()
 
 
+def test_targeted_run_leaves_the_source_run_status_alone(make_runtime, notes_dir):
+    rt = make_runtime(_sources(notes_dir))
+    store.record_source_run(rt["db"], "notes", "running")
+    before = dict(rt["db"].execute("SELECT * FROM source_runs WHERE source = 'notes'").fetchone())
+    _run(rt, only_paths=[str(notes_dir / "garden.md")])
+    after = dict(rt["db"].execute("SELECT * FROM source_runs WHERE source = 'notes'").fetchone())
+    assert after == before
+
+
 def test_archive_sources_keep_documents_whose_originals_vanished(make_runtime, notes_dir):
     rt = make_runtime(_sources(notes_dir) + "keep_missing = true\n")
     _run(rt)
