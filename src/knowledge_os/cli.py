@@ -43,6 +43,7 @@ type = "claude-code"
 """
 
 
+# Print a value as pretty JSON.
 def _print_json(value):
     print(json.dumps(value, indent=2, ensure_ascii=False, default=str))
 
@@ -53,6 +54,7 @@ def _log(message):
     print(f"{now_iso()} {message}", file=sys.stderr, flush=True)
 
 
+# Create the configuration file and database.
 def cmd_init(args):
     path = config_path()
     if path.exists() and not args.force:
@@ -139,6 +141,7 @@ def _check_source(source):
     return "ok", "configured"
 
 
+# Run an ingest pass over the configured sources.
 def cmd_ingest(args):
     runtime = open_runtime()
     try:
@@ -157,6 +160,7 @@ def cmd_ingest(args):
     return 1 if failed else 0
 
 
+# Ingest a single transcript file.
 def cmd_capture(args):
     runtime = open_runtime()
     try:
@@ -168,6 +172,7 @@ def cmd_capture(args):
     return 0
 
 
+# Print database and source status.
 def cmd_status(args):
     runtime = open_runtime()
     db = runtime["db"]
@@ -193,6 +198,7 @@ def cmd_status(args):
     return 0
 
 
+# Print search hits in ranked order.
 def _print_hits(hits):
     for rank, hit in enumerate(hits, start=1):
         origin = hit["sources"][0]
@@ -202,6 +208,7 @@ def _print_hits(hits):
         print("   " + preview(hit["text"], 300))
 
 
+# Search the knowledge base.
 def cmd_search(args):
     runtime = open_runtime()
     try:
@@ -223,6 +230,7 @@ def cmd_search(args):
     return 0
 
 
+# Print one document by id.
 def cmd_show(args):
     runtime = open_runtime()
     document = store.get_document(runtime["db"], args.document_id)
@@ -238,6 +246,7 @@ def cmd_show(args):
     return 0
 
 
+# Store a durable fact.
 def cmd_remember(args):
     runtime = open_runtime()
     try:
@@ -256,6 +265,7 @@ def cmd_remember(args):
     return 0
 
 
+# Recall facts matching a query.
 def cmd_recall(args):
     runtime = open_runtime()
     try:
@@ -270,6 +280,7 @@ def cmd_recall(args):
     return 0
 
 
+# List or modify stored facts.
 def cmd_facts(args):
     runtime = open_runtime()
     db = runtime["db"]
@@ -302,6 +313,7 @@ def cmd_facts(args):
         db.close()
 
 
+# Promote and review candidate facts.
 def cmd_dream(args):
     runtime = open_runtime()
     try:
@@ -312,6 +324,7 @@ def cmd_dream(args):
     return 0
 
 
+# Report duplicate documents and chunks.
 def cmd_duplicates(args):
     runtime = open_runtime()
     try:
@@ -338,6 +351,7 @@ def cmd_duplicates(args):
     return 0
 
 
+# Create a database backup.
 def cmd_backup(args):
     runtime = open_runtime()
     try:
@@ -348,6 +362,7 @@ def cmd_backup(args):
     return 0
 
 
+# Re-embed all chunks and facts.
 def cmd_reindex(args):
     config = load_config()
     db = store.open_store(database_path(config))
@@ -359,6 +374,7 @@ def cmd_reindex(args):
     return 0
 
 
+# Start the MCP server.
 def cmd_mcp(args):
     from .mcp_server import serve
 
@@ -366,21 +382,25 @@ def cmd_mcp(args):
     return 0
 
 
+# Run a lifecycle hook event.
 def cmd_hook(args):
     return hooks.run_hook(args.event)
 
 
+# Install client integration and hooks.
 def cmd_install(args):
     result = integrations.install(args.client, dry_run=args.dry_run, hooks=not args.no_hooks)
     _print_json(result)
     return 0
 
 
+# Remove client integration and hooks.
 def cmd_uninstall(args):
     _print_json(integrations.uninstall(args.client, dry_run=args.dry_run))
     return 0
 
 
+# Build the argparse command parser.
 def build_parser():
     parser = argparse.ArgumentParser(prog="kos", description="Knowledge OS: local memory and retrieval for agents.")
     parser.add_argument("--version", action="version", version=f"kos {__version__}")

@@ -129,6 +129,7 @@ def chatgpt_messages(conversation):
     return messages
 
 
+# Scan a ChatGPT export.
 def _chatgpt_scan(source, config):
     refs = []
     for conversation in _load_json_lists(source["path"], _CHATGPT_FILE):
@@ -143,6 +144,7 @@ def _chatgpt_scan(source, config):
     return refs
 
 
+# Load one ChatGPT conversation.
 def _chatgpt_load(source, ref):
     conversation = ref["conversation"]
     messages = chatgpt_messages(conversation)
@@ -251,10 +253,12 @@ def _load_json_objects(path, pattern):
     return objects
 
 
+# Return a zip member's filename.
 def _zip_name(info):
     return info.filename
 
 
+# Scan a Claude export.
 def _claude_scan(source, config):
     refs = []
     for conversation in _load_json_lists(source["path"], _CLAUDE_FILE):
@@ -300,6 +304,7 @@ def _claude_scan(source, config):
     return refs
 
 
+# Load one Claude export item.
 def _claude_load(source, ref):
     data = ref["data"]
     item = ref["item"]
@@ -335,6 +340,7 @@ def _claude_load(source, ref):
 # and `load` attributes (like adapter modules); this tiny holder lets the two
 # export formats share one module.
 class _Adapter:
+    # Bind scan and load functions.
     def __init__(self, scan, load):
         self.scan = scan
         self.load = load

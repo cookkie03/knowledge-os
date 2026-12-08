@@ -41,6 +41,7 @@ class IngestError(RuntimeError):
 class IngestLock:
     """Exclusive advisory lock held for the duration of an ingest run."""
 
+    # Initialize the ingest lock file handle.
     def __init__(self, data_dir):
         self.path = Path(data_dir) / "ingest.lock"
         self.handle = None
@@ -61,6 +62,7 @@ class IngestLock:
         self.handle.write(str(os.getpid()))
         self.handle.flush()
 
+    # Release the ingest lock.
     def release(self):
         if self.handle is not None:
             fcntl.flock(self.handle, fcntl.LOCK_UN)

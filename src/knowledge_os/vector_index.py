@@ -31,6 +31,7 @@ from .store import generation
 _CACHE = {}
 
 
+# Return the index directory path.
 def _index_dir(data_dir):
     return Path(data_dir) / "index"
 

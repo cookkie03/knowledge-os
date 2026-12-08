@@ -44,6 +44,7 @@ ADAPTERS = {
 ARCHIVE_TYPES = {"chatgpt-export", "claude-export", "claude-code"}
 
 
+# Whether missing documents are kept.
 def keeps_missing(source):
     return bool(source.get("keep_missing", source.get("type") in ARCHIVE_TYPES))
 

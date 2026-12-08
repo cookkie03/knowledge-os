@@ -144,6 +144,7 @@ def run_in_transaction(db, work, *args):
     return result
 
 
+# Read a meta value.
 def get_meta(db, key, default=None):
     row = db.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
     if row is None:
@@ -151,6 +152,7 @@ def get_meta(db, key, default=None):
     return row["value"]
 
 
+# Write a meta value.
 def set_meta(db, key, value):
     db.execute(
         "INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
@@ -165,6 +167,7 @@ def bump_generation(db):
     set_meta(db, "generation", str(current + 1))
 
 
+# Return the change generation.
 def generation(db):
     return int(get_meta(db, "generation", "0"))
 
@@ -185,6 +188,7 @@ def check_embedding_identity(db, model, dimensions):
         )
 
 
+# Store the embedding model identity.
 def set_embedding_identity(db, model, dimensions):
     set_meta(db, "embedding_model", model)
     set_meta(db, "embedding_dimensions", str(int(dimensions)))
@@ -222,6 +226,7 @@ def write_document(db, source, doc, fingerprint, content_hash, chunks, vectors):
     return run_in_transaction(db, _write_document, source, doc, fingerprint, content_hash, chunks, vectors)
 
 
+# Insert or update a document.
 def _write_document(db, source, doc, fingerprint, content_hash, chunks, vectors):
     row = db.execute(
         """
@@ -276,6 +281,7 @@ def delete_documents(db, source, uris):
     return run_in_transaction(db, _delete_documents, source, list(uris))
 
 
+# Delete documents by uri.
 def _delete_documents(db, source, uris):
     removed = 0
     for uri in uris:
@@ -291,6 +297,7 @@ def collect_garbage(db):
     return run_in_transaction(db, _collect_garbage)
 
 
+# Delete unreferenced chunks.
 def _collect_garbage(db):
     cursor = db.execute(
         "DELETE FROM chunks WHERE NOT EXISTS (SELECT 1 FROM document_chunks dc WHERE dc.chunk_id = chunks.id)"
@@ -456,6 +463,7 @@ def phrase_matches(db, phrase, limit=200):
 
 # Record the start or the end of one source's ingest run for `kos status`.
 def record_source_run(db, source, status, stats=None, error=""):
+    # Record a source run row.
     def work(db):
         if status == "running":
             db.execute(

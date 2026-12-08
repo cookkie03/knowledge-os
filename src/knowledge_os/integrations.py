@@ -47,10 +47,12 @@ def kos_executable():
     raise IntegrationError("cannot find the `kos` executable; install the package first (./install.sh)")
 
 
+# Return the Claude settings.json path.
 def claude_settings_path():
     return Path(os.environ.get("CLAUDE_CONFIG_DIR") or "~/.claude").expanduser() / "settings.json"
 
 
+# Check whether a hook entry belongs to us.
 def _is_our_hook(entry, kos):
     for hook in entry.get("hooks") or []:
         command = hook.get("command") or ""
@@ -97,6 +99,7 @@ def _write_json_atomic(path, data):
         raise
 
 
+# Install or remove our hooks in settings.
 def update_claude_hooks(install=True, dry_run=False, settings_path=None):
     kos = kos_executable()
     path = Path(settings_path) if settings_path else claude_settings_path()
@@ -129,6 +132,7 @@ def _our_hooks(settings, kos):
     return found
 
 
+# Run a subprocess command.
 def _run(command):
     completed = subprocess.run(command, capture_output=True, text=True, timeout=60)
     return completed.returncode, (completed.stdout + completed.stderr).strip()
@@ -159,6 +163,7 @@ def register_mcp(client, install=True, dry_run=False):
     return {"client": client, "commands": commands}
 
 
+# Install MCP server and hooks for a client.
 def install(client, dry_run=False, hooks=True):
     result = {"mcp": register_mcp(client, install=True, dry_run=dry_run)}
     if client == "claude-code" and hooks:
@@ -166,6 +171,7 @@ def install(client, dry_run=False, hooks=True):
     return result
 
 
+# Uninstall MCP server and hooks for a client.
 def uninstall(client, dry_run=False):
     result = {"mcp": register_mcp(client, install=False, dry_run=dry_run)}
     if client == "claude-code":

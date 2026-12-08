@@ -62,6 +62,7 @@ def build_server(runtime=None):
     # threads at once, so every tool body runs under this lock.
     lock = threading.Lock()
 
+    # Search tool: return matching facts and chunks.
     @server.tool(annotations=READ_ONLY)
     def search(query: str, k: int = 8, sources: list[str] | None = None, kinds: list[str] | None = None,
                since: str | None = None, mode: str = "semantic", context: int = 0) -> dict:
@@ -83,6 +84,7 @@ def build_server(runtime=None):
                               since=since, mode=mode, context=context)
             return {"facts": facts, "hits": hits}
 
+    # Read tool: return a document by id.
     @server.tool(annotations=READ_ONLY)
     def get_document(document_id: int, offset: int = 0, max_chars: int = 20000) -> dict:
         """Read a document by id (from search results), in pages of `max_chars` characters."""
@@ -99,6 +101,7 @@ def build_server(runtime=None):
             document["next_offset"] = offset + max_chars if offset + max_chars < len(text) else None
             return document
 
+    # Recall tool: return relevant facts.
     @server.tool(annotations=READ_ONLY)
     def recall(query: str, k: int = 5, scope: str | None = None) -> list[dict]:
         """Recall stored facts (preferences, decisions, rules) relevant to a query.
@@ -108,6 +111,7 @@ def build_server(runtime=None):
         with lock:
             return memory.recall(db, embedder, query, k=max(1, min(int(k), 20)), scope=scope)
 
+    # Remember tool: store a durable fact.
     @server.tool(annotations=WRITE)
     def remember(text: str, category: str = "general", scope: str = "global", confirmed: bool = False) -> dict:
         """Store a durable fact about the user or their projects.
@@ -121,6 +125,7 @@ def build_server(runtime=None):
             return memory.remember(db, embedder, config, text, category=category, scope=scope,
                                    origin="agent", status=status)
 
+    # Update tool: change a fact's status.
     @server.tool(annotations=WRITE)
     def update_fact(fact_id: int, action: str, text: str | None = None, reason: str = "") -> dict:
         """Change a fact's status: action is "confirm", "retire" or "supersede" (needs `text`).
@@ -138,18 +143,21 @@ def build_server(runtime=None):
                 return memory.supersede(db, embedder, config, int(fact_id), text, origin="agent")
             raise ValueError("action must be confirm, retire or supersede")
 
+    # List tool: return stored facts.
     @server.tool(annotations=READ_ONLY)
     def list_facts(status: str | None = None, category: str | None = None, limit: int = 50) -> list[dict]:
         """List stored facts, newest first, optionally filtered by status or category."""
         with lock:
             return memory.list_facts(db, status=status, category=category, limit=max(1, min(int(limit), 500)))
 
+    # List tool: return source summaries.
     @server.tool(annotations=READ_ONLY)
     def list_sources() -> dict:
         """List the indexed sources with document and chunk counts and the last ingest run."""
         with lock:
             return {"totals": store.totals(db), "sources": store.source_summary(db)}
 
+    # Find tool: report duplicated content.
     @server.tool(annotations=READ_ONLY)
     def find_duplicates(near: bool = False, threshold: float = 0.95, limit: int = 20) -> dict:
         """Report information duplicated across sources (identical documents, shared chunks,

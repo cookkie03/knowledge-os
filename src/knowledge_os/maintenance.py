@@ -121,6 +121,7 @@ def _near_pairs(db, config, dimensions, threshold, limit, block=256):
     return pairs
 
 
+# Format document entries as title strings.
 def _titles(entries):
     result = []
     for entry in entries:
@@ -181,6 +182,7 @@ def _reindex(db, embedder, log):
             texts.append(row["text"])
         matrix = embedder.embed_documents(texts)
 
+        # Write re-embedded chunk vectors.
         def write(db, rows=rows, matrix=matrix):
             for index, row in enumerate(rows):
                 db.execute("UPDATE chunks SET vector = ? WHERE id = ?", (matrix[index].tobytes(), row["id"]))
@@ -197,12 +199,14 @@ def _reindex(db, embedder, log):
             texts.append(row["text"])
         matrix = embedder.embed_documents(texts)
 
+        # Write re-embedded fact vectors.
         def write_facts(db):
             for index, row in enumerate(facts):
                 db.execute("UPDATE facts SET vector = ? WHERE id = ?", (matrix[index].tobytes(), row["id"]))
 
         store.run_in_transaction(db, write_facts)
 
+    # Finalize reindex and bump generation.
     def finish(db):
         store.set_embedding_identity(db, embedder.model, embedder.dimensions)
         db.execute("DELETE FROM meta WHERE key = 'reindex_in_progress'")

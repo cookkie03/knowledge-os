@@ -51,6 +51,7 @@ def _fact_dict(row, score=None):
     return fact
 
 
+# Record a fact event row.
 def _event(db, fact_id, event, detail=""):
     db.execute(
         "INSERT INTO fact_events (fact_id, event, detail, at) VALUES (?, ?, ?, ?)",
@@ -58,6 +59,7 @@ def _event(db, fact_id, event, detail=""):
     )
 
 
+# Fetch a fact row by id.
 def _get(db, fact_id):
     row = db.execute("SELECT * FROM facts WHERE id = ?", (fact_id,)).fetchone()
     if row is None:
@@ -118,6 +120,7 @@ def _similar(rows, vector, dimensions):
     return pairs
 
 
+# Sort key for descending score.
 def _by_score_desc(pair):
     return (-pair[1], pair[0]["id"])
 
@@ -237,6 +240,7 @@ def list_facts(db, status=None, category=None, limit=100):
 
 # Confirm a candidate (it becomes active). Confirming an active fact is a no-op.
 def confirm(db, fact_id, origin="user"):
+    # Confirm a candidate fact.
     def work(db):
         row = _get(db, fact_id)
         if row["status"] == "active":
@@ -252,6 +256,7 @@ def confirm(db, fact_id, origin="user"):
 
 # Withdraw a fact without replacement.
 def retire(db, fact_id, reason="", origin="user"):
+    # Retire a fact.
     def work(db):
         row = _get(db, fact_id)
         if row["status"] not in LIVE_STATUSES:
@@ -311,6 +316,7 @@ def dream(db, config, dimensions):
     promote_at = int(config["memory"]["promote_evidence"])
     report = {"promoted": [], "review": []}
 
+    # Promote eligible candidate facts.
     def work(db):
         rows = db.execute(
             "SELECT * FROM facts WHERE status = 'candidate' AND evidence >= ?", (promote_at,)

@@ -23,7 +23,7 @@ belong to many documents; every link is kept.
 **Embedding identity**: the model name and vector dimensions the whole index was
 built with. Mixing identities is refused; `kos reindex` changes it.
 
-**Generation**: a counter increased by every committed change to chunks or facts.
+**Generation**: a counter increased by every committed change to chunks.
 Derived data (the vector snapshot) is valid for exactly one generation.
 
 **Vector snapshot**: the memory-mapped copy of all chunk vectors used for search,
@@ -37,8 +37,12 @@ status: `candidate`, `active`, `superseded` or `retired`, an evidence count and 
 full event history.
 
 **Dreaming**: the nightly, deterministic consolidation of facts: promote
-well-evidenced candidates, merge candidates into matching active facts, report
-similar active facts for review.
+candidates with enough independent evidence and report similar facts for
+review. Nothing is merged on similarity.
+
+**Archive source**: a source whose originals disappear on purpose (pruned
+transcripts, chat exports). Its documents are kept when the original vanishes;
+mirror sources (folders, Drive, Notion) follow deletions.
 
 **Mass-deletion guard**: the rule that refuses a run which would delete more than
 a configured share of a source's documents.

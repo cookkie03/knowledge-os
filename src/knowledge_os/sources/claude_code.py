@@ -73,6 +73,7 @@ def parse_transcript(path):
     return messages, first, last, cwd
 
 
+# Scan Claude Code transcript files.
 def scan(source, config):
     patterns = source.get("paths") or DEFAULT_PATHS
     settings = dict(source)
@@ -84,6 +85,7 @@ def scan(source, config):
     return refs
 
 
+# Load one Claude Code transcript.
 def load(source, ref):
     messages, first, last, cwd = parse_transcript(ref["path"])
     if len(messages) < int(source.get("min_messages", 2)):

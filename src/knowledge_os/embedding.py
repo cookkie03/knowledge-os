@@ -41,6 +41,7 @@ def normalize_rows(matrix, dimensions):
 class OllamaEmbedder:
     """Embeds text through Ollama's /api/embed endpoint, in batches."""
 
+    # Configure the Ollama embedder.
     def __init__(self, url, model, dimensions, query_instruction="", batch_size=16, timeout=300,
                  keep_alive="30m", query_timeout=30):
         self.url = url.rstrip("/")
@@ -88,6 +89,7 @@ class OllamaEmbedder:
                 time.sleep(2 ** attempt)
         raise last_error
 
+    # Embed a list of documents into vectors.
     def embed_documents(self, texts):
         if not texts:
             return np.zeros((0, self.dimensions), dtype=np.float32)
@@ -130,11 +132,13 @@ class HashEmbedder:
     and is never used for real retrieval.
     """
 
+    # Configure the hash-based test embedder.
     def __init__(self, dimensions=64, model="hash-test"):
         self.model = model
         self.dimensions = int(dimensions)
         self.query_timeout = None
 
+    # Compute a hash vector for text.
     def _vector(self, text):
         vector = np.zeros(self.dimensions, dtype=np.float32)
         for word in text.lower().split():
@@ -147,6 +151,7 @@ class HashEmbedder:
             vector[index] += sign
         return vector
 
+    # Embed a list of documents into vectors.
     def embed_documents(self, texts):
         rows = []
         for text in texts:
@@ -155,6 +160,7 @@ class HashEmbedder:
             return np.zeros((0, self.dimensions), dtype=np.float32)
         return normalize_rows(np.stack(rows), self.dimensions)
 
+    # Embed a single query into a vector.
     def embed_query(self, text):
         return normalize_rows(self._vector(text)[None, :], self.dimensions)[0]
 

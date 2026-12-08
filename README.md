@@ -57,10 +57,17 @@ through three surfaces:
   followed; every file must resolve inside its root. The MCP server can add facts
   but cannot delete anything.
 - **Memory with a lifecycle.** Facts written by an agent start as `candidate`
-  and become `active` when confirmed, restated, or merged with an existing fact.
-  Corrections *supersede* instead of overwrite, and every transition is kept in
-  an event history. A nightly, LLM-free `dream` pass promotes, merges and reports
-  possible contradictions.
+  and become `active` only on independent evidence: a confirmation, a user
+  statement, or restatements on different days. One agent repeating itself
+  never promotes its own guess. Corrections *supersede* instead of overwrite,
+  and every transition is kept in an event history. A nightly, LLM-free `dream`
+  pass promotes well-evidenced candidates and reports near-identical facts for
+  review instead of merging them, because a near-identical sentence may be the
+  fact's negation.
+- **Archives stay archives.** Claude Code prunes old transcripts and a fresh
+  chat export lacks what was deleted upstream; documents of these archive
+  sources survive the loss of their original. Mirror sources (folders, Drive,
+  Notion) follow deletions, behind the mass-deletion guard.
 - **Fits a small machine.** Built and measured on a 6-core mini PC with no GPU
   and 13 GiB of RAM: embedding runs on CPU through Ollama, queries hit a
   memory-mapped vector snapshot shared by every process.
@@ -149,6 +156,7 @@ date_field = "date"
 [[sources]]
 name = "claude-code"                    # session transcripts; also fed live by the hook
 type = "claude-code"
+# keep_missing = true                   # default for archives: keep pruned transcripts
 ```
 
 | Source type | Reads | Fingerprint |
@@ -193,6 +201,20 @@ kos install|uninstall claude-code|codex | kos hook EVENT | kos capture TRANSCRIP
 - `kos doctor` exits non-zero when something is broken, so it can gate scripts.
 - Changing the embedding model is detected (`kos doctor`, `kos ingest` refuse to
   mix vectors); `kos reindex` re-embeds everything.
+
+## Known limitations
+
+- Secret scrubbing is pattern-based (known token formats, labelled
+  credentials); there is no entropy-based detection of unlabelled secrets yet.
+- Backups are rotated on the same disk as the database; copying the backup
+  directory off the machine is left to the user's own backup tooling.
+- Facts record when they were stated and changed, not a separate validity
+  interval; near-duplicate detection compares embeddings pairwise rather than
+  with MinHash clusters.
+- The HTTP MCP transport has no authentication and only binds to loopback;
+  use stdio (the default) or an authenticating proxy.
+- While a long ingest keeps Ollama busy, interactive queries may wait a few
+  seconds; the prompt hook gives up after its time budget and adds nothing.
 
 ## Project layout
 

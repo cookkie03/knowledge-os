@@ -36,6 +36,7 @@ class NotionError(RuntimeError):
     """Raised when the Notion API cannot be used."""
 
 
+# Return the Notion API token.
 def _token(source):
     env_name = source.get("token_env")
     if env_name and os.environ.get(env_name):
@@ -127,6 +128,7 @@ def property_text(prop):
     return ""
 
 
+# Extract a page's title.
 def page_title(page):
     for prop in (page.get("properties") or {}).values():
         if prop.get("type") == "title":
@@ -134,6 +136,7 @@ def page_title(page):
     return "Untitled"
 
 
+# Scan Notion pages.
 def scan(source, config):
     token = _token(source)
     include_archived = bool(source.get("include_archived"))
@@ -160,6 +163,7 @@ def scan(source, config):
     return refs
 
 
+# Load one Notion page.
 def load(source, ref):
     page = ref["page"]
     token = _token(source)

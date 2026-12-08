@@ -22,6 +22,7 @@ from ..config import expand_path
 from ..text import iso_from_epoch, preview
 
 
+# Read JSONL records from a file.
 def _records(source):
     path = expand_path(source["path"])
     records = []
@@ -39,6 +40,7 @@ def _records(source):
     return records
 
 
+# Convert a value to text.
 def _as_text(value):
     if value is None:
         return ""
@@ -53,6 +55,7 @@ def _as_text(value):
     return str(value)
 
 
+# Normalize a date value.
 def _date(value):
     if value in (None, ""):
         return None
@@ -61,6 +64,7 @@ def _date(value):
     return str(value)
 
 
+# Scan JSONL records.
 def scan(source, config):
     id_field = source.get("id_field", "id")
     refs = []
@@ -79,6 +83,7 @@ def scan(source, config):
     return refs
 
 
+# Load one JSONL record.
 def load(source, ref):
     record = ref["record"]
     text_fields = source.get("text_fields") or ["text"]

@@ -31,6 +31,7 @@ from .text import now_iso, preview
 CAPTURE_SOURCE = "claude-code"
 
 
+# Append a line to the hooks log.
 def _log(config, message):
     try:
         path = Path(config["data_dir"]) / "hooks.log"
@@ -41,6 +42,7 @@ def _log(config, message):
         pass
 
 
+# Write hook context to stdout.
 def _emit(event_name, context):
     if not context:
         return
@@ -61,6 +63,7 @@ def _session_facts(db, cwd, limit=12):
     return selected
 
 
+# Build the session-start context string.
 def session_start(runtime, payload):
     db = runtime["db"]
     lines = [

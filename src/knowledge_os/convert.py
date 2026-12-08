@@ -67,6 +67,7 @@ def _notebook_text(path):
     return "\n\n".join(parts)
 
 
+# Return the cached MarkItDown converter.
 def _markitdown():
     global _MARKITDOWN
     if _MARKITDOWN is None:

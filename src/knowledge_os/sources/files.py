@@ -55,6 +55,7 @@ def is_inside(path, root):
     return resolved == root or root in resolved.parents
 
 
+# Resolve file source settings.
 def _settings(source):
     extensions = source.get("extensions")
     if extensions:
@@ -150,6 +151,7 @@ def scan_paths(paths, source, uri_prefix=""):
     return refs
 
 
+# Scan files on disk.
 def scan(source, config):
     paths = source.get("paths") or ([source["path"]] if source.get("path") else [])
     return scan_paths(paths, source)
@@ -172,6 +174,7 @@ def _title(path, text):
     return Path(path).stem
 
 
+# Load one file document.
 def load(source, ref):
     text = convert.to_text(ref["path"])
     if not text.strip():

@@ -29,6 +29,7 @@ class DriveError(RuntimeError):
     """Raised when the rclone mirror cannot be updated."""
 
 
+# Return the mirror directory path.
 def mirror_path(source, config):
     if source.get("mirror"):
         return expand_path(source["mirror"])
@@ -67,6 +68,7 @@ def rclone_command(source, config):
 _ALWAYS_EXCLUDED = [".git", "node_modules", ".trash", ".obsidian", ".venv", "__pycache__"]
 
 
+# Mirror a Google Drive remote.
 def prepare(source, config, log):
     if not source.get("remote"):
         raise DriveError(f"source {source['name']!r} needs a 'remote' such as 'gdrive:'")
@@ -82,6 +84,7 @@ def prepare(source, config, log):
         raise DriveError("rclone failed: " + " | ".join(tail))
 
 
+# Scan the mirrored drive files.
 def scan(source, config):
     mirror = mirror_path(source, config)
     prefix = source["remote"].rstrip("/")
@@ -90,5 +93,6 @@ def scan(source, config):
     return files.scan_paths([mirror], source, uri_prefix=prefix)
 
 
+# Load one mirrored file.
 def load(source, ref):
     return files.load(source, ref)
