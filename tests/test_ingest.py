@@ -1,0 +1,160 @@
+import os
+
+import pytest
+
+from knowledge_os import ingest, store
+from knowledge_os.ingest import IngestError, IngestLock
+
+
+def _sources(notes_dir):
+    return f"""
+[[sources]]
+name = "notes"
+type = "files"
+paths = ["{notes_dir}"]
+"""
+
+
+class CountingEmbedder:
+    """Wraps an embedder and counts how many texts it was asked to embed."""
+
+    def __init__(self, inner):
+        self.inner = inner
+        self.model = inner.model
+        self.dimensions = inner.dimensions
+        self.calls = 0
+
+    def embed_documents(self, texts):
+        self.calls += len(texts)
+        return self.inner.embed_documents(texts)
+
+    def embed_query(self, text, timeout=None):
+        return self.inner.embed_query(text)
+
+
+def _run(rt, embedder=None, **kwargs):
+    logs = []
+    results = ingest.run(rt["db"], embedder or rt["embedder"], rt["config"], log=logs.append, **kwargs)
+    return results, logs
+
+
+def test_first_run_indexes_everything_then_skips_unchanged(make_runtime, notes_dir):
+    rt = make_runtime(_sources(notes_dir))
+    results, _ = _run(rt)
+    assert results["notes"]["added"] == 3
+    assert results["notes"]["failed"] == 0
+    results, _ = _run(rt)
+    assert results["notes"]["unchanged"] == 3
+    assert results["notes"]["embedded_chunks"] == 0
+
+
+def test_modification_reembeds_only_new_text(make_runtime, notes_dir):
+    rt = make_runtime(_sources(notes_dir))
+    _run(rt)
+    path = notes_dir / "garden.md"
+    path.write_text(path.read_text() + "\n\nA brand new paragraph about compost and worms.\n")
+    os.utime(path, ns=(1, 2_000_000_000_000_000_000))
+    counting = CountingEmbedder(rt["embedder"])
+    results, _ = _run(rt, embedder=counting)
+    assert results["notes"]["updated"] == 1
+    assert counting.calls == results["notes"]["embedded_chunks"]
+    assert counting.calls <= 1
+
+
+def test_rename_costs_zero_embeddings(make_runtime, notes_dir):
+    rt = make_runtime(_sources(notes_dir))
+    _run(rt)
+    (notes_dir / "bikes.md").rename(notes_dir / "bicycles.md")
+    counting = CountingEmbedder(rt["embedder"])
+    results, _ = _run(rt, embedder=counting)
+    assert results["notes"]["added"] == 1
+    assert results["notes"]["deleted"] == 1
+    assert counting.calls == 0
+
+
+def test_mass_delete_guard_blocks_then_allows(make_runtime, notes_dir):
+    for index in range(3):
+        (notes_dir / f"extra{index}.md").write_text(f"extra note number {index}\n")
+    rt = make_runtime(_sources(notes_dir))
+    _run(rt)
+    for path in notes_dir.iterdir():
+        path.unlink()
+    results, _ = _run(rt)
+    assert "would delete" in results["notes"]["error"]
+    assert store.totals(rt["db"])["documents"] == 6
+    results, _ = _run(rt, allow_mass_delete=True)
+    assert results["notes"]["deleted"] == 6
+
+
+def test_unreadable_file_is_skipped_not_fatal(make_runtime, notes_dir):
+    blocked = notes_dir / "blocked.md"
+    blocked.write_text("cannot read me")
+    blocked.chmod(0)
+    try:
+        rt = make_runtime(_sources(notes_dir))
+        results, logs = _run(rt)
+    finally:
+        blocked.chmod(0o644)
+    assert results["notes"]["added"] == 3
+    assert results["notes"]["failed"] == 1
+    assert any_line_mentions(logs, "blocked.md")
+
+
+def any_line_mentions(lines, needle):
+    for line in lines:
+        if needle in line:
+            return True
+    return False
+
+
+def test_secrets_never_reach_the_database(make_runtime, notes_dir):
+    secret = "ghp_" + "Z" * 36
+    (notes_dir / "creds.md").write_text(f"deploy token {secret}\nPassword: correcthorse99\n")
+    rt = make_runtime(_sources(notes_dir))
+    _run(rt)
+    dump = []
+    for row in rt["db"].execute("SELECT text FROM chunks"):
+        dump.append(row["text"])
+    everything = "\n".join(dump)
+    assert secret not in everything
+    assert "correcthorse99" not in everything
+    assert "[REDACTED]" in everything
+
+
+def test_failed_source_does_not_stop_others(make_runtime, notes_dir, tmp_path):
+    rt = make_runtime(_sources(notes_dir) + f"""
+[[sources]]
+name = "missing"
+type = "chatgpt-export"
+path = "{tmp_path / 'nope'}"
+""")
+    results, _ = _run(rt)
+    assert results["notes"]["added"] == 3
+    assert "error" in results["missing"]
+    summary = store.source_summary(rt["db"])
+    assert summary["missing"]["last_run"]["status"] == "failed"
+    assert summary["notes"]["last_run"]["status"] == "ok"
+
+
+def test_unknown_source_name_is_an_error(make_runtime, notes_dir):
+    rt = make_runtime(_sources(notes_dir))
+    with pytest.raises(IngestError):
+        _run(rt, names=["typo"])
+
+
+def test_lock_is_exclusive(tmp_path):
+    first = IngestLock(tmp_path)
+    first.acquire()
+    second = IngestLock(tmp_path)
+    with pytest.raises(IngestError):
+        second.acquire()
+    first.release()
+    second.acquire()
+    second.release()
+
+
+def test_limit_skips_deletions(make_runtime, notes_dir):
+    rt = make_runtime(_sources(notes_dir))
+    results, _ = _run(rt, limit=1)
+    assert results["notes"]["added"] == 1
+    assert results["notes"]["deleted"] == 0

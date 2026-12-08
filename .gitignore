@@ -1,38 +1,34 @@
-# Config con segreti (API key, token) — vedi config/global.env.example
-*.env*
+# Secrets and local configuration (the real config lives in ~/.config/knowledge-os)
+*.env
+*.env.*
 !*.env.example
-config/registry.yaml
-
-# Dati delle KB: documenti originali, OCR e storage del grafo/vettori (personali, pesanti)
-kb
-**/.lightrag/
 
 # Python
 __pycache__/
 *.pyc
+*.egg-info/
 .venv/
-.venv-mcp/
-.venv-engine/
-services/obsidian-mcp-oauth-shim/.venv/
+.pytest_cache/
+.ruff_cache/
+build/
+dist/
 
-# macOS
-.DS_Store
+# Local data must never be committed: this repository is public.
+kb/
+data/
+bench/data/
+bench/results/
+**/.lightrag/
 
-# Log e stato runtime locale
-kb/*/lightrag.log
-services/obsidian-mcp-oauth-shim/.env
-services/obsidian-mcp-oauth-shim/shim.db
-services/obsidian-mcp-oauth-shim/logs/
+# Tooling state
 .claude/
 .codex
 .agents
 .kilo/
+.serena
+.tokensave
 .superpowers/
 superpowers/
 docs/superpowers/
-.pytest_cache/
-
-.serena
-.tokensave
-
 graphify-out/
+.DS_Store

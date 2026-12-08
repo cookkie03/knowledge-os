@@ -1,0 +1,147 @@
+import pytest
+
+from knowledge_os import memory, store, vector_index
+from knowledge_os.ingest import index_document
+from knowledge_os.search import extract_identifiers, search
+
+
+def _add(rt, source, uri, text, kind="note", updated_at=None):
+    doc = {"uri": uri, "title": uri.title(), "kind": kind, "text": text, "updated_at": updated_at, "meta": {}}
+    index_document(rt["db"], rt["embedder"], rt["config"], source, doc, "f")
+
+
+@pytest.fixture
+def corpus(runtime):
+    _add(runtime, "notes", "garden", "tomatoes need sun and water every morning", updated_at="2024-01-01")
+    _add(runtime, "notes", "bikes", "lubricate the bicycle chain regularly", updated_at="2025-06-01")
+    _add(runtime, "mail", "invoice", "invoice INV-2024-0042 was paid by bank transfer", kind="mail", updated_at="2025-07-01")
+    _add(runtime, "mail", "server", "the job writes backups to /srv/backups/nightly", kind="mail", updated_at="2025-08-01")
+    return runtime
+
+
+def test_semantic_search_ranks_word_overlap_first(corpus):
+    hits = search(corpus["db"], corpus["embedder"], corpus["config"], "sun for tomatoes")
+    assert hits[0]["sources"][0]["uri"] == "garden"
+    assert hits[0]["score"] > hits[-1]["score"]
+    assert {"document_id", "source", "uri", "title", "kind", "date", "position"} <= set(hits[0]["sources"][0])
+
+
+def test_filters(corpus):
+    db, emb, cfg = corpus["db"], corpus["embedder"], corpus["config"]
+    only_mail = search(db, emb, cfg, "chain backups invoice", sources=["mail"])
+    for hit in only_mail:
+        assert hit["sources"][0]["source"] == "mail"
+    recent = search(db, emb, cfg, "chain backups invoice tomatoes", since="2025-07-01")
+    uris = sorted(hit["sources"][0]["uri"] for hit in recent)
+    assert uris == ["invoice", "server"]
+    assert search(db, emb, cfg, "anything", sources=["no-such-source"]) == []
+
+
+def test_keyword_mode(corpus):
+    hits = search(corpus["db"], corpus["embedder"], corpus["config"], "bicycle", mode="keyword")
+    assert [hit["sources"][0]["uri"] for hit in hits] == ["bikes"]
+
+
+def test_identifier_boost_brings_exact_match_first(corpus):
+    hits = search(corpus["db"], corpus["embedder"], corpus["config"], "status of INV-2024-0042 please")
+    assert hits[0]["sources"][0]["uri"] == "invoice"
+    path_hits = search(corpus["db"], corpus["embedder"], corpus["config"], "where is /srv/backups/nightly")
+    assert path_hits[0]["sources"][0]["uri"] == "server"
+
+
+def test_extract_identifiers_ignores_plain_words():
+    assert extract_identifiers("what did we decide about the garden") == []
+    found = extract_identifiers("error ERR_CONN_RESET in kb_router.py for user@example.org at /var/log/app")
+    assert "ERR_CONN_RESET" in found
+    assert "kb_router.py" in found
+    assert "user@example.org" in found
+    assert "/var/log/app" in found
+
+
+def test_context_and_per_document_cap(runtime):
+    paragraphs = []
+    for index in range(12):
+        paragraphs.append(f"section {index} talks about rivers and lakes " + "filler " * 20)
+    _add(runtime, "notes", "water", "\n\n".join(paragraphs))
+    hits = search(runtime["db"], runtime["embedder"], runtime["config"], "rivers and lakes", k=10, context=1)
+    assert 1 <= len(hits) <= runtime["config"]["search"]["max_per_document"]
+    assert hits[0]["context_before"] or hits[0]["context_after"]
+
+
+def test_snapshot_refreshes_after_changes(runtime):
+    _add(runtime, "notes", "one", "alpha beta gamma")
+    search(runtime["db"], runtime["embedder"], runtime["config"], "alpha")
+    first = vector_index.load(runtime["db"], runtime["config"]["data_dir"], 64)["generation"]
+    _add(runtime, "notes", "two", "delta epsilon")
+    hits = search(runtime["db"], runtime["embedder"], runtime["config"], "delta epsilon")
+    assert hits[0]["sources"][0]["uri"] == "two"
+    assert vector_index.load(runtime["db"], runtime["config"]["data_dir"], 64)["generation"] > first
+
+
+def test_empty_index_and_empty_query(runtime):
+    assert search(runtime["db"], runtime["embedder"], runtime["config"], "anything") == []
+    assert search(runtime["db"], runtime["embedder"], runtime["config"], "   ") == []
+
+
+# ------------------------------------------------------------------- memory
+
+
+def test_remember_reinforce_and_promote(runtime):
+    db, emb, cfg = runtime["db"], runtime["embedder"], runtime["config"]
+    first = memory.remember(db, emb, cfg, "The user prefers uv over pip", origin="agent", status="candidate")
+    assert first["action"] == "created" and first["fact"]["status"] == "candidate"
+    again = memory.remember(db, emb, cfg, "the user  prefers uv over pip", origin="agent", status="candidate")
+    assert again["action"] == "promoted"
+    assert again["fact"]["id"] == first["fact"]["id"]
+    assert again["fact"]["status"] == "active" and again["fact"]["evidence"] == 2
+
+
+def test_remember_reports_similar_and_scrubs(runtime):
+    db, emb, cfg = runtime["db"], runtime["embedder"], runtime["config"]
+    memory.remember(db, emb, cfg, "deploys use systemd user units on the server")
+    result = memory.remember(db, emb, cfg, "deploys use systemd user units on the mini server")
+    assert result["similar"] and result["similar"][0]["score"] >= cfg["memory"]["near_duplicate"]
+    secret = memory.remember(db, emb, cfg, "the api_key=supersecretvalue is in the vault")
+    assert "supersecretvalue" not in secret["fact"]["text"]
+
+
+def test_supersede_retire_and_history(runtime):
+    db, emb, cfg = runtime["db"], runtime["embedder"], runtime["config"]
+    old = memory.remember(db, emb, cfg, "the meeting is on Monday")["fact"]
+    result = memory.supersede(db, emb, cfg, old["id"], "the meeting moved to Tuesday")
+    assert result["superseded"]["status"] == "superseded"
+    assert result["superseded"]["superseded_by"] == result["fact"]["id"]
+    events = [event["event"] for event in memory.history(db, old["id"])]
+    assert events == ["created", "superseded"]
+    memory.retire(db, result["fact"]["id"], reason="meeting cancelled")
+    with pytest.raises(memory.FactError):
+        memory.retire(db, result["fact"]["id"])
+    with pytest.raises(memory.FactError):
+        memory.confirm(db, old["id"])
+    live = memory.recall(db, emb, "meeting day")
+    assert live == []
+
+
+def test_recall_flags_candidates_and_respects_scope(runtime):
+    db, emb, cfg = runtime["db"], runtime["embedder"], runtime["config"]
+    memory.remember(db, emb, cfg, "tests run with pytest in project alpha", scope="/work/alpha", status="candidate")
+    memory.remember(db, emb, cfg, "tests run with jest in project beta", scope="/work/beta")
+    alpha = memory.recall(db, emb, "how do tests run", scope="/work/alpha")
+    assert [fact["scope"] for fact in alpha] == ["/work/alpha"]
+    assert alpha[0]["status"] == "candidate"
+    assert memory.recall(db, emb, "how do tests run", include_candidates=False, scope="/work/alpha") == []
+
+
+def test_dream_promotes_merges_and_reports(runtime):
+    db, emb, cfg = runtime["db"], runtime["embedder"], runtime["config"]
+    active = memory.remember(db, emb, cfg, "backups run every night at two")["fact"]
+    candidate = memory.remember(db, emb, cfg, "backups run every night at two am", status="candidate", origin="agent")["fact"]
+    base = "coffee tastes better without sugar when brewed slowly with fresh beans and filtered water"
+    memory.remember(db, emb, cfg, base)
+    memory.remember(db, emb, cfg, base + " daily")
+    report = memory.dream(db, cfg, emb.dimensions)
+    assert {"candidate": candidate["id"], "into": active["id"]} in report["merged"]
+    assert report["review"], "similar active facts should be reported for review"
+    merged = memory.list_facts(db, status="superseded")
+    assert merged[0]["superseded_by"] == active["id"]
+    assert store.totals(db)["live_facts"] == 3

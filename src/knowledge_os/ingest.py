@@ -1,0 +1,239 @@
+"""Ingestion: sources -> scrubbed, chunked, embedded, stored documents.
+
+For each configured source:
+
+1. ``prepare`` (if the adapter has one, e.g. mirror a drive);
+2. ``scan`` for refs and compare their fingerprints with the stored ones;
+3. for new or changed refs: load, scrub secrets, chunk, embed only chunks
+   whose content hash is not stored yet, write the document in one
+   transaction;
+4. delete documents that disappeared from the source, behind a mass-deletion
+   guard, then drop chunks no document references any more.
+
+Properties:
+- *incremental*: unchanged documents are skipped by fingerprint, and
+  unchanged text inside a changed document is never re-embedded (content
+  addressing), so renames and moves cost zero embedding calls;
+- *resumable*: every document commits on its own; an interrupted run simply
+  continues where it stopped next time;
+- *exclusive*: an advisory lock file allows one ingest at a time;
+- *fail-soft per document*: a file that cannot be converted is logged and
+  counted, and the run goes on. Embedding failures (Ollama down) abort the
+  source, because every following document would fail the same way.
+"""
+
+import fcntl
+import os
+import time
+from pathlib import Path
+
+from . import chunking, store, vector_index
+from .embedding import EmbeddingError
+from .scrub import scrub
+from .sources import adapter_for
+from .text import content_hash
+
+
+class IngestError(RuntimeError):
+    """Raised when an ingest cannot start or a source must be aborted."""
+
+
+class IngestLock:
+    """Exclusive advisory lock held for the duration of an ingest run."""
+
+    def __init__(self, data_dir):
+        self.path = Path(data_dir) / "ingest.lock"
+        self.handle = None
+
+    # Take the lock without waiting: a second concurrent ingest would only
+    # compete for the embedder and the database write lock.
+    def acquire(self):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.handle = open(self.path, "a+")
+        try:
+            fcntl.flock(self.handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as error:
+            self.handle.close()
+            self.handle = None
+            raise IngestError("another ingest is already running") from error
+        self.handle.seek(0)
+        self.handle.truncate()
+        self.handle.write(str(os.getpid()))
+        self.handle.flush()
+
+    def release(self):
+        if self.handle is not None:
+            fcntl.flock(self.handle, fcntl.LOCK_UN)
+            self.handle.close()
+            self.handle = None
+
+
+# Scrub and chunk a document's text. Returns (content_hash, chunks) where
+# chunks is a list of {"hash", "text"} in reading order.
+def prepare_chunks(text, config):
+    clean = scrub(text)
+    settings = config["chunking"]
+    pieces = chunking.chunk_text(clean, settings["target_chars"], settings["max_chars"])
+    chunks = []
+    for piece in pieces:
+        chunks.append({"hash": content_hash(piece), "text": piece})
+    return content_hash(clean), chunks
+
+
+# Embed the chunks that are not in the store yet and write the document.
+# Returns the number of newly embedded chunks.
+def index_document(db, embedder, config, source_name, doc, fingerprint):
+    digest, chunks = prepare_chunks(doc["text"], config)
+    known = store.existing_chunk_hashes(db, [chunk["hash"] for chunk in chunks])
+    pending = {}
+    for chunk in chunks:
+        if chunk["hash"] not in known and chunk["hash"] not in pending:
+            pending[chunk["hash"]] = chunk["text"]
+    vectors = {}
+    if pending:
+        hashes = list(pending)
+        matrix = embedder.embed_documents([pending[value] for value in hashes])
+        for row, value in enumerate(hashes):
+            vectors[value] = matrix[row].tobytes()
+    store.write_document(db, source_name, doc, fingerprint, digest, chunks, vectors)
+    return len(vectors)
+
+
+# Refuse to delete a large share of a source in one run. An unmounted drive,
+# an expired token or a moved export folder looks exactly like "everything was
+# deleted"; dropping the index for that would be silent data loss.
+def check_mass_delete(source_name, existing_count, delete_count, config, allow):
+    settings = config["ingest"]
+    if allow or delete_count == 0 or existing_count < int(settings["mass_delete_min_documents"]):
+        return
+    ratio = delete_count / existing_count
+    if ratio > float(settings["mass_delete_ratio"]):
+        raise IngestError(
+            f"source {source_name!r} would delete {delete_count} of {existing_count} documents "
+            f"({ratio:.0%}); check that the source is reachable, or re-run with --allow-mass-delete"
+        )
+
+
+# Ingest one source. Returns a stats dict. `only_paths`, when given, limits
+# loading to refs of those files (used to capture a single transcript
+# quickly); `limit` caps how many documents are loaded. Both make the run
+# deliberately partial, so deletions are skipped.
+def ingest_source(db, embedder, config, source, log, force=False, allow_mass_delete=False,
+                  only_paths=None, limit=None):
+    name = source["name"]
+    adapter = adapter_for(source)
+    stats = {"scanned": 0, "added": 0, "updated": 0, "unchanged": 0, "deleted": 0, "empty": 0,
+             "failed": 0, "embedded_chunks": 0, "seconds": 0.0}
+    started = time.monotonic()
+    store.record_source_run(db, name, "running")
+    try:
+        if hasattr(adapter, "prepare") and only_paths is None:
+            adapter.prepare(source, config, log)
+        refs = adapter.scan(source, config)
+        if only_paths is not None:
+            wanted = set()
+            for path in only_paths:
+                wanted.add(str(Path(path).resolve()))
+            selected = []
+            for ref in refs:
+                if ref.get("path") and str(Path(ref["path"]).resolve()) in wanted:
+                    selected.append(ref)
+            refs = selected
+        stats["scanned"] = len(refs)
+        existing = store.document_fingerprints(db, name)
+        log(f"{name}: {len(refs)} items found, {len(existing)} already indexed")
+
+        processed = 0
+        for ref in refs:
+            uri = ref["uri"]
+            previous = existing.get(uri)
+            if previous == ref["fingerprint"] and not force:
+                stats["unchanged"] += 1
+                continue
+            if limit is not None and processed >= limit:
+                break
+            processed += 1
+            try:
+                doc = adapter.load(source, ref)
+            except EmbeddingError:
+                raise
+            except Exception as error:  # adapters wrap many third-party parsers
+                stats["failed"] += 1
+                log(f"{name}: skipped {uri}: {error}")
+                continue
+            if doc is None or not doc.get("text", "").strip():
+                # Store an empty document so the item is not re-loaded on
+                # every run; it has no chunks and never appears in results.
+                doc = {"uri": uri, "title": (doc or {}).get("title", ""), "kind": (doc or {}).get("kind", "empty"),
+                       "text": "", "meta": {"empty": True}}
+                stats["empty"] += 1
+            embedded = index_document(db, embedder, config, name, doc, ref["fingerprint"])
+            stats["embedded_chunks"] += embedded
+            if previous is None:
+                stats["added"] += 1
+            else:
+                stats["updated"] += 1
+            if processed % 25 == 0:
+                log(f"{name}: {processed} documents written ({stats['embedded_chunks']} chunks embedded)")
+
+        if only_paths is None and limit is None:
+            present = set()
+            for ref in refs:
+                present.add(ref["uri"])
+            gone = []
+            for uri in existing:
+                if uri not in present:
+                    gone.append(uri)
+            check_mass_delete(name, len(existing), len(gone), config, allow_mass_delete)
+            stats["deleted"] = store.delete_documents(db, name, gone)
+        store.collect_garbage(db)
+        stats["seconds"] = round(time.monotonic() - started, 1)
+        store.record_source_run(db, name, "ok", stats)
+        return stats
+    except BaseException as error:
+        stats["seconds"] = round(time.monotonic() - started, 1)
+        reason = "interrupted" if isinstance(error, KeyboardInterrupt) else str(error)
+        store.record_source_run(db, name, "failed", stats, reason)
+        raise
+
+
+# Ingest the selected sources (all enabled ones by default). A failing source
+# is reported and the next one still runs; the call returns
+# {source name: stats or {"error": message}}.
+def run(db, embedder, config, names=None, log=print, force=False, allow_mass_delete=False,
+        only_paths=None, limit=None):
+    store.check_embedding_identity(db, embedder.model, embedder.dimensions)
+    selected = []
+    for source in config["sources"]:
+        if names:
+            if source["name"] in names:
+                selected.append(source)
+        elif source.get("enabled", True):
+            selected.append(source)
+    if names:
+        found = set()
+        for source in selected:
+            found.add(source["name"])
+        for name in names:
+            if name not in found:
+                raise IngestError(f"no source named {name!r} in {config['config_path']}")
+    lock = IngestLock(config["data_dir"])
+    lock.acquire()
+    results = {}
+    try:
+        for source in selected:
+            try:
+                results[source["name"]] = ingest_source(
+                    db, embedder, config, source, log, force=force, allow_mass_delete=allow_mass_delete,
+                    only_paths=only_paths, limit=limit,
+                )
+                log(f"{source['name']}: done {results[source['name']]}")
+            except KeyboardInterrupt:
+                raise
+            except Exception as error:
+                results[source["name"]] = {"error": str(error)}
+                log(f"{source['name']}: FAILED: {error}")
+        vector_index.refresh(db, config["data_dir"], embedder.dimensions)
+    finally:
+        lock.release()
+    return results

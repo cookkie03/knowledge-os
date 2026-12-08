@@ -1,0 +1,196 @@
+"""Maintenance operations: duplicate reports, backups and re-indexing."""
+
+import datetime
+import sqlite3
+from pathlib import Path
+
+import numpy as np
+
+from . import store, vector_index
+
+
+# Report duplicated information across sources (issue #25, read-only).
+#
+# Exact duplicates: documents with identical (scrubbed) text, and chunks that
+# are shared by documents from more than one source or uri. Because chunks are
+# content-addressed, an exact duplicate is just a chunk with several
+# provenance links: no comparison is needed.
+#
+# Near duplicates (`near=True`): pairs of chunks from different documents
+# whose cosine similarity is at least `threshold`. They are reported as linked
+# pairs only; nothing is ever merged on similarity (issue #23).
+def duplicates(db, config, dimensions, near=False, threshold=0.95, limit=50):
+    report = {"identical_documents": [], "shared_chunks": [], "near_duplicates": []}
+    groups = db.execute(
+        """
+        SELECT content_hash, COUNT(*) AS copies FROM documents
+        WHERE content_hash != ? GROUP BY content_hash HAVING copies > 1 ORDER BY copies DESC LIMIT ?
+        """,
+        (_EMPTY_HASH, limit),
+    ).fetchall()
+    for group in groups:
+        members = []
+        for row in db.execute(
+            "SELECT id, source, uri, title FROM documents WHERE content_hash = ? ORDER BY source, uri",
+            (group["content_hash"],),
+        ):
+            members.append({"document_id": row["id"], "source": row["source"], "uri": row["uri"], "title": row["title"]})
+        report["identical_documents"].append({"copies": group["copies"], "documents": members})
+
+    shared = db.execute(
+        """
+        SELECT dc.chunk_id, COUNT(DISTINCT dc.document_id) AS documents FROM document_chunks dc
+        GROUP BY dc.chunk_id HAVING documents > 1 ORDER BY documents DESC, dc.chunk_id LIMIT ?
+        """,
+        (limit,),
+    ).fetchall()
+    chunk_ids = []
+    for row in shared:
+        chunk_ids.append(row["chunk_id"])
+    origins = store.provenance(db, chunk_ids)
+    texts = store.chunk_texts(db, chunk_ids)
+    for row in shared:
+        documents = []
+        for entry in origins.get(row["chunk_id"], []):
+            documents.append({"document_id": entry["id"], "source": entry["source"], "title": entry["title"]})
+        report["shared_chunks"].append({
+            "chunk_id": row["chunk_id"],
+            "documents": documents,
+            "text": texts.get(row["chunk_id"], "")[:300],
+        })
+
+    if near:
+        report["near_duplicates"] = _near_pairs(db, config, dimensions, threshold, limit)
+    return report
+
+
+# Content hash of the empty string: empty placeholder documents share it and
+# must not be reported as duplicates of each other.
+_EMPTY_HASH = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+
+
+# Blocked all-pairs similarity over the vector snapshot. Memory stays bounded
+# by the block size; pairs inside the same document are ignored because
+# consecutive chunks of one text are naturally similar.
+def _near_pairs(db, config, dimensions, threshold, limit, block=256):
+    index = vector_index.load(db, config["data_dir"], dimensions)
+    ids = index["ids"]
+    vectors = index["vectors"]
+    count = ids.shape[0]
+    candidates = []
+    for start in range(0, count, block):
+        rows = np.asarray(vectors[start:start + block])
+        scores = rows @ np.asarray(vectors).T
+        for offset in range(rows.shape[0]):
+            position = start + offset
+            row_scores = scores[offset]
+            hits = np.nonzero(row_scores[position + 1:] >= threshold)[0]
+            for hit in hits:
+                other = position + 1 + int(hit)
+                candidates.append((float(row_scores[other]), int(ids[position]), int(ids[other])))
+        # Keep memory bounded on corpora with many templated near-identical chunks.
+        if len(candidates) > limit * 1000:
+            candidates.sort(reverse=True)
+            del candidates[limit * 100:]
+    candidates.sort(reverse=True)
+    pairs = []
+    chunk_ids = []
+    for _score, first, second in candidates[: limit * 5]:
+        chunk_ids.extend([first, second])
+    origins = store.provenance(db, chunk_ids)
+    for score, first, second in candidates:
+        first_docs = set()
+        for entry in origins.get(first, []):
+            first_docs.add(entry["id"])
+        second_docs = set()
+        for entry in origins.get(second, []):
+            second_docs.add(entry["id"])
+        if first_docs & second_docs:
+            continue
+        pairs.append({
+            "score": round(score, 4),
+            "chunks": [first, second],
+            "documents": [_titles(origins.get(first, [])), _titles(origins.get(second, []))],
+        })
+        if len(pairs) >= limit:
+            break
+    return pairs
+
+
+def _titles(entries):
+    result = []
+    for entry in entries:
+        result.append(f"{entry['source']}: {entry['title']}")
+    return result
+
+
+# Online backup with SQLite's backup API (consistent even while an ingest is
+# writing), then keep only the newest `keep` backups. Returns the new path.
+def backup(db, config, keep=None):
+    keep = int(keep or config["backup"]["keep"])
+    folder = Path(config["data_dir"]) / "backups"
+    folder.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+    target_path = folder / f"kos-{stamp}.db"
+    partial_path = folder / f".kos-{stamp}.db.partial"
+    target = sqlite3.connect(str(partial_path))
+    try:
+        db.backup(target)
+    finally:
+        target.close()
+    partial_path.replace(target_path)
+    existing = sorted(folder.glob("kos-*.db"))
+    if keep > 0:
+        for old in existing[:-keep]:
+            old.unlink()
+    return target_path
+
+
+# Re-embed every chunk and fact with the configured embedder, then record the
+# new embedding identity. Used after changing model or dimensions. Work is
+# done in batches, each in its own transaction; the identity is switched only
+# at the end, so an interrupted reindex is detected and can be resumed by
+# running it again from the start.
+def reindex(db, embedder, config, log=print):
+    store.set_meta(db, "reindex_in_progress", "1")
+    batch = 64
+    last_id = 0
+    done = 0
+    while True:
+        rows = db.execute("SELECT id, text FROM chunks WHERE id > ? ORDER BY id LIMIT ?", (last_id, batch)).fetchall()
+        if not rows:
+            break
+        texts = []
+        for row in rows:
+            texts.append(row["text"])
+        matrix = embedder.embed_documents(texts)
+
+        def write(db, rows=rows, matrix=matrix):
+            for index, row in enumerate(rows):
+                db.execute("UPDATE chunks SET vector = ? WHERE id = ?", (matrix[index].tobytes(), row["id"]))
+
+        store.run_in_transaction(db, write)
+        last_id = rows[-1]["id"]
+        done += len(rows)
+        if done % 1024 < batch:
+            log(f"re-embedded {done} chunks")
+    facts = db.execute("SELECT id, text FROM facts").fetchall()
+    if facts:
+        texts = []
+        for row in facts:
+            texts.append(row["text"])
+        matrix = embedder.embed_documents(texts)
+
+        def write_facts(db):
+            for index, row in enumerate(facts):
+                db.execute("UPDATE facts SET vector = ? WHERE id = ?", (matrix[index].tobytes(), row["id"]))
+
+        store.run_in_transaction(db, write_facts)
+
+    def finish(db):
+        store.set_embedding_identity(db, embedder.model, embedder.dimensions)
+        db.execute("DELETE FROM meta WHERE key = 'reindex_in_progress'")
+        store.bump_generation(db)
+
+    store.run_in_transaction(db, finish)
+    return {"chunks": done, "facts": len(facts)}

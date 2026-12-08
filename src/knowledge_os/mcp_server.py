@@ -1,0 +1,171 @@
+"""MCP server exposing search, documents and memory to agents.
+
+Runs over stdio (what Claude Code and Codex launch) or streamable HTTP bound
+to localhost. Tools are thin: each validates its arguments and calls the same
+functions the CLI uses, so behaviour is identical everywhere.
+
+Write tools are deliberately narrow. Agents can add facts and change their
+status, but cannot delete anything or modify indexed documents; an agent's own
+inference is stored as a *candidate* unless it states that the user confirmed
+it.
+"""
+
+import threading
+
+from mcp.server.mcpserver import MCPServer
+from mcp.types import ToolAnnotations
+
+from . import __version__, maintenance, memory, store
+from .runtime import open_runtime
+from .search import search as run_search
+
+INSTRUCTIONS = """\
+Knowledge OS is the user's personal, local knowledge base: past ChatGPT and Claude
+conversations, notes, documents, Notion pages, Google Drive files, saved messages and
+agent memory files, plus durable facts (preferences, decisions) about the user.
+
+Use `search` before answering questions about the user's past work, projects, decisions
+or preferences, and cite the source titles you rely on. Use `get_document` to read a
+whole hit. Use `remember` only for durable facts worth keeping across sessions; pass
+confirmed=true only when the user explicitly stated or approved the fact.
+"""
+
+READ_ONLY = ToolAnnotations(read_only_hint=True, destructive_hint=False, idempotent_hint=True, open_world_hint=False)
+WRITE = ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=False, open_world_hint=False)
+
+
+# Accept a list or a comma-separated string for list filters (some clients
+# send strings even when the schema says array).
+def _as_list(value):
+    if value is None or value == "":
+        return None
+    if isinstance(value, str):
+        items = []
+        for part in value.split(","):
+            if part.strip():
+                items.append(part.strip())
+        return items or None
+    return list(value)
+
+
+# Build the server. `runtime` is injectable so tests can use a temporary
+# database and a fake embedder.
+def build_server(runtime=None):
+    runtime = runtime or open_runtime()
+    config = runtime["config"]
+    db = runtime["db"]
+    embedder = runtime["embedder"]
+    server = MCPServer(name="knowledge-os", version=__version__, instructions=INSTRUCTIONS)
+    # One SQLite connection is shared by all tools. The server may run sync
+    # tools on worker threads, and a connection must not be used by two
+    # threads at once, so every tool body runs under this lock.
+    lock = threading.Lock()
+
+    @server.tool(annotations=READ_ONLY)
+    def search(query: str, k: int = 8, sources: list[str] | None = None, kinds: list[str] | None = None,
+               since: str | None = None, mode: str = "semantic", context: int = 0) -> dict:
+        """Search the knowledge base.
+
+        Returns matching facts and text chunks with their sources (title, source name,
+        uri, date). `sources` and `kinds` filter by source name or document kind
+        (conversation, note, document, page, transcript, memory, record...), `since` is an
+        ISO date, `mode` is "semantic" (default, meaning-based) or "keyword" (exact words),
+        and `context` adds that many neighbouring chunks from the same document.
+        """
+        with lock:
+            k = max(1, min(int(k), 50))
+            context = max(0, min(int(context), 3))
+            facts = []
+            if mode == "semantic":
+                facts = memory.recall(db, embedder, query, k=3, min_score=config["hooks"]["min_score"])
+            hits = run_search(db, embedder, config, query, k=k, sources=_as_list(sources), kinds=_as_list(kinds),
+                              since=since, mode=mode, context=context)
+            return {"facts": facts, "hits": hits}
+
+    @server.tool(annotations=READ_ONLY)
+    def get_document(document_id: int, offset: int = 0, max_chars: int = 20000) -> dict:
+        """Read a document by id (from search results), in pages of `max_chars` characters."""
+        with lock:
+            document = store.get_document(db, int(document_id))
+            if document is None:
+                raise ValueError(f"document {document_id} does not exist")
+            offset = max(0, int(offset))
+            max_chars = max(1000, min(int(max_chars), 100000))
+            text = document["text"]
+            document["total_chars"] = len(text)
+            document["text"] = text[offset:offset + max_chars]
+            document["offset"] = offset
+            document["next_offset"] = offset + max_chars if offset + max_chars < len(text) else None
+            return document
+
+    @server.tool(annotations=READ_ONLY)
+    def recall(query: str, k: int = 5, scope: str | None = None) -> list[dict]:
+        """Recall stored facts (preferences, decisions, rules) relevant to a query.
+
+        Facts with status "candidate" are unconfirmed and should be treated with care.
+        """
+        with lock:
+            return memory.recall(db, embedder, query, k=max(1, min(int(k), 20)), scope=scope)
+
+    @server.tool(annotations=WRITE)
+    def remember(text: str, category: str = "general", scope: str = "global", confirmed: bool = False) -> dict:
+        """Store a durable fact about the user or their projects.
+
+        Set confirmed=true only when the user explicitly stated or approved it; otherwise
+        it is stored as a candidate. `scope` can be "global" or a project path. Returns the
+        fact and any similar existing facts, which may need `update_fact` (supersede).
+        """
+        with lock:
+            status = "active" if confirmed else "candidate"
+            return memory.remember(db, embedder, config, text, category=category, scope=scope,
+                                   origin="agent", status=status)
+
+    @server.tool(annotations=WRITE)
+    def update_fact(fact_id: int, action: str, text: str | None = None, reason: str = "") -> dict:
+        """Change a fact's status: action is "confirm", "retire" or "supersede" (needs `text`).
+
+        History is always preserved; nothing is deleted.
+        """
+        with lock:
+            if action == "confirm":
+                return memory.confirm(db, int(fact_id), origin="agent")
+            if action == "retire":
+                return memory.retire(db, int(fact_id), reason=reason, origin="agent")
+            if action == "supersede":
+                if not text:
+                    raise ValueError("supersede needs the replacement text")
+                return memory.supersede(db, embedder, config, int(fact_id), text, origin="agent")
+            raise ValueError("action must be confirm, retire or supersede")
+
+    @server.tool(annotations=READ_ONLY)
+    def list_facts(status: str | None = None, category: str | None = None, limit: int = 50) -> list[dict]:
+        """List stored facts, newest first, optionally filtered by status or category."""
+        with lock:
+            return memory.list_facts(db, status=status, category=category, limit=max(1, min(int(limit), 500)))
+
+    @server.tool(annotations=READ_ONLY)
+    def list_sources() -> dict:
+        """List the indexed sources with document and chunk counts and the last ingest run."""
+        with lock:
+            return {"totals": store.totals(db), "sources": store.source_summary(db)}
+
+    @server.tool(annotations=READ_ONLY)
+    def find_duplicates(near: bool = False, threshold: float = 0.95, limit: int = 20) -> dict:
+        """Report information duplicated across sources (identical documents, shared chunks,
+        and with near=true similar chunks above `threshold`). Read-only."""
+        with lock:
+            return maintenance.duplicates(db, config, embedder.dimensions, near=bool(near),
+                                          threshold=float(threshold), limit=max(1, min(int(limit), 200)))
+
+    return server
+
+
+# Entry point used by `kos mcp`.
+def serve(transport="stdio", host="127.0.0.1", port=8743, path="/mcp", config_path=None):
+    server = build_server(open_runtime(config_path))
+    if transport == "stdio":
+        server.run("stdio")
+    elif transport == "streamable-http":
+        server.run("streamable-http", host=host, port=int(port), streamable_http_path=path)
+    else:
+        raise ValueError("transport must be stdio or streamable-http")
