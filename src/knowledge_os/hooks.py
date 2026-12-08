@@ -54,8 +54,7 @@ def _session_facts(db, cwd, limit=12):
     facts = memory.list_facts(db, status="active", limit=200)
     selected = []
     for fact in facts:
-        scope = fact["scope"]
-        if scope == "global" or (cwd and (cwd == scope or cwd.startswith(scope.rstrip("/") + "/"))):
+        if memory.scope_applies(fact["scope"], cwd):
             selected.append(fact)
         if len(selected) >= limit:
             break

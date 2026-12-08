@@ -7,7 +7,8 @@ Wants=network-online.target
 Type=oneshot
 Nice=10
 IOSchedulingClass=idle
-Environment=PATH=/usr/local/bin:/usr/bin:/bin
+# install.sh writes the PATH it ran with, so tools like rclone are found.
+Environment=PATH=@PATH@
 # A failing source must not skip consolidation and backup: "-" ignores the
 # exit status of each step, and every step logs its own result to journald.
 ExecStart=-@KOS@ ingest

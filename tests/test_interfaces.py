@@ -207,3 +207,25 @@ def test_duplicates_backup_and_reindex(runtime):
     assert result["chunks"] == store.totals(db)["chunks"]
     assert store.get_meta(db, "embedding_model") == "hash-small"
     assert store.get_meta(db, "embedding_dimensions") == "32"
+
+
+def test_http_transport_refuses_non_loopback_hosts():
+    from knowledge_os import mcp_server
+
+    assert mcp_server.is_loopback("127.0.0.1") and mcp_server.is_loopback("::1")
+    assert mcp_server.is_loopback("localhost")
+    assert not mcp_server.is_loopback("0.0.0.0") and not mcp_server.is_loopback("192.168.1.10")
+    with pytest.raises(ValueError):
+        mcp_server.serve(transport="streamable-http", host="0.0.0.0")
+
+
+def test_reindex_refuses_to_run_during_an_ingest(runtime):
+    from knowledge_os.ingest import IngestError, IngestLock
+
+    lock = IngestLock(runtime["config"]["data_dir"])
+    lock.acquire()
+    try:
+        with pytest.raises(IngestError):
+            maintenance.reindex(runtime["db"], runtime["embedder"], runtime["config"], log=lambda message: None)
+    finally:
+        lock.release()

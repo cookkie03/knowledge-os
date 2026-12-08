@@ -10,6 +10,7 @@ inference is stored as a *candidate* unless it states that the user confirmed
 it.
 """
 
+import ipaddress
 import threading
 
 from mcp.server.mcpserver import MCPServer
@@ -160,8 +161,23 @@ def build_server(runtime=None):
     return server
 
 
+# True for addresses only this machine can reach.
+def is_loopback(host):
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
 # Entry point used by `kos mcp`.
 def serve(transport="stdio", host="127.0.0.1", port=8743, path="/mcp", config_path=None):
+    if transport == "streamable-http" and not is_loopback(host):
+        raise ValueError(
+            f"refusing to serve on {host}: the HTTP transport has no authentication and exposes write tools; "
+            "bind to a loopback address and put an authenticating proxy in front for remote access"
+        )
     server = build_server(open_runtime(config_path))
     if transport == "stdio":
         server.run("stdio")

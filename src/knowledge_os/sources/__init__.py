@@ -37,6 +37,17 @@ ADAPTERS = {
 }
 
 
+# Archive sources hold history whose originals disappear on purpose: Claude
+# Code prunes old transcripts, a fresh chat export lacks conversations deleted
+# upstream. Their documents are kept when the original vanishes. Mirror sources
+# (folders, Drive, Notion) follow deletions. `keep_missing` overrides per source.
+ARCHIVE_TYPES = {"chatgpt-export", "claude-export", "claude-code"}
+
+
+def keeps_missing(source):
+    return bool(source.get("keep_missing", source.get("type") in ARCHIVE_TYPES))
+
+
 # Return the adapter module for a source table, or raise SourceError.
 def adapter_for(source):
     adapter = ADAPTERS.get(source.get("type"))

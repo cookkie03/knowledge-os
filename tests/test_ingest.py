@@ -171,3 +171,21 @@ def test_targeted_run_proceeds_while_a_full_run_holds_the_lock(make_runtime, not
         assert results["notes"]["added"] == 1
     finally:
         full_run.release()
+
+
+def test_archive_sources_keep_documents_whose_originals_vanished(make_runtime, notes_dir):
+    rt = make_runtime(_sources(notes_dir) + "keep_missing = true\n")
+    _run(rt)
+    (notes_dir / "garden.md").unlink()
+    results, _ = _run(rt)
+    assert results["notes"]["deleted"] == 0
+    assert store.find_document_id(rt["db"], "notes", str(notes_dir / "garden.md")) is not None
+
+
+def test_archive_policy_defaults_by_source_type():
+    from knowledge_os.sources import keeps_missing
+
+    assert keeps_missing({"type": "claude-code"})
+    assert keeps_missing({"type": "chatgpt-export"})
+    assert not keeps_missing({"type": "files"})
+    assert not keeps_missing({"type": "claude-code", "keep_missing": False})

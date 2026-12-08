@@ -30,7 +30,7 @@ from pathlib import Path
 from . import chunking, store, vector_index
 from .embedding import EmbeddingError
 from .scrub import scrub
-from .sources import adapter_for
+from .sources import adapter_for, keeps_missing
 from .text import content_hash
 
 
@@ -176,7 +176,7 @@ def ingest_source(db, embedder, config, source, log, force=False, allow_mass_del
             if processed % 25 == 0:
                 log(f"{name}: {processed} documents written ({stats['embedded_chunks']} chunks embedded)")
 
-        if only_paths is None and limit is None:
+        if only_paths is None and limit is None and not keeps_missing(source):
             present = set()
             for ref in refs:
                 present.add(ref["uri"])
@@ -186,8 +186,10 @@ def ingest_source(db, embedder, config, source, log, force=False, allow_mass_del
                     gone.append(uri)
             check_mass_delete(name, len(existing), len(gone), config, allow_mass_delete)
             stats["deleted"] = store.delete_documents(db, name, gone)
-            # Only full runs collect orphaned chunks: a targeted run may race
-            # a full run that is about to reuse them.
+        if only_paths is None:
+            # Only full runs collect orphaned chunks (an updated document
+            # leaves its old ones behind): a targeted run may race a full run
+            # that is about to reuse them.
             store.collect_garbage(db)
         stats["seconds"] = round(time.monotonic() - started, 1)
         store.record_source_run(db, name, "ok", stats)

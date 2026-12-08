@@ -86,14 +86,29 @@ def test_empty_index_and_empty_query(runtime):
 # ------------------------------------------------------------------- memory
 
 
-def test_remember_reinforce_and_promote(runtime):
+def _age_events(db, days):
+    db.execute("UPDATE fact_events SET at = datetime(at, ?)", (f"-{days} days",))
+
+
+def test_restating_promotes_only_on_independent_evidence(runtime):
     db, emb, cfg = runtime["db"], runtime["embedder"], runtime["config"]
     first = memory.remember(db, emb, cfg, "The user prefers uv over pip", origin="agent", status="candidate")
     assert first["action"] == "created" and first["fact"]["status"] == "candidate"
-    again = memory.remember(db, emb, cfg, "the user  prefers uv over pip", origin="agent", status="candidate")
-    assert again["action"] == "promoted"
-    assert again["fact"]["id"] == first["fact"]["id"]
-    assert again["fact"]["status"] == "active" and again["fact"]["evidence"] == 2
+    same_day = memory.remember(db, emb, cfg, "the user  prefers uv over pip", origin="agent", status="candidate")
+    assert same_day["action"] == "reinforced"
+    assert same_day["fact"]["status"] == "candidate" and same_day["fact"]["evidence"] == 1
+    _age_events(db, 1)
+    next_day = memory.remember(db, emb, cfg, "The user prefers uv over pip", origin="agent", status="candidate")
+    assert next_day["action"] == "promoted"
+    assert next_day["fact"]["id"] == first["fact"]["id"]
+    assert next_day["fact"]["status"] == "active" and next_day["fact"]["evidence"] == 2
+
+
+def test_user_statement_promotes_a_candidate(runtime):
+    db, emb, cfg = runtime["db"], runtime["embedder"], runtime["config"]
+    memory.remember(db, emb, cfg, "staging runs on port 8080", origin="agent", status="candidate")
+    result = memory.remember(db, emb, cfg, "staging runs on port 8080", origin="user")
+    assert result["action"] == "promoted" and result["fact"]["status"] == "active"
 
 
 def test_remember_reports_similar_and_scrubs(runtime):
@@ -130,21 +145,34 @@ def test_recall_flags_candidates_and_respects_scope(runtime):
     assert [fact["scope"] for fact in alpha] == ["/work/alpha"]
     assert alpha[0]["status"] == "candidate"
     assert memory.recall(db, emb, "how do tests run", include_candidates=False, scope="/work/alpha") == []
+    nested = memory.recall(db, emb, "how do tests run", scope="/work/alpha/src")
+    assert [fact["scope"] for fact in nested] == ["/work/alpha"]
 
 
-def test_dream_promotes_merges_and_reports(runtime):
+def test_dream_promotes_and_reports_without_merging(runtime):
     db, emb, cfg = runtime["db"], runtime["embedder"], runtime["config"]
     active = memory.remember(db, emb, cfg, "backups run every night at two")["fact"]
     candidate = memory.remember(db, emb, cfg, "backups run every night at two am", status="candidate", origin="agent")["fact"]
     base = "coffee tastes better without sugar when brewed slowly with fresh beans and filtered water"
     memory.remember(db, emb, cfg, base)
     memory.remember(db, emb, cfg, base + " daily")
+    evidenced = memory.remember(db, emb, cfg, "the cache lives in redis", status="candidate", origin="agent")["fact"]
+    db.execute("UPDATE facts SET evidence = 2 WHERE id = ?", (evidenced["id"],))
     report = memory.dream(db, cfg, emb.dimensions)
-    assert {"candidate": candidate["id"], "into": active["id"]} in report["merged"]
-    assert report["review"], "similar active facts should be reported for review"
-    merged = memory.list_facts(db, status="superseded")
-    assert merged[0]["superseded_by"] == active["id"]
-    assert store.totals(db)["live_facts"] == 3
+    assert report["promoted"] == [evidenced["id"]]
+    pairs = [entry["facts"] for entry in report["review"]]
+    assert [candidate["id"], active["id"]] in pairs, "a near match is reported, never merged"
+    assert memory.list_facts(db, status="superseded") == []
+    assert store.totals(db)["live_facts"] == 5
+
+
+def test_supersede_refuses_a_fact_that_is_no_longer_live(runtime):
+    db, emb, cfg = runtime["db"], runtime["embedder"], runtime["config"]
+    old = memory.remember(db, emb, cfg, "the build uses make")["fact"]
+    memory.retire(db, old["id"])
+    with pytest.raises(memory.FactError):
+        memory.supersede(db, emb, cfg, old["id"], "the build uses just")
+    assert store.totals(db)["live_facts"] == 0
 
 
 def test_ollama_query_is_tried_once_and_cached(monkeypatch):

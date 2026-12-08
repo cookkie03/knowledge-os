@@ -7,6 +7,7 @@ from pathlib import Path
 import numpy as np
 
 from . import store, vector_index
+from .ingest import IngestLock
 
 
 # Report duplicated information across sources (issue #25, read-only).
@@ -95,10 +96,13 @@ def _near_pairs(db, config, dimensions, threshold, limit, block=256):
     candidates.sort(reverse=True)
     pairs = []
     chunk_ids = []
-    for _score, first, second in candidates[: limit * 5]:
+    # Provenance is loaded for a bounded prefix; same-document pairs are
+    # skipped, so the prefix is several times the number of pairs wanted.
+    shortlist = candidates[: limit * 5]
+    for _score, first, second in shortlist:
         chunk_ids.extend([first, second])
     origins = store.provenance(db, chunk_ids)
-    for score, first, second in candidates:
+    for score, first, second in shortlist:
         first_docs = set()
         for entry in origins.get(first, []):
             first_docs.add(entry["id"])
@@ -152,7 +156,19 @@ def backup(db, config, keep=None):
 # at the end, so an interrupted reindex is detected and can be resumed by
 # running it again from the start.
 def reindex(db, embedder, config, log=print):
-    store.set_meta(db, "reindex_in_progress", "1")
+    # Exclusive like a full ingest: a timer run mixing old-model vectors into
+    # a half re-embedded index would corrupt the snapshot.
+    lock = IngestLock(config["data_dir"])
+    lock.acquire()
+    try:
+        return _reindex(db, embedder, log)
+    finally:
+        lock.release()
+
+
+# Body of `reindex`, run under the ingest lock.
+def _reindex(db, embedder, log):
+    store.run_in_transaction(db, store.set_meta, "reindex_in_progress", "1")
     batch = 64
     last_id = 0
     done = 0

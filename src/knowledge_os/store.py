@@ -124,7 +124,7 @@ def open_store(path):
     db.executescript(_SCHEMA)
     version = get_meta(db, "schema_version")
     if version is None:
-        set_meta(db, "schema_version", str(SCHEMA_VERSION))
+        run_in_transaction(db, set_meta, "schema_version", str(SCHEMA_VERSION))
     elif int(version) > SCHEMA_VERSION:
         raise StoreError(f"database schema {version} is newer than this program ({SCHEMA_VERSION})")
     return db
