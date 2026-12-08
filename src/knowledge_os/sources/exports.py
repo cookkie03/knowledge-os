@@ -13,7 +13,6 @@ import hashlib
 import json
 import re
 import zipfile
-from pathlib import Path
 
 from ..config import expand_path
 from ..text import iso_from_epoch
@@ -28,35 +27,45 @@ class ExportError(RuntimeError):
     """Raised when an export path does not contain the expected files."""
 
 
-# Load every JSON list whose member name matches `pattern`, from a folder or
-# a zip. Members are read in sorted order so results are deterministic.
-def _load_json_lists(path, pattern):
+# Parse every JSON member whose path matches `pattern`, from an export folder
+# or its .zip. Members are read in sorted order so results are deterministic,
+# and each one is size-checked before parsing so a hostile archive cannot
+# exhaust memory.
+def _json_members(path, pattern):
     path = expand_path(path)
-    items = []
+    values = []
     if path.is_file() and path.suffix == ".zip":
         with zipfile.ZipFile(path) as archive:
-            names = []
+            members = {}
             for info in archive.infolist():
                 if pattern.search(info.filename) and not info.is_dir():
-                    if info.file_size > MAX_MEMBER_BYTES:
-                        raise ExportError(f"{info.filename} in {path} is larger than {MAX_MEMBER_BYTES} bytes")
-                    names.append(info.filename)
-            for name in sorted(names):
-                with archive.open(name) as handle:
-                    items.extend(json.load(handle))
+                    _check_size(info.filename, info.file_size)
+                    members[info.filename] = info
+            for name in sorted(members):
+                with archive.open(members[name]) as handle:
+                    values.append(json.load(handle))
     elif path.is_dir():
-        found = []
-        for candidate in path.rglob("*.json"):
-            relative = candidate.relative_to(path).as_posix()
-            if pattern.search(relative):
-                found.append(candidate)
-        for candidate in sorted(found):
-            if candidate.stat().st_size > MAX_MEMBER_BYTES:
-                raise ExportError(f"{candidate} is larger than {MAX_MEMBER_BYTES} bytes")
-            with open(candidate, encoding="utf-8") as handle:
-                items.extend(json.load(handle))
+        for candidate in sorted(path.rglob("*.json")):
+            if pattern.search(candidate.relative_to(path).as_posix()):
+                _check_size(candidate, candidate.stat().st_size)
+                with open(candidate, encoding="utf-8") as handle:
+                    values.append(json.load(handle))
     else:
         raise ExportError(f"{path} is neither an export folder nor a .zip file")
+    return values
+
+
+# Refuse a member larger than the cap.
+def _check_size(name, size):
+    if size > MAX_MEMBER_BYTES:
+        raise ExportError(f"{name} is larger than {MAX_MEMBER_BYTES} bytes")
+
+
+# Concatenate the JSON lists of every matching member (conversation files).
+def _json_lists(path, pattern):
+    items = []
+    for value in _json_members(path, pattern):
+        items.extend(value)
     return items
 
 
@@ -132,7 +141,7 @@ def chatgpt_messages(conversation):
 # Scan a ChatGPT export.
 def _chatgpt_scan(source, config):
     refs = []
-    for conversation in _load_json_lists(source["path"], _CHATGPT_FILE):
+    for conversation in _json_lists(source["path"], _CHATGPT_FILE):
         conversation_id = conversation.get("conversation_id") or conversation.get("id")
         if not conversation_id:
             continue
@@ -234,34 +243,10 @@ def _render_memory(memory, project_names):
     return "\n\n".join(parts)
 
 
-# Load single-object JSON members (projects, memories, design chats).
-def _load_json_objects(path, pattern):
-    path = expand_path(path)
-    objects = []
-    if path.is_file() and path.suffix == ".zip":
-        with zipfile.ZipFile(path) as archive:
-            for info in sorted(archive.infolist(), key=_zip_name):
-                if pattern.search(info.filename) and not info.is_dir() and info.file_size <= MAX_MEMBER_BYTES:
-                    with archive.open(info) as handle:
-                        objects.append(json.load(handle))
-    elif path.is_dir():
-        for candidate in sorted(path.rglob("*.json")):
-            if pattern.search(candidate.relative_to(path).as_posix()):
-                if candidate.stat().st_size <= MAX_MEMBER_BYTES:
-                    with open(candidate, encoding="utf-8") as handle:
-                        objects.append(json.load(handle))
-    return objects
-
-
-# Return a zip member's filename.
-def _zip_name(info):
-    return info.filename
-
-
 # Scan a Claude export.
 def _claude_scan(source, config):
     refs = []
-    for conversation in _load_json_lists(source["path"], _CLAUDE_FILE):
+    for conversation in _json_lists(source["path"], _CLAUDE_FILE):
         conversation_id = conversation.get("uuid")
         if not conversation_id:
             continue
@@ -272,7 +257,7 @@ def _claude_scan(source, config):
             "data": conversation,
         })
     project_names = {}
-    for project in _load_json_objects(source["path"], _CLAUDE_PROJECT_FILE):
+    for project in _json_members(source["path"], _CLAUDE_PROJECT_FILE):
         if not project.get("uuid"):
             continue
         project_names[project["uuid"]] = project.get("name") or project["uuid"]
@@ -284,7 +269,7 @@ def _claude_scan(source, config):
             "item": "project",
             "data": project,
         })
-    for chat in _load_json_objects(source["path"], _CLAUDE_DESIGN_FILE):
+    for chat in _json_members(source["path"], _CLAUDE_DESIGN_FILE):
         if chat.get("uuid"):
             refs.append({
                 "uri": f"claude-design:{chat['uuid']}",
@@ -292,7 +277,7 @@ def _claude_scan(source, config):
                 "item": "design",
                 "data": chat,
             })
-    for memory in _load_json_objects(source["path"], _CLAUDE_MEMORY_FILE):
+    for memory in _json_members(source["path"], _CLAUDE_MEMORY_FILE):
         account = memory.get("account_uuid") or "account"
         refs.append({
             "uri": f"claude-memory:{account}",
@@ -349,7 +334,3 @@ class _Adapter:
 chatgpt_adapter = _Adapter(_chatgpt_scan, _chatgpt_load)
 claude_adapter = _Adapter(_claude_scan, _claude_load)
 
-
-# Path helper used by `kos doctor`.
-def export_exists(source):
-    return Path(expand_path(source["path"])).exists()

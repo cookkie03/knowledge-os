@@ -27,7 +27,7 @@ def test_get_document_rebuilds_text(runtime):
     db, embedder, config = runtime["db"], runtime["embedder"], runtime["config"]
     text = "# Title\n\n" + "\n\n".join([f"Paragraph {i} with some words in it." for i in range(20)])
     index_document(db, embedder, config, "notes", _doc("long", text), "f1")
-    document_id = store.find_document_id(db, "notes", "long")
+    document_id = db.execute("SELECT id FROM documents WHERE source = ? AND uri = ?", ("notes", "long")).fetchone()["id"]
     document = store.get_document(db, document_id)
     assert document["chunks"] > 1
     assert document["text"] == text

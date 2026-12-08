@@ -179,7 +179,7 @@ def test_archive_sources_keep_documents_whose_originals_vanished(make_runtime, n
     (notes_dir / "garden.md").unlink()
     results, _ = _run(rt)
     assert results["notes"]["deleted"] == 0
-    assert store.find_document_id(rt["db"], "notes", str(notes_dir / "garden.md")) is not None
+    assert rt["db"].execute("SELECT id FROM documents WHERE source = ? AND uri = ?", ("notes", str(notes_dir / "garden.md"))).fetchone() is not None
 
 
 def test_archive_policy_defaults_by_source_type():

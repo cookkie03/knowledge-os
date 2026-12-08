@@ -203,14 +203,23 @@ def document_fingerprints(db, source):
     return result
 
 
-# Return the subset of chunk hashes that are already stored (and therefore
-# already embedded). Queried in slices to stay under SQLite's variable limit.
-def existing_chunk_hashes(db, hashes):
-    found = set()
-    unique = list(dict.fromkeys(hashes))
+# Split values (deduplicated, order kept) into slices small enough for SQLite's
+# bound-variable limit, each paired with its "?,?,..." placeholder list. Only
+# placeholders are formatted into SQL; the values are always bound.
+def _slices(values):
+    unique = list(dict.fromkeys(values))
+    result = []
     for start in range(0, len(unique), 500):
         part = unique[start:start + 500]
-        marks = ",".join("?" * len(part))
+        result.append((part, ",".join("?" * len(part))))
+    return result
+
+
+# Return the subset of chunk hashes that are already stored (and therefore
+# already embedded).
+def existing_chunk_hashes(db, hashes):
+    found = set()
+    for part, marks in _slices(hashes):
         for row in db.execute(f"SELECT hash FROM chunks WHERE hash IN ({marks})", part):
             found.add(row["hash"])
     return found
@@ -340,22 +349,11 @@ def get_document(db, document_id):
     return document
 
 
-# Find a document by source and uri; returns its id or None.
-def find_document_id(db, source, uri):
-    row = db.execute("SELECT id FROM documents WHERE source = ? AND uri = ?", (source, uri)).fetchone()
-    if row is None:
-        return None
-    return row["id"]
-
-
 # Provenance of a set of chunks: chunk id -> list of {document fields, position}.
 # Every document that contains the chunk is returned, in a stable order.
 def provenance(db, chunk_ids):
     result = {}
-    ids = list(dict.fromkeys(chunk_ids))
-    for start in range(0, len(ids), 500):
-        part = ids[start:start + 500]
-        marks = ",".join("?" * len(part))
+    for part, marks in _slices(chunk_ids):
         query = f"""
             SELECT dc.chunk_id, dc.position, d.* FROM document_chunks dc
             JOIN documents d ON d.id = dc.document_id
@@ -372,10 +370,7 @@ def provenance(db, chunk_ids):
 # Texts of chunks by id.
 def chunk_texts(db, chunk_ids):
     result = {}
-    ids = list(dict.fromkeys(chunk_ids))
-    for start in range(0, len(ids), 500):
-        part = ids[start:start + 500]
-        marks = ",".join("?" * len(part))
+    for part, marks in _slices(chunk_ids):
         for row in db.execute(f"SELECT id, text FROM chunks WHERE id IN ({marks})", part):
             result[row["id"]] = row["text"]
     return result
