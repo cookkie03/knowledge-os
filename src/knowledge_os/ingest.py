@@ -186,7 +186,9 @@ def ingest_source(db, embedder, config, source, log, force=False, allow_mass_del
                     gone.append(uri)
             check_mass_delete(name, len(existing), len(gone), config, allow_mass_delete)
             stats["deleted"] = store.delete_documents(db, name, gone)
-        store.collect_garbage(db)
+            # Only full runs collect orphaned chunks: a targeted run may race
+            # a full run that is about to reuse them.
+            store.collect_garbage(db)
         stats["seconds"] = round(time.monotonic() - started, 1)
         store.record_source_run(db, name, "ok", stats)
         return stats
@@ -217,8 +219,12 @@ def run(db, embedder, config, names=None, log=print, force=False, allow_mass_del
         for name in names:
             if name not in found:
                 raise IngestError(f"no source named {name!r} in {config['config_path']}")
+    # Full runs are exclusive. A targeted run (the session-end capture) writes
+    # a handful of documents in their own transactions and deletes nothing, so
+    # it runs alongside a long full ingest instead of being refused.
     lock = IngestLock(config["data_dir"])
-    lock.acquire()
+    if only_paths is None:
+        lock.acquire()
     results = {}
     try:
         for source in selected:

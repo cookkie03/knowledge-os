@@ -86,6 +86,9 @@ def prompt_context(runtime, payload):
         return ""
     db = runtime["db"]
     embedder = runtime["embedder"]
+    # Stay well inside the hook timeout Claude Code enforces; on timeout the
+    # hook logs the error and the prompt goes through without context.
+    embedder.query_timeout = float(settings["timeout"])
     min_score = float(settings["min_score"])
     limit = int(settings["max_items"])
     snippet = int(settings["snippet_chars"])

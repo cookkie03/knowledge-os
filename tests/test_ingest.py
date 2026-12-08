@@ -158,3 +158,16 @@ def test_limit_skips_deletions(make_runtime, notes_dir):
     results, _ = _run(rt, limit=1)
     assert results["notes"]["added"] == 1
     assert results["notes"]["deleted"] == 0
+
+
+def test_targeted_run_proceeds_while_a_full_run_holds_the_lock(make_runtime, notes_dir):
+    rt = make_runtime(_sources(notes_dir))
+    full_run = IngestLock(rt["config"]["data_dir"])
+    full_run.acquire()
+    try:
+        with pytest.raises(IngestError):
+            _run(rt)
+        results, _ = _run(rt, only_paths=[str(notes_dir / "garden.md")])
+        assert results["notes"]["added"] == 1
+    finally:
+        full_run.release()

@@ -24,8 +24,9 @@ DEFAULTS = {
         "query_instruction": (
             "Instruct: Given a search query, retrieve relevant passages that answer the query\nQuery: "
         ),
-        "batch_size": 16,
+        "batch_size": 8,
         "timeout": 300,
+        "query_timeout": 30,
         "keep_alive": "30m",
     },
     "chunking": {
@@ -43,7 +44,8 @@ DEFAULTS = {
     },
     "hooks": {
         "prompt_context": True,
-        "min_score": 0.55,
+        "timeout": 8,
+        "min_score": 0.6,
         "max_items": 3,
         "snippet_chars": 320,
     },

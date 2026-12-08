@@ -170,7 +170,8 @@ def test_update_claude_hooks_backs_up_and_refuses_bad_json(tmp_path, monkeypatch
     path = tmp_path / "settings.json"
     path.write_text('{"theme": "dark"}')
     result = integrations.update_claude_hooks(settings_path=path)
-    assert result["changed"]
+    assert result["changed"] and result["backup"]
+    assert result["installed"]["UserPromptSubmit"] == "/opt/kos hook prompt"
     saved = json.loads(path.read_text())
     assert saved["theme"] == "dark" and "SessionEnd" in saved["hooks"]
     assert len(list(tmp_path.glob("settings.json.bak-kos-*"))) == 1

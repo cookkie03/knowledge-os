@@ -42,7 +42,7 @@ class OllamaEmbedder:
     """Embeds text through Ollama's /api/embed endpoint, in batches."""
 
     def __init__(self, url, model, dimensions, query_instruction="", batch_size=16, timeout=300,
-                 keep_alive="30m"):
+                 keep_alive="30m", query_timeout=30):
         self.url = url.rstrip("/")
         self.model = model
         self.dimensions = int(dimensions)
@@ -50,10 +50,13 @@ class OllamaEmbedder:
         self.batch_size = max(1, int(batch_size))
         self.timeout = timeout
         self.keep_alive = keep_alive
+        # Interactive callers (hooks) may lower this to fit their own budget.
+        self.query_timeout = query_timeout
+        self._last_query = None
 
     # POST one batch. Transient failures (connection reset, 5xx while the model
     # loads) are retried with backoff; a 4xx means a bad request and is final.
-    def _post(self, texts, timeout):
+    def _post(self, texts, timeout, attempts=4):
         payload = {
             "model": self.model,
             "input": texts,
@@ -63,7 +66,7 @@ class OllamaEmbedder:
         }
         body = json.dumps(payload).encode("utf-8")
         last_error = None
-        for attempt in range(4):
+        for attempt in range(attempts):
             request = urllib.request.Request(
                 self.url + "/api/embed", data=body, headers={"Content-Type": "application/json"}
             )
@@ -81,7 +84,8 @@ class OllamaEmbedder:
                     raise last_error from error
             except (urllib.error.URLError, TimeoutError, ConnectionError, json.JSONDecodeError) as error:
                 last_error = EmbeddingError(f"cannot reach Ollama at {self.url}: {error}")
-            time.sleep(2 ** attempt)
+            if attempt + 1 < attempts:
+                time.sleep(2 ** attempt)
         raise last_error
 
     def embed_documents(self, texts):
@@ -92,11 +96,18 @@ class OllamaEmbedder:
             rows.extend(self._post(texts[start:start + self.batch_size], self.timeout))
         return normalize_rows(rows, self.dimensions)
 
-    # Queries get the model's instruction prefix; documents do not. A short
-    # timeout keeps interactive callers (hooks, MCP) responsive.
-    def embed_query(self, text, timeout=None):
-        rows = self._post([self.query_instruction + text], timeout or min(self.timeout, 60))
-        return normalize_rows(rows, self.dimensions)[0]
+    # Queries get the model's instruction prefix; documents do not. A query is
+    # tried once with a short timeout, so an interactive caller fails fast
+    # instead of queueing behind a long ingest batch. The last query vector is
+    # kept, because one request often searches facts and passages with the
+    # same text.
+    def embed_query(self, text):
+        if self._last_query is not None and self._last_query[0] == text:
+            return self._last_query[1]
+        rows = self._post([self.query_instruction + text], self.query_timeout, attempts=1)
+        vector = normalize_rows(rows, self.dimensions)[0]
+        self._last_query = (text, vector)
+        return vector
 
     # List the models Ollama has installed; used by `kos doctor`.
     def available_models(self):
@@ -122,6 +133,7 @@ class HashEmbedder:
     def __init__(self, dimensions=64, model="hash-test"):
         self.model = model
         self.dimensions = int(dimensions)
+        self.query_timeout = None
 
     def _vector(self, text):
         vector = np.zeros(self.dimensions, dtype=np.float32)
@@ -143,7 +155,7 @@ class HashEmbedder:
             return np.zeros((0, self.dimensions), dtype=np.float32)
         return normalize_rows(np.stack(rows), self.dimensions)
 
-    def embed_query(self, text, timeout=None):
+    def embed_query(self, text):
         return normalize_rows(self._vector(text)[None, :], self.dimensions)[0]
 
 
@@ -160,6 +172,7 @@ def make_embedder(config):
             batch_size=settings.get("batch_size", 16),
             timeout=settings.get("timeout", 300),
             keep_alive=settings.get("keep_alive", "30m"),
+            query_timeout=settings.get("query_timeout", 30),
         )
     if provider == "hash":
         return HashEmbedder(dimensions=settings["dimensions"])

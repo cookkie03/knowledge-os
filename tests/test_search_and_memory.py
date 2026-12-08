@@ -145,3 +145,27 @@ def test_dream_promotes_merges_and_reports(runtime):
     merged = memory.list_facts(db, status="superseded")
     assert merged[0]["superseded_by"] == active["id"]
     assert store.totals(db)["live_facts"] == 3
+
+
+def test_ollama_query_is_tried_once_and_cached(monkeypatch):
+    from knowledge_os.embedding import EmbeddingError, OllamaEmbedder
+
+    embedder = OllamaEmbedder("http://127.0.0.1:1", "m", 4, query_instruction="Q: ", query_timeout=2)
+    calls = []
+
+    def fake_post(texts, timeout, attempts=4):
+        calls.append((texts, timeout, attempts))
+        return [[1.0, 0.0, 0.0, 0.0]]
+
+    monkeypatch.setattr(embedder, "_post", fake_post)
+    first = embedder.embed_query("where is the garden")
+    second = embedder.embed_query("where is the garden")
+    assert first is second
+    assert calls == [(["Q: where is the garden"], 2, 1)]
+
+    def failing_post(texts, timeout, attempts=4):
+        raise EmbeddingError("busy")
+
+    monkeypatch.setattr(embedder, "_post", failing_post)
+    with pytest.raises(EmbeddingError):
+        embedder.embed_query("another question")

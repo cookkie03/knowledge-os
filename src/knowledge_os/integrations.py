@@ -32,16 +32,18 @@ class IntegrationError(RuntimeError):
     """Raised when a client cannot be configured."""
 
 
-# Absolute path of the `kos` executable to register. Prefer the script next
-# to the running interpreter (the project venv), so the registration keeps
-# working regardless of the PATH an agent is started with.
+# Absolute path of the `kos` executable to register. Prefer the launcher on
+# PATH as written, without resolving symlinks: install.sh points
+# ~/.local/bin/kos at the project venv, so moving or reinstalling the project
+# only re-points that link and every registration keeps working. Fall back to
+# the script next to the running interpreter.
 def kos_executable():
+    found = shutil.which("kos")
+    if found:
+        return str(Path(found).absolute())
     candidate = Path(sys.executable).parent / "kos"
     if candidate.exists():
         return str(candidate)
-    found = shutil.which("kos")
-    if found:
-        return str(Path(found).resolve())
     raise IntegrationError("cannot find the `kos` executable; install the package first (./install.sh)")
 
 
@@ -105,13 +107,26 @@ def update_claude_hooks(install=True, dry_run=False, settings_path=None):
         except json.JSONDecodeError as error:
             raise IntegrationError(f"{path} is not valid JSON ({error}); fix it before installing hooks") from error
     merged = merge_hooks(settings, kos, install=install)
+    result = {"path": str(path), "changed": merged != settings, "backup": None, "installed": _our_hooks(merged, kos)}
     if dry_run or merged == settings:
-        return {"path": str(path), "changed": merged != settings, "hooks": merged.get("hooks", {})}
+        return result
     if path.exists():
         stamp = datetime.datetime.now().strftime("%Y%m%d%H%M%S")
-        shutil.copy2(path, path.with_name(f"{path.name}.bak-kos-{stamp}"))
+        backup = path.with_name(f"{path.name}.bak-kos-{stamp}")
+        shutil.copy2(path, backup)
+        result["backup"] = str(backup)
     _write_json_atomic(path, merged)
-    return {"path": str(path), "changed": True, "hooks": merged.get("hooks", {})}
+    return result
+
+
+# Our hook commands by event, as found in `settings` (for reporting).
+def _our_hooks(settings, kos):
+    found = {}
+    for event, entries in (settings.get("hooks") or {}).items():
+        for entry in entries:
+            if _is_our_hook(entry, kos):
+                found[event] = entry["hooks"][0]["command"]
+    return found
 
 
 def _run(command):
