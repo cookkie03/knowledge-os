@@ -155,10 +155,18 @@ def scan(source, config):
     return scan_paths(paths, source)
 
 
-# Title of a file document: the first Markdown H1 if there is one near the
-# top, otherwise the file name without extension.
+# Title of a file document, in order of preference: a "title" or "name" key
+# in YAML frontmatter, the first Markdown H1 near the top, the file name.
 def _title(path, text):
-    for line in text.splitlines()[:20]:
+    lines = text.splitlines()
+    if lines and lines[0].strip() == "---":
+        for line in lines[1:40]:
+            if line.strip() == "---":
+                break
+            key, _, value = line.partition(":")
+            if key.strip() in ("title", "name") and value.strip():
+                return value.strip().strip("\"'")
+    for line in lines[:20]:
         if line.startswith("# "):
             return line[2:].strip()
     return Path(path).stem

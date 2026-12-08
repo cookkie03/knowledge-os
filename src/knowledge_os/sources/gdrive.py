@@ -35,9 +35,10 @@ def mirror_path(source, config):
     return Path(config["data_dir"]) / "mirrors" / source["name"]
 
 
-# Build the rclone command line. Filters keep the mirror to indexable
-# formats; --max-delete caps the damage if the remote suddenly looks empty
-# (an expired token can make a listing come back short).
+# Build the rclone command line. Ordered --filter rules (first match wins)
+# keep the mirror to indexable formats; mixing --include and --exclude would
+# leave the order undefined. --max-delete caps the damage if the remote
+# suddenly looks empty (an expired token can make a listing come back short).
 def rclone_command(source, config):
     mirror = mirror_path(source, config)
     command = [
@@ -48,19 +49,22 @@ def rclone_command(source, config):
         "--max-delete", str(int(source.get("max_delete", 200))),
         "--stats-one-line", "--stats", "60s",
     ]
-    for pattern in source.get("exclude") or []:
-        command.extend(["--exclude", pattern if "*" in pattern else pattern + "/**"])
-    for pattern in [".git/**", "node_modules/**", ".trash/**", ".obsidian/**", ".venv/**"]:
-        command.extend(["--exclude", pattern])
+    for pattern in _ALWAYS_EXCLUDED + list(source.get("exclude") or []):
+        command.extend(["--filter", "- " + (pattern if "*" in pattern else pattern.rstrip("/") + "/**")])
     includes = source.get("include")
     if not includes:
-        extensions = sorted(source.get("extensions") or convert.SUPPORTED_EXTENSIONS)
-        joined = ",".join(extension.lstrip(".") for extension in extensions)
-        includes = ["*.{" + joined + "}"]
+        names = []
+        for extension in sorted(source.get("extensions") or convert.SUPPORTED_EXTENSIONS):
+            names.append(extension.lstrip("."))
+        includes = ["*.{" + ",".join(names) + "}"]
     for pattern in includes:
-        command.extend(["--include", pattern])
+        command.extend(["--filter", "+ " + pattern])
+    command.extend(["--filter", "- *"])
     command.extend(source.get("rclone_args") or [])
     return command
+
+
+_ALWAYS_EXCLUDED = [".git", "node_modules", ".trash", ".obsidian", ".venv", "__pycache__"]
 
 
 def prepare(source, config, log):

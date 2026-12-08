@@ -136,12 +136,14 @@ def test_files_glob_and_custom_exclude(tmp_path):
 
 def test_files_title_from_heading_and_notebook(tmp_path):
     (tmp_path / "n.md").write_text("intro\n# Real Title\nbody")
+    (tmp_path / "m.md").write_text("---\nname: uses-uv\ndescription: x\n---\n# Other\nbody")
     notebook = {"cells": [{"cell_type": "markdown", "source": ["# NB"]}, {"cell_type": "code", "source": "print(1)"}]}
     (tmp_path / "nb.ipynb").write_text(json.dumps(notebook))
     docs = {}
     for ref in files.scan({"paths": [str(tmp_path)]}, {}):
         docs[ref["relative"]] = files.load({}, ref)
     assert docs["n.md"]["title"] == "Real Title"
+    assert docs["m.md"]["title"] == "uses-uv"
     assert "```python\nprint(1)\n```" in docs["nb.ipynb"]["text"]
 
 
@@ -257,3 +259,19 @@ def test_unknown_source_type():
 
     with pytest.raises(SourceError):
         adapter_for({"name": "x", "type": "nope"})
+
+
+def test_gdrive_command_uses_ordered_filters(tmp_path):
+    from knowledge_os.sources import gdrive
+
+    source = {"name": "drive", "remote": "gdrive:", "exclude": ["Archive", "*.tmp"], "extensions": ["md", "pdf"]}
+    command = gdrive.rclone_command(source, {"data_dir": str(tmp_path)})
+    assert "--include" not in command and "--exclude" not in command
+    filters = []
+    for index, value in enumerate(command):
+        if value == "--filter":
+            filters.append(command[index + 1])
+    assert filters[0] == "- .git/**"
+    assert "- Archive/**" in filters and "- *.tmp" in filters
+    assert filters[-2:] == ["+ *.{md,pdf}", "- *"]
+    assert command[3] == str(tmp_path / "mirrors" / "drive")

@@ -1,0 +1,16 @@
+[Unit]
+Description=Knowledge OS nightly sync (ingest, memory consolidation, backup)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+Nice=10
+IOSchedulingClass=idle
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+# A failing source must not skip consolidation and backup: "-" ignores the
+# exit status of each step, and every step logs its own result to journald.
+ExecStart=-@KOS@ ingest
+ExecStart=-@KOS@ dream
+ExecStart=@KOS@ backup
+TimeoutStartSec=infinity

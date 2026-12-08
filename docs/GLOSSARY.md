@@ -1,0 +1,44 @@
+# Glossary
+
+**Source**: a configured origin of documents (a chat export, a folder, a Notion
+workspace, a Drive mirror), named in the configuration and handled by one source
+adapter.
+
+**Source adapter**: the module that turns one kind of source into documents.
+It exposes `scan` (cheap list of refs with fingerprints) and `load` (full
+content of one ref), and optionally `prepare` (e.g. mirror a remote drive).
+
+**Ref**: one item reported by a scan: a stable `uri` inside the source and a
+`fingerprint` that changes whenever the item changes.
+
+**Document**: one indexed item of one source (a conversation, a file, a page),
+identified by `(source, uri)`.
+
+**Chunk**: a piece of document text, identified by the SHA-256 of its normalized
+content. Identical text is one chunk, embedded once.
+
+**Provenance**: the ordered links from documents to their chunks. A chunk can
+belong to many documents; every link is kept.
+
+**Embedding identity**: the model name and vector dimensions the whole index was
+built with. Mixing identities is refused; `kos reindex` changes it.
+
+**Generation**: a counter increased by every committed change to chunks or facts.
+Derived data (the vector snapshot) is valid for exactly one generation.
+
+**Vector snapshot**: the memory-mapped copy of all chunk vectors used for search,
+rebuilt when its generation is stale and published atomically.
+
+**Identifier boost**: a score bonus for chunks that contain, verbatim, an
+identifier found in the query (UUID, path, file name, error code, e-mail).
+
+**Fact**: a short durable statement for agents (a preference, a decision), with a
+status: `candidate`, `active`, `superseded` or `retired`, an evidence count and a
+full event history.
+
+**Dreaming**: the nightly, deterministic consolidation of facts: promote
+well-evidenced candidates, merge candidates into matching active facts, report
+similar active facts for review.
+
+**Mass-deletion guard**: the rule that refuses a run which would delete more than
+a configured share of a source's documents.

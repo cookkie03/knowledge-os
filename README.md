@@ -1,218 +1,230 @@
-# KnowledgeOS (`knowledge-os`)
+# Knowledge OS
 
-> **Local-first Semantic Knowledge Operating System & Agent Context Engine.**
+> A local-first memory and retrieval engine for coding agents.
+> One SQLite file, one CPU, no cloud: your chats, notes, documents and agent
+> memories become searchable context for Claude Code, Codex and any MCP client.
 
-[![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![MCP Compliant](https://img.shields.io/badge/MCP-FastMCP-green.svg)](https://modelcontextprotocol.io/)
-[![Architecture: Local-First](https://img.shields.io/badge/Architecture-Local--First-purple.svg)]()
+[![CI](https://github.com/cookkie03/knowledge-os/actions/workflows/ci.yml/badge.svg)](https://github.com/cookkie03/knowledge-os/actions/workflows/ci.yml)
+![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue)
+![MCP](https://img.shields.io/badge/MCP-server-green)
+![License: MIT](https://img.shields.io/badge/license-MIT-yellow)
 
-`knowledge-os` is a local-first platform that turns unstructured documents, media, codebases, and conversations into a unified semantic knowledge mesh. Built for autonomous AI coding agents (Claude Code, Cursor, Codex) and human users, it manages multi-tenant knowledge bases with atomic persistence, deep multimodal ingestion, cross-KB routing, agent memory consolidation ("dreaming"), and zero-re-embedding renames.
+Agents start every session with amnesia. What you decided last month lives in a
+ChatGPT thread, a Notion page, a PDF on Drive or an old Claude Code session.
+Knowledge OS pulls those sources into one local index, keeps every piece of
+content linked to *all* the places it came from, and serves it back to agents
+through three surfaces:
 
----
+| Surface | What it does |
+|---|---|
+| **MCP server** | `search`, `get_document`, `recall`, `remember`, `update_fact`, `list_facts`, `list_sources`, `find_duplicates` |
+| **Claude Code hooks** | inject relevant facts and passages into each prompt; capture every finished session back into the index |
+| **`kos` CLI** | ingest, search, inspect, manage memory, report duplicates, back up |
 
-## Architecture Overview
-
-```text
-                                 [ Autonomous Coding Agents ]
-                           (Claude Code / Cursor / Codex / Obsidian)
-                                              │
-                      ┌───────────────────────┴───────────────────────┐
-                      │ Stdio / SSE Transport                        │ Tailscale Funnel (HTTPS)
-                      ▼                                               ▼
-          ┌───────────────────────┐                     ┌──────────────────────────┐
-          │  Multi-KB MCP Router  │                     │   OAuth 2.0 / PKCE Shim  │
-          │   (mcp/kb_router.py)  │                     │ (FastAPI + DCR + Tokens) │
-          └───────────┬───────────┘                     └─────────────┬────────────┘
-                      │                                               │ (Loopback)
-                      ├───────────────────────┬───────────────────────┘
-                      ▼                       ▼
-          ┌───────────────────────┐ ┌───────────────────┐
-          │   Agent Memory Core   │ │ Cross-KB Search   │
-          │  (Recall / Dreaming)  │ │ & Evidence Graph  │
-          └───────────┬───────────┘ └─────────┬─────────┘
-                      │                       │
-══════════════════════╪═══════════════════════╪═════════════════════════════════════════
-   CONTROL PLANE      │                       │  `ragcli` CLI & Systemd Daemon
-══════════════════════╪═══════════════════════╪═════════════════════════════════════════
-                      ▼                       ▼
-          ┌─────────────────────────────────────────────┐
-          │        Catalog & Content-Addressable        │
-          │      Transaction Engine (storage/)          │
-          │  - POSIX locking (`fcntl.flock`)            │
-          │  - Atomic writes (`mkstemp` + `os.replace`) │
-          │  - Non-destructive alias renames            │
-          └─────────────────────┬───────────────────────┘
-                                │
-        ┌───────────────────────┴───────────────────────┐
-        ▼                                               ▼
-┌───────────────────────────────┐               ┌───────────────────────────────┐
-│     Multimodal Ingestion      │               │     Decoupled Graph RAG       │
-│           Pipeline            │               │        Engine Adapter         │
-│  - Docling (PDF, Tables, OCR) │               │  - LightRAG HTTP runtime      │
-│  - Whisper ASR (Audio/Video)  │               │  - Local Ollama / OpenRouter  │
-│  - Staged diff & sha256 cache │               │  - Verified 409 conflict sync │
-└───────────────────────────────┘               └───────────────────────────────┘
-```
-
----
-
-## Key Capabilities
-
-### 1. Unified Multi-KB MCP Interface
-- **Agent Integration**: Exposes standard Model Context Protocol (MCP) endpoints for IDE agents (`claude-code`, `cursor`, `codex`).
-- **Context & Evidence**: Provides tools for asking questions, retrieving structured context, locating primary sources, comparing directory trees, and tracking citation evidence.
-- **Cross-KB Querying**: Federates retrieval across independent domain knowledge bases without cross-contaminating source domains.
-
-### 2. High-Performance Multimodal Ingestion
-- **Document & Table Parsing**: Deep parsing via IBM Docling (PDF, Office, ODF, EPUB, EML, MSG) with cell-level table structure preservation and formula extraction.
-- **Vision & Audio**: Automated OCR (EasyOCR / Apple Vision) and Whisper speech-to-text pipeline with hardware acceleration (Apple Silicon MPS / Linux CUDA & CPU).
-- **Staged Sync Engine**: Generates safe local file snapshots and transfer deltas. Protects against accidental bulk deletions (automatic review gate at >20% or >100 files).
-- **Zero-Re-Embedding Renames**: Tracks documents via SHA-256 content hashes. Renaming or moving files updates catalog mappings atomically with **0 extra embedding tokens** spent.
-
-### 3. Agent Memory & Autonomous "Dreaming"
-- **Episodic & Procedural Memory**: Dedicated memory store for user preferences, architectural rules, and learned insights.
-- **Autonomous Dreaming Daemon**: Scheduled background consolidation (`systemd.timer` / cron) that clusters raw session learnings, resolves contradictions, and prunes stale context.
-- **Archive Importer**: Extracts memories and preferences directly from ChatGPT and Claude export archives.
-
-### 4. Production-Grade System Engineering
-- **Atomic Persistence**: Zero external DB dependencies (no SQLite/Postgres/Neo4j servers required). State lives in isolated JSON manifests guarded by POSIX file locks (`fcntl.flock`) and atomic staging replacement (`os.replace`).
-- **Path Traversal Immunity**: Strict canonicalization and root confinement for all ingested paths.
-- **Systemd Daemonization**: Complete Linux service templates for background server lifecycle, automated watchdogs, and background dreamers.
-
----
-
-## Directory Structure
+## Design in one picture
 
 ```text
-knowledge-os/
-├── knowledge/                # User document drop folder (knowledge/default/)
-├── config/                   # Global runtime and model configurations
-├── docs/                     # Guides, architecture docs, and domain GLOSSARY.md
-├── deploy/
-│   └── systemd/              # User systemd service templates & timers
-├── src/                      # Clean application package
-│   ├── cli/                  # Unified Control Plane CLI & agent hooks
-│   ├── pipeline/             # Conflict-safe indexer, parsers & dreaming
-│   ├── storage/              # Content-addressable catalog & atomic JSON store
-│   ├── mcp/                  # Multi-KB FastMCP servers
-│   └── sync/                 # Filesystem snapshot & delta sync engine
-├── tests/                    # Comprehensive unit and integration test suite
-├── ragcli                    # Executable root CLI launcher
-├── pyproject.toml            # Python standard package configuration
-└── setup.sh                  # One-click bootstrap script
+ sources                          ingest                                 store (one SQLite file)
+ ───────                          ──────                                 ───────────────────────
+ ChatGPT export  ─┐                                                      documents (source, uri, title, dates)
+ Claude export   ─┤   scan ──► fingerprint unchanged? ──► skip               │ ordered provenance links
+ Claude Code     ─┤     │                                                    ▼
+ Notion API      ─┼──►  load ──► scrub secrets ──► chunk ──► sha256 ──►  chunks  (content-addressed, embedded once)
+ Google Drive    ─┤                                      │                   │ FTS5 index      │ float32[512] vector
+ folders / globs ─┤                                      └─ new hash? ──► Ollama embed         ▼
+ JSON Lines      ─┘                                                      mmap vector snapshot (derived, atomic)
+                                                                         facts (candidate → active → superseded)
+
+ retrieval: dense cosine over the snapshot ─► + identifier boost (FTS5 exact match) ─► provenance + same-document context
 ```
 
----
+## What makes it robust
 
-## Quickstart
+- **Content addressing with full provenance.** A chunk's identity is the SHA-256
+  of its normalized text. The same paragraph in a ChatGPT answer, a Notion page and
+  a Drive doc is stored and embedded **once**, and keeps a link to all three
+  documents. Renaming or moving a file costs zero embedding calls. Duplicate
+  information across sources is a query, not a heuristic (`kos duplicates`).
+- **Incremental and resumable.** Sources report a cheap fingerprint per item
+  (`mtime`, `last_edited_time`, `update_time`), so unchanged items are never
+  re-read. Each document commits in its own transaction together with the vectors
+  of its new chunks, so an interrupted run leaves no half-indexed document behind
+  and simply resumes next time.
+- **Safe by default.** Secrets (API keys, tokens, private keys, labelled
+  passwords, URL credentials) are scrubbed **before** chunking, so they never reach
+  the database, the embedder or an agent. A run that would delete more than half of
+  a source (an unmounted drive, an expired token) is refused. Symlinks are never
+  followed; every file must resolve inside its root. The MCP server can add facts
+  but cannot delete anything.
+- **Memory with a lifecycle.** Facts written by an agent start as `candidate`
+  and become `active` when confirmed, restated, or merged with an existing fact.
+  Corrections *supersede* instead of overwrite, and every transition is kept in
+  an event history. A nightly, LLM-free `dream` pass promotes, merges and reports
+  possible contradictions.
+- **Fits a small machine.** Built and measured on a 6-core mini PC with no GPU
+  and 13 GiB of RAM: embedding runs on CPU through Ollama, queries hit a
+  memory-mapped vector snapshot shared by every process.
+- **Hooks never break the agent.** Every hook fails open: errors go to a log
+  file and the hook exits cleanly with no output.
 
-### Prerequisites
-- Python 3.11+
-- [uv](https://github.com/astral-sh/uv) (recommended)
-- [Ollama](https://ollama.ai/) or OpenRouter API key
+## Retrieval choices, backed by a benchmark
 
-### Installation
+The embedding model and retrieval mode were chosen with a benchmark on a private
+corpus of 300 conversations (1,941 chunks, 40 queries in Italian and English,
+details in [issue #2](https://github.com/cookkie03/knowledge-os/issues/2)):
+
+| Configuration | Recall@5 | Recall@10 | MRR |
+|---|---|---|---|
+| **qwen3-embedding 0.6b, dense** | **0.925** | **0.950** | **0.877** |
+| qwen3-embedding 0.6b, hybrid RRF | 0.850 | 0.900 | 0.684 |
+| bge-m3, dense | 0.875 | 0.900 | 0.793 |
+| BM25 only | 0.625 | 0.650 | 0.521 |
+
+So retrieval is **dense-first**: reciprocal rank fusion with BM25 diluted
+correct dense hits on paraphrased and cross-lingual queries. Keyword search is
+kept where it is strictly better: when the query contains an identifier (UUID,
+path, file name, error code, e-mail), chunks containing it verbatim get a score
+boost. Vectors are truncated to **512 Matryoshka dimensions** (a statistical tie
+with 1024 on this benchmark, at half the storage).
+
+## Quick start
+
+Requirements: Python 3.11+, [uv](https://docs.astral.sh/uv/), [Ollama](https://ollama.com).
+`rclone` only for Google Drive.
 
 ```bash
-# 1. Clone repository
-git clone https://github.com/your-username/knowledge-os.git
+git clone https://github.com/cookkie03/knowledge-os.git
 cd knowledge-os
-
-# 2. Run automated bootstrap
-./setup.sh
-
-# 3. Verify runtime health and services
-ragcli doctor
-ragcli service status
-# Manage remote exposure if needed
-tailscale funnel
+./install.sh                 # venv, `kos` on PATH, embedding model, nightly timer
+$EDITOR ~/.config/knowledge-os/config.toml
+kos doctor                   # checks Ollama, database, every source, hooks
+kos ingest                   # first run embeds everything; later runs are deltas
+kos install claude-code      # MCP server + hooks   (kos install codex for Codex)
 ```
 
-The bootstrap script provisions `.venv`, installs all core dependencies (Docling, FastMCP, LightRAG API runtime), creates central CLI symlinks in `~/.local/bin`, and synchronizes default configuration.
+## Configuration
 
----
+One TOML file, `~/.config/knowledge-os/config.toml` (override with `KOS_CONFIG`).
+Every key has a default; the data lives in `~/.local/share/knowledge-os`.
 
-## CLI Reference (`ragcli`)
+```toml
+[embedding]
+model = "qwen3-embedding:0.6b"
+dimensions = 512
 
-### Knowledge Base Lifecycle
+[[sources]]
+name = "chatgpt"
+type = "chatgpt-export"
+path = "~/Downloads/chatgpt-export"     # unzipped folder or the .zip
 
-```bash
-# Create and start a new knowledge base
-ragcli add engineering ~/projects/docs --port 9621
-ragcli start engineering
+[[sources]]
+name = "claude"
+type = "claude-export"                  # conversations, projects, memory, design chats
+path = "~/Downloads/claude-export"
 
-# Run incremental multimodal ingestion
-ragcli ingest engineering
+[[sources]]
+name = "agent-memory"
+type = "files"
+paths = ["~/.claude/CLAUDE.md", "~/.claude/projects/*/memory/*.md", "~/.codex/memories/**/*.md"]
 
-# Check status across all managed KBs
-ragcli list
+[[sources]]
+name = "notion"
+type = "notion"                         # integration token read from a file, never stored
+token_file = "~/.config/notion/api_key"
+
+[[sources]]
+name = "drive"
+type = "gdrive"                         # rclone mirror; Google Docs exported as docx/xlsx/pptx
+remote = "gdrive:"
+exclude = ["Archive"]
+
+[[sources]]
+name = "saved"
+type = "jsonl"                          # one document per line, fields mapped explicitly
+path = "~/exports/saved.jsonl"
+title_fields = ["title"]
+text_fields = ["text", "transcript"]
+date_field = "date"
+
+[[sources]]
+name = "claude-code"                    # session transcripts; also fed live by the hook
+type = "claude-code"
 ```
 
-### Agent MCP Integration
-
-Register the knowledge base with your active coding agent in one command:
-
-```bash
-# Automatically registers MCP configuration with the target client:
-ragcli mcp add engineering --client claude-code
-ragcli mcp add engineering --client cursor
-ragcli mcp add engineering --client codex
-```
-
-### Agent Memory & Dreaming
-
-```bash
-# Store an explicit guideline or insight
-ragcli memory remember "Always use fcntl.flock for state persistence" --category architecture
-
-# Query semantic memory
-ragcli memory recall "persistence requirements"
-
-# Trigger memory synthesis and consolidation
-ragcli memory dream
-
-# Import memories from existing ChatGPT/Claude export dumps
-ragcli import-archive ~/Downloads/conversations.json
-```
-
----
-
-## Multimodal Pipeline Configuration
-
-Default extraction profiles are configured in `config/global.env`:
-
-| Setting | Default | Description |
+| Source type | Reads | Fingerprint |
 |---|---|---|
-| `DOCLING_PLATFORM` | `auto` | Runtime detection (`linux`, `mac`, or `auto`) |
-| `DOCLING_ACCELERATOR` | `auto` | Hardware acceleration (`mps`, `cuda`, `cpu`) |
-| `DOCLING_OCR_ENGINE` | `easyocr` | OCR backend (`easyocr` on Linux, Apple Vision on macOS) |
-| `DOCLING_ASR_ENGINE` | `whisper` | Audio transcription model (`whisper-turbo` / `mlx`) |
-| `LLM_MODEL` | `qwen3.5:4b` | Default Ollama completion engine |
-| `EMBEDDING_MODEL` | `qwen3-embedding:0.6b`| Default semantic vector embedding engine |
+| `chatgpt-export` | `conversations*.json` (sharded or not), current branch of each message tree | `update_time` + `current_node` |
+| `claude-export` | conversations, project instructions and documents, account memory, design chats | `updated_at` + message count |
+| `claude-code` | `~/.claude/projects/*/*.jsonl`: prompts and text replies only | size + mtime |
+| `files` | folders and globs: Markdown, text, code, PDF, Office, HTML, notebooks | size + mtime |
+| `gdrive` | `rclone sync` into a local mirror, then like `files` | size + mtime |
+| `notion` | every page shared with the integration, via the page Markdown endpoint | `last_edited_time` |
+| `jsonl` | one record per line with an explicit field mapping | hash of the line |
 
----
+## Claude Code integration
 
-## Test Suite & Verification
+`kos install claude-code` registers the MCP server at user scope and merges three
+hooks into `~/.claude/settings.json` (after a timestamped backup, touching only
+its own entries):
 
-The codebase includes test coverage across all critical failure paths (concurrency, path traversal, transient 409 conflict resolution, atomic rollbacks):
+| Hook | Behaviour | Cost |
+|---|---|---|
+| `SessionStart` | tells the agent the knowledge base exists, lists active facts for the project | no embedding call |
+| `UserPromptSubmit` | embeds the prompt; injects facts and passages above a strict similarity threshold | ~0.3 s warm |
+| `SessionEnd` | starts a detached `kos capture` that indexes the finished transcript | returns immediately |
 
-```bash
-# Run test suite
-pytest tests/
+## CLI
+
+```text
+kos ingest [SOURCE...] [--force] [--allow-mass-delete] [--limit N]
+kos search QUERY [-k N] [--source S] [--kind K] [--since DATE] [--keyword] [--context N] [--json]
+kos show DOCUMENT_ID
+kos remember TEXT [--category C] [--scope PATH] [--candidate]
+kos recall QUERY | kos facts [list|confirm|retire|supersede|history] [ID] [TEXT]
+kos dream | kos duplicates [--near] | kos backup | kos reindex
+kos status | kos doctor | kos mcp [--transport streamable-http]
+kos install|uninstall claude-code|codex | kos hook EVENT | kos capture TRANSCRIPT
 ```
 
-Key verified test suites:
-- `tests/test_storage_catalog.py`: POSIX file locking, duplicate detection, atomic writes.
-- `tests/test_pipeline_indexer.py`: Transactional checkpointing, retry loops, zero-re-embedding renames.
-- `tests/test_sync_client.py`: Symlink safety, non-destructive diffing, delete protection gates.
-- `tests/test_mcp_kb_router.py`: FastMCP endpoint contracts, evidence preservation, cross-KB retrieval.
+## Operations
 
----
+- `deploy/systemd/kos-sync.timer` runs `ingest`, `dream` and `backup` every night
+  (`install.sh` enables it). Backups use SQLite's online backup API and rotate.
+- `kos doctor` exits non-zero when something is broken, so it can gate scripts.
+- Changing the embedding model is detected (`kos doctor`, `kos ingest` refuse to
+  mix vectors); `kos reindex` re-embeds everything.
 
-## Engineering Design Philosophy
+## Project layout
 
-1. **Local-First & Private**: Data never leaves your infrastructure unless explicitly configured with external LLM endpoints.
-2. **Defensive by Default**: All file modifications are atomic; deletions require explicit thresholds; paths are canonicalized against traversal attacks.
-3. **Decoupled Architecture**: Underlying engines (RAG adapters, OCR runners, embedding models) are swappable components behind clean abstraction boundaries.
-4. **Agent-Native**: First-class support for tool use, structured evidence retrieval, and durable episodic memory.
+```text
+src/knowledge_os/
+  store.py          SQLite schema, transactions, provenance       (the core module)
+  ingest.py         scan -> scrub -> chunk -> embed -> write, guards and lock
+  search.py         dense retrieval, identifier boost, same-document context
+  vector_index.py   memory-mapped vector snapshot, atomic generations
+  memory.py         facts lifecycle and nightly consolidation
+  chunking.py       structure-aware, non-overlapping chunker
+  scrub.py          secret scrubber
+  embedding.py      Ollama adapter + deterministic test adapter
+  sources/          one adapter per source type (scan + load)
+  mcp_server.py     MCP tools          hooks.py   Claude Code hooks
+  cli.py            the kos command    integrations.py   client registration
+tests/              offline test suite (synthetic fixtures, fake embedder)
+docs/               glossary and architecture decision records
+legacy/             the previous LightRAG-based implementation, kept for reference
+```
+
+## Development
+
+```bash
+uv pip install -e '.[dev]'
+pytest            # fully offline: temporary data dirs and a deterministic embedder
+ruff check src tests
+```
+
+The repository is public, so tests use synthetic fixtures only: no real
+conversations, titles, names or tokens are ever committed.
+
+## License
+
+MIT
