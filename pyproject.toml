@@ -1,25 +1,47 @@
 [build-system]
-requires = ["setuptools>=61.0"]
+requires = ["setuptools>=69"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "knowledge-os"
-version = "0.2.0"
-description = "Local-first Semantic Knowledge Operating System & Agent Context Engine"
+version = "1.0.0"
+description = "Local-first memory and retrieval engine for coding agents: one SQLite file, MCP server, CLI and Claude Code hooks."
 readme = "README.md"
 requires-python = ">=3.11"
-authors = [
-    { name = "KnowledgeOS Contributors" }
-]
 license = { text = "MIT" }
+authors = [{ name = "cookkie03" }]
 classifiers = [
     "Programming Language :: Python :: 3",
     "Operating System :: POSIX :: Linux",
     "Operating System :: MacOS",
+    "Topic :: Text Processing :: Indexing",
+]
+dependencies = [
+    "mcp>=2.3,<3",
+    "numpy>=1.26",
+    "markitdown[docx,pdf,pptx,xlsx]>=0.1.2",
 ]
 
+[project.optional-dependencies]
+dev = ["pytest>=8", "ruff>=0.6"]
+
 [project.scripts]
-ragcli = "cli.ragcli:main"
+kos = "knowledge_os.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+include = ["knowledge_os*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]
+ignore = ["E501"]

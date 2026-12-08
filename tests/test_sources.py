@@ -1,0 +1,277 @@
+import json
+import os
+import zipfile
+
+import pytest
+
+from conftest import chatgpt_conversation, dump
+from knowledge_os.sources import adapter_for, claude_code, files, jsonl, notion
+from knowledge_os.sources.exports import chatgpt_adapter, chatgpt_messages, claude_adapter
+
+# ------------------------------------------------------------------ ChatGPT
+
+
+def test_chatgpt_follows_current_branch_and_skips_hidden(tmp_path):
+    conversation = chatgpt_conversation("c1", "Trip planning", [("user", "Where to go?"), ("assistant", "Try the mountains.")])
+    # Add an abandoned branch and a hidden system message.
+    conversation["mapping"]["alt"] = {
+        "id": "alt", "parent": "c1-0", "children": [],
+        "message": {"author": {"role": "assistant"}, "content": {"content_type": "text", "parts": ["Old answer"]}, "metadata": {}},
+    }
+    conversation["mapping"]["c1-0"]["message"]["metadata"] = {}
+    conversation["mapping"]["root"]["message"] = {
+        "author": {"role": "system"}, "content": {"content_type": "text", "parts": ["hidden"]},
+        "metadata": {"is_visually_hidden_from_conversation": True},
+    }
+    messages = chatgpt_messages(conversation)
+    texts = [message["text"] for message in messages]
+    assert texts == ["Where to go?", "Try the mountains."]
+
+
+def test_chatgpt_sharded_folder_and_zip(tmp_path):
+    folder = tmp_path / "export"
+    folder.mkdir()
+    dump(folder / "conversations-000.json", [chatgpt_conversation("a", "First", [("user", "hello there")])])
+    dump(folder / "conversations-001.json", [chatgpt_conversation("b", "Second", [("user", "general kenobi")])])
+    refs = chatgpt_adapter.scan({"name": "gpt", "path": str(folder)}, {})
+    assert sorted(ref["uri"] for ref in refs) == ["chatgpt:a", "chatgpt:b"]
+    doc = chatgpt_adapter.load({}, refs[0])
+    assert doc["kind"] == "conversation"
+    assert doc["text"].startswith("# First")
+    assert "**User:** hello there" in doc["text"]
+
+    archive = tmp_path / "export.zip"
+    with zipfile.ZipFile(archive, "w") as handle:
+        handle.write(folder / "conversations-000.json", "conversations-000.json")
+    refs = chatgpt_adapter.scan({"name": "gpt", "path": str(archive)}, {})
+    assert [ref["uri"] for ref in refs] == ["chatgpt:a"]
+
+
+def test_chatgpt_parent_cycle_does_not_hang():
+    conversation = chatgpt_conversation("c", "Loop", [("user", "hi")])
+    conversation["mapping"]["root"]["parent"] = "c-0"
+    assert len(chatgpt_messages(conversation)) == 1
+
+
+def test_chatgpt_fingerprint_changes_with_update(tmp_path):
+    folder = tmp_path / "e"
+    folder.mkdir()
+    dump(folder / "conversations.json", [chatgpt_conversation("a", "T", [("user", "x")], update_time=1.0)])
+    first = chatgpt_adapter.scan({"path": str(folder)}, {})[0]["fingerprint"]
+    dump(folder / "conversations.json", [chatgpt_conversation("a", "T", [("user", "x")], update_time=2.0)])
+    assert chatgpt_adapter.scan({"path": str(folder)}, {})[0]["fingerprint"] != first
+
+
+# ------------------------------------------------------------------- Claude
+
+
+def test_claude_export_conversations_projects_memory_design(tmp_path):
+    root = tmp_path / "claude"
+    (root / "conversations").mkdir(parents=True)
+    (root / "projects" / "projects").mkdir(parents=True)
+    (root / "memories" / "memories").mkdir(parents=True)
+    (root / "design_chats" / "design_chats").mkdir(parents=True)
+    dump(root / "conversations" / "conversations.json", [{
+        "uuid": "u1", "name": "Recipe ideas", "created_at": "2025-01-01T00:00:00Z", "updated_at": "2025-01-02T00:00:00Z",
+        "chat_messages": [
+            {"sender": "human", "text": "", "content": [{"type": "text", "text": "Suggest a soup"}]},
+            {"sender": "assistant", "text": "Minestrone is a good choice."},
+        ],
+    }])
+    dump(root / "projects" / "projects" / "p1.json", {
+        "uuid": "p1", "name": "Thesis", "description": "", "prompt_template": "Be concise.",
+        "is_starter_project": False, "docs": [{"filename": "outline.md", "content": "Chapter one"}],
+    })
+    dump(root / "projects" / "projects" / "p2.json", {"uuid": "p2", "name": "Starter", "is_starter_project": True})
+    dump(root / "memories" / "memories" / "m.json", {
+        "account_uuid": "acc", "conversations_memory": "Likes short answers.",
+        "project_memories": {"p1": "Works on a thesis."}, "memory_files": [{"path": "/areas/x.md", "content": "note"}],
+    })
+    dump(root / "design_chats" / "design_chats" / "d1.json", {
+        "uuid": "d1", "title": "Logo", "messages": [{"role": "user", "content": {"content": "Make a logo"}}],
+    })
+    refs = claude_adapter.scan({"path": str(root)}, {})
+    by_uri = {}
+    for ref in refs:
+        by_uri[ref["uri"]] = claude_adapter.load({}, ref)
+    assert set(by_uri) == {"claude:u1", "claude-project:p1", "claude-design:d1", "claude-memory:acc"}
+    assert "**User:** Suggest a soup" in by_uri["claude:u1"]["text"]
+    assert "Be concise." in by_uri["claude-project:p1"]["text"]
+    assert "Chapter one" in by_uri["claude-project:p1"]["text"]
+    memory_text = by_uri["claude-memory:acc"]["text"]
+    assert "Project memory: Thesis" in memory_text and "Likes short answers." in memory_text
+    assert by_uri["claude-design:d1"]["text"].endswith("**User:** Make a logo")
+
+
+# -------------------------------------------------------------------- files
+
+
+def test_files_excludes_symlinks_and_hidden_trees(tmp_path):
+    root = tmp_path / "root"
+    (root / "sub").mkdir(parents=True)
+    (root / ".git").mkdir()
+    (root / "node_modules" / "pkg").mkdir(parents=True)
+    (root / "sub" / "keep.md").write_text("keep me")
+    (root / ".git" / "config.md").write_text("no")
+    (root / "node_modules" / "pkg" / "readme.md").write_text("no")
+    (root / "image.png").write_bytes(b"\x89PNG")
+    (root / "empty.md").write_text("")
+    outside = tmp_path / "outside.md"
+    outside.write_text("secret outside root")
+    os.symlink(outside, root / "link.md")
+    refs = files.scan({"paths": [str(root)]}, {})
+    assert [ref["relative"] for ref in refs] == ["sub/keep.md"]
+
+
+def test_files_glob_and_custom_exclude(tmp_path):
+    for project in ("a", "b"):
+        folder = tmp_path / "projects" / project / "memory"
+        folder.mkdir(parents=True)
+        (folder / "notes.md").write_text(f"memory of {project}")
+    refs = files.scan({"paths": [str(tmp_path / "projects" / "*" / "memory" / "*.md")], "exclude": ["b/*"]}, {})
+    assert len(refs) == 1 and refs[0]["uri"].endswith("a/memory/notes.md")
+    doc = files.load({}, refs[0])
+    assert doc["kind"] == "note" and doc["title"] == "notes"
+
+
+def test_files_title_from_heading_and_notebook(tmp_path):
+    (tmp_path / "n.md").write_text("intro\n# Real Title\nbody")
+    (tmp_path / "m.md").write_text("---\nname: uses-uv\ndescription: x\n---\n# Other\nbody")
+    notebook = {"cells": [{"cell_type": "markdown", "source": ["# NB"]}, {"cell_type": "code", "source": "print(1)"}]}
+    (tmp_path / "nb.ipynb").write_text(json.dumps(notebook))
+    docs = {}
+    for ref in files.scan({"paths": [str(tmp_path)]}, {}):
+        docs[ref["relative"]] = files.load({}, ref)
+    assert docs["n.md"]["title"] == "Real Title"
+    assert docs["m.md"]["title"] == "uses-uv"
+    assert "```python\nprint(1)\n```" in docs["nb.ipynb"]["text"]
+
+
+def test_is_excluded_matches_prefixes():
+    assert files.is_excluded("build/x/y.md", ["build"])
+    assert files.is_excluded("a/.trash/x.md", files.DEFAULT_EXCLUDE)
+    assert not files.is_excluded("docs/x.md", ["build"])
+
+
+# -------------------------------------------------------------------- jsonl
+
+
+def test_jsonl_field_mapping(tmp_path):
+    path = tmp_path / "items.jsonl"
+    lines = [
+        {"id": 1, "date": "2024-05-01T10:00:00", "text": "Check this article", "web_title": "Great article",
+         "transcript": "spoken words", "categoria": "tech", "urls": ["https://example.org/a"]},
+        {"id": 2, "text": ""},
+        "not json",
+    ]
+    with open(path, "w") as handle:
+        for line in lines:
+            handle.write((json.dumps(line) if isinstance(line, dict) else line) + "\n")
+    source = {"name": "saved", "path": str(path), "title_fields": ["web_title"], "text_fields": ["text", "urls", "transcript"],
+              "meta_fields": ["categoria"], "min_chars": 5}
+    refs = jsonl.scan(source, {})
+    assert [ref["uri"] for ref in refs] == ["saved:1", "saved:2"]
+    doc = jsonl.load(source, refs[0])
+    assert doc["title"] == "Great article"
+    assert doc["text"].startswith("Check this article\n\n## urls\n\nhttps://example.org/a")
+    assert doc["meta"] == {"categoria": "tech"}
+    assert doc["created_at"] == "2024-05-01T10:00:00"
+    assert jsonl.load(source, refs[1]) is None
+
+
+# -------------------------------------------------------------- claude-code
+
+
+def test_claude_code_transcript_keeps_only_conversation(tmp_path):
+    project = tmp_path / "projects" / "-home-user-app"
+    project.mkdir(parents=True)
+    entries = [
+        {"type": "user", "cwd": "/home/user/app", "timestamp": "2026-01-01T10:00:00Z", "message": {"role": "user", "content": "Fix the login bug"}},
+        {"type": "assistant", "timestamp": "2026-01-01T10:00:05Z", "message": {"role": "assistant", "content": [
+            {"type": "thinking", "thinking": "hmm"}, {"type": "text", "text": "The session cookie was not renewed."},
+            {"type": "tool_use", "name": "Bash", "input": {}}]}},
+        {"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "content": "output"}]}},
+        {"type": "user", "isMeta": True, "message": {"role": "user", "content": "meta"}},
+        {"type": "user", "message": {"role": "user", "content": "<command-name>/clear</command-name>"}},
+        {"type": "assistant", "isSidechain": True, "message": {"role": "assistant", "content": "subagent"}},
+        {"type": "summary", "summary": "x"},
+    ]
+    with open(project / "abc123.jsonl", "w") as handle:
+        for entry in entries:
+            handle.write(json.dumps(entry) + "\n")
+    source = {"name": "claude-code", "paths": [str(tmp_path / "projects" / "*" / "*.jsonl")]}
+    refs = claude_code.scan(source, {})
+    assert refs[0]["uri"] == "claude-code:abc123"
+    doc = claude_code.load(source, refs[0])
+    assert doc["kind"] == "transcript"
+    assert doc["title"].startswith("app: Fix the login bug")
+    assert "The session cookie was not renewed." in doc["text"]
+    for unwanted in ("hmm", "output", "meta", "/clear", "subagent"):
+        assert unwanted not in doc["text"]
+
+
+# ------------------------------------------------------------------- notion
+
+
+def test_notion_property_rendering():
+    assert notion.property_text({"type": "select", "select": {"name": "Done"}}) == "Done"
+    assert notion.property_text({"type": "multi_select", "multi_select": [{"name": "a"}, {"name": "b"}]}) == "a, b"
+    assert notion.property_text({"type": "date", "date": {"start": "2024-01-01", "end": None}}) == "2024-01-01"
+    assert notion.property_text({"type": "checkbox", "checkbox": True}) == "yes"
+    assert notion.property_text({"type": "rich_text", "rich_text": []}) == ""
+
+
+def test_notion_scan_and_load_with_fake_api(monkeypatch, tmp_path):
+    token_file = tmp_path / "token"
+    token_file.write_text("fake-token")
+    page = {
+        "object": "page", "id": "p1", "url": "https://www.notion.so/p1", "last_edited_time": "2026-01-01T00:00:00Z",
+        "created_time": "2025-01-01T00:00:00Z", "parent": {"type": "database_id"},
+        "properties": {"Name": {"type": "title", "title": [{"plain_text": "Buy milk"}]},
+                       "Status": {"type": "status", "status": {"name": "Open"}}},
+    }
+    archived = dict(page, id="p2", url="https://www.notion.so/p2", archived=True)
+    calls = []
+
+    def fake_call(token, method, path, body=None):
+        calls.append((method, path))
+        assert token == "fake-token"
+        if path == "/search":
+            return {"results": [page, archived], "has_more": False}
+        return {"markdown": "Remember the organic one.", "truncated": False}
+
+    monkeypatch.setattr(notion, "_call", fake_call)
+    source = {"name": "notion", "token_file": str(token_file)}
+    refs = notion.scan(source, {})
+    assert [ref["uri"] for ref in refs] == ["https://www.notion.so/p1"]
+    doc = notion.load(source, refs[0])
+    assert doc["kind"] == "database-row"
+    assert doc["text"] == "# Buy milk\n\nStatus: Open\n\nRemember the organic one."
+
+
+def test_notion_missing_token_is_clear_error(tmp_path):
+    with pytest.raises(notion.NotionError, match="token"):
+        notion.scan({"name": "n", "token_file": str(tmp_path / "missing")}, {})
+
+
+def test_unknown_source_type():
+    from knowledge_os.sources import SourceError
+
+    with pytest.raises(SourceError):
+        adapter_for({"name": "x", "type": "nope"})
+
+
+def test_gdrive_command_uses_ordered_filters(tmp_path):
+    from knowledge_os.sources import gdrive
+
+    source = {"name": "drive", "remote": "gdrive:", "exclude": ["Archive", "*.tmp"], "extensions": ["md", "pdf"]}
+    command = gdrive.rclone_command(source, {"data_dir": str(tmp_path)})
+    assert "--include" not in command and "--exclude" not in command
+    filters = []
+    for index, value in enumerate(command):
+        if value == "--filter":
+            filters.append(command[index + 1])
+    assert filters[0] == "- .git/**"
+    assert "- Archive/**" in filters and "- *.tmp" in filters
+    assert filters[-2:] == ["+ *.{md,pdf}", "- *"]
+    assert command[3] == str(tmp_path / "mirrors" / "drive")

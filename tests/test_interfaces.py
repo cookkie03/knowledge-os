@@ -1,0 +1,231 @@
+"""Tests for the outer interfaces: CLI, MCP server, hooks, client integrations."""
+
+import asyncio
+import io
+import json
+
+import pytest
+
+from knowledge_os import cli, hooks, integrations, maintenance, memory, store
+from knowledge_os.ingest import index_document
+from knowledge_os.mcp_server import build_server
+
+
+def _seed(rt):
+    doc = {"uri": "garden", "title": "Garden", "kind": "note", "text": "tomatoes need sun and water", "meta": {}}
+    index_document(rt["db"], rt["embedder"], rt["config"], "notes", doc, "f")
+    memory.remember(rt["db"], rt["embedder"], rt["config"], "the user grows tomatoes on the balcony")
+
+
+# ---------------------------------------------------------------------- CLI
+
+
+def test_cli_end_to_end(make_runtime, notes_dir, capsys):
+    make_runtime(f'[[sources]]\nname = "notes"\ntype = "files"\npaths = ["{notes_dir}"]\n')
+    assert cli.main(["ingest", "--json"]) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["notes"]["added"] == 3
+
+    assert cli.main(["search", "chain lubricate", "--json"]) == 0
+    hits = json.loads(capsys.readouterr().out)["hits"]
+    assert hits[0]["sources"][0]["title"] == "Bicycle maintenance"
+
+    assert cli.main(["show", str(hits[0]["sources"][0]["document_id"])]) == 0
+    assert "300 kilometres" in capsys.readouterr().out
+
+    assert cli.main(["remember", "chain every 300 km", "--category", "bikes"]) == 0
+    assert "created fact #1" in capsys.readouterr().out
+    assert cli.main(["facts", "list", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)[0]["category"] == "bikes"
+    assert cli.main(["facts", "history", "1"]) == 0
+    capsys.readouterr()
+
+    assert cli.main(["status"]) == 0
+    assert "notes" in capsys.readouterr().out
+    assert cli.main(["duplicates", "--json"]) == 0
+    capsys.readouterr()
+    assert cli.main(["backup"]) == 0
+    assert capsys.readouterr().out.strip().endswith(".db")
+
+
+def test_cli_errors_are_one_line(make_runtime, capsys):
+    make_runtime()
+    assert cli.main(["ingest", "nope"]) == 1
+    assert "error: no source named 'nope'" in capsys.readouterr().err
+    assert cli.main(["facts", "confirm", "99"]) == 1
+
+
+def test_cli_doctor_reports_failures(make_runtime, tmp_path, capsys):
+    make_runtime(f'[[sources]]\nname = "gpt"\ntype = "chatgpt-export"\npath = "{tmp_path / "missing"}"\n')
+    assert cli.main(["doctor"]) == 1
+    out = capsys.readouterr().out
+    assert "FAIL source gpt" in out
+    assert "database" in out
+
+
+# ---------------------------------------------------------------------- MCP
+
+
+def _call(server, name, arguments):
+    result = asyncio.run(server.call_tool(name, arguments))
+    assert not result.is_error, result.content
+    return json.loads(result.content[0].text)
+
+
+def test_mcp_tools(runtime):
+    _seed(runtime)
+    server = build_server(runtime)
+    names = set()
+    for tool in asyncio.run(server.list_tools()):
+        names.add(tool.name)
+    assert names == {"search", "get_document", "recall", "remember", "update_fact", "list_facts", "list_sources", "find_duplicates"}
+
+    found = _call(server, "search", {"query": "tomatoes sun"})
+    assert found["hits"][0]["sources"][0]["title"] == "Garden"
+    document_id = found["hits"][0]["sources"][0]["document_id"]
+    document = _call(server, "get_document", {"document_id": document_id})
+    assert document["text"] == "tomatoes need sun and water" and document["next_offset"] is None
+
+    created = _call(server, "remember", {"text": "the balcony faces south"})
+    assert created["fact"]["status"] == "candidate" and created["fact"]["origin"] == "agent"
+    confirmed = _call(server, "update_fact", {"fact_id": created["fact"]["id"], "action": "confirm"})
+    assert confirmed["status"] == "active"
+    sources = _call(server, "list_sources", {})
+    assert sources["sources"]["notes"]["documents"] == 1
+
+
+# -------------------------------------------------------------------- hooks
+
+
+def test_session_start_hook_outputs_facts(runtime, monkeypatch, capsys):
+    _seed(runtime)
+    payload = json.dumps({"hook_event_name": "SessionStart", "cwd": "/tmp", "source": "startup"})
+    assert hooks.run_hook("session-start", io.StringIO(payload)) == 0
+    output = json.loads(capsys.readouterr().out)
+    context = output["hookSpecificOutput"]["additionalContext"]
+    assert output["hookSpecificOutput"]["hookEventName"] == "SessionStart"
+    assert "balcony" in context and "search" in context
+
+
+def test_prompt_hook_injects_only_relevant_items(runtime, capsys):
+    _seed(runtime)
+    relevant = json.dumps({"prompt": "how much sun do my tomatoes need on the balcony?", "cwd": "/tmp"})
+    hooks.run_hook("prompt", io.StringIO(relevant))
+    context = json.loads(capsys.readouterr().out)["hookSpecificOutput"]["additionalContext"]
+    assert context.startswith("<knowledge-os>") and "Garden" in context
+    unrelated = json.dumps({"prompt": "zzzz qqqq xxxx wwww vvvv", "cwd": "/tmp"})
+    hooks.run_hook("prompt", io.StringIO(unrelated))
+    assert capsys.readouterr().out == ""
+    short = json.dumps({"prompt": "/clear"})
+    hooks.run_hook("prompt", io.StringIO(short))
+    assert capsys.readouterr().out == ""
+
+
+def test_hooks_fail_open(runtime, capsys, monkeypatch):
+    def broken(*args, **kwargs):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(hooks, "prompt_context", broken)
+    assert hooks.run_hook("prompt", io.StringIO('{"prompt": "a long enough prompt here"}')) == 0
+    assert capsys.readouterr().out == ""
+    log = (runtime["config"]["data_dir"] + "/hooks.log")
+    assert "boom" in open(log).read()
+    assert hooks.run_hook("prompt", io.StringIO("not json")) == 0
+
+
+def test_session_end_spawns_detached_capture(make_runtime, monkeypatch):
+    make_runtime('[[sources]]\nname = "claude-code"\ntype = "claude-code"\n')
+    spawned = []
+
+    class FakePopen:
+        def __init__(self, command, **kwargs):
+            spawned.append((command, kwargs))
+
+    monkeypatch.setattr(hooks.subprocess, "Popen", FakePopen)
+    hooks.run_hook("session-end", io.StringIO('{"transcript_path": "/tmp/session.jsonl"}'))
+    command, kwargs = spawned[0]
+    assert command[-2:] == ["capture", "/tmp/session.jsonl"]
+    assert kwargs["start_new_session"] is True
+
+
+# ------------------------------------------------------------- integrations
+
+
+def test_merge_hooks_is_idempotent_and_preserves_others():
+    other = {"hooks": [{"type": "command", "command": "other-tool notify"}]}
+    settings = {"model": "x", "hooks": {"UserPromptSubmit": [other]}}
+    once = integrations.merge_hooks(settings, "/opt/kos")
+    twice = integrations.merge_hooks(once, "/opt/kos")
+    assert once == twice
+    assert once["hooks"]["UserPromptSubmit"][0] == other
+    assert once["hooks"]["UserPromptSubmit"][1]["hooks"][0]["command"] == "/opt/kos hook prompt"
+    assert set(once["hooks"]) == {"SessionStart", "UserPromptSubmit", "SessionEnd"}
+    removed = integrations.merge_hooks(once, "/opt/kos", install=False)
+    assert removed == settings
+    assert settings["hooks"]["UserPromptSubmit"] == [other]
+
+
+def test_update_claude_hooks_backs_up_and_refuses_bad_json(tmp_path, monkeypatch):
+    monkeypatch.setattr(integrations, "kos_executable", lambda: "/opt/kos")
+    path = tmp_path / "settings.json"
+    path.write_text('{"theme": "dark"}')
+    result = integrations.update_claude_hooks(settings_path=path)
+    assert result["changed"] and result["backup"]
+    assert result["installed"]["UserPromptSubmit"] == "/opt/kos hook prompt"
+    saved = json.loads(path.read_text())
+    assert saved["theme"] == "dark" and "SessionEnd" in saved["hooks"]
+    assert len(list(tmp_path.glob("settings.json.bak-kos-*"))) == 1
+    assert not integrations.update_claude_hooks(settings_path=path)["changed"]
+    path.write_text("{broken")
+    with pytest.raises(integrations.IntegrationError):
+        integrations.update_claude_hooks(settings_path=path)
+    assert path.read_text() == "{broken"
+
+
+# -------------------------------------------------------------- maintenance
+
+
+def test_duplicates_backup_and_reindex(runtime):
+    db, emb, cfg = runtime["db"], runtime["embedder"], runtime["config"]
+    text = "identical paragraph shared by two sources"
+    for source in ("notes", "mail"):
+        index_document(db, emb, cfg, source, {"uri": "x", "title": source, "kind": "note", "text": text, "meta": {}}, "f")
+    index_document(db, emb, cfg, "notes", {"uri": "y", "title": "near", "kind": "note",
+                                          "text": "identical paragraph shared by two sources!", "meta": {}}, "f")
+    report = maintenance.duplicates(db, cfg, emb.dimensions, near=True, threshold=0.9)
+    assert report["identical_documents"][0]["copies"] == 2
+    assert len(report["shared_chunks"][0]["documents"]) == 2
+    assert report["near_duplicates"]
+    for _keep_round in range(3):
+        maintenance.backup(db, cfg, keep=2)
+    backups = list((runtime["config"]["data_dir"] and __import__("pathlib").Path(cfg["data_dir"]) / "backups").glob("kos-*.db"))
+    assert 1 <= len(backups) <= 2
+    store.check_embedding_identity(db, emb.model, emb.dimensions)
+    from knowledge_os.embedding import HashEmbedder
+
+    result = maintenance.reindex(db, HashEmbedder(dimensions=32, model="hash-small"), cfg, log=lambda message: None)
+    assert result["chunks"] == store.totals(db)["chunks"]
+    assert store.get_meta(db, "embedding_model") == "hash-small"
+    assert store.get_meta(db, "embedding_dimensions") == "32"
+
+
+def test_http_transport_refuses_non_loopback_hosts():
+    from knowledge_os import mcp_server
+
+    assert mcp_server.is_loopback("127.0.0.1") and mcp_server.is_loopback("::1")
+    assert mcp_server.is_loopback("localhost")
+    assert not mcp_server.is_loopback("0.0.0.0") and not mcp_server.is_loopback("192.168.1.10")
+    with pytest.raises(ValueError):
+        mcp_server.serve(transport="streamable-http", host="0.0.0.0")
+
+
+def test_reindex_refuses_to_run_during_an_ingest(runtime):
+    from knowledge_os.ingest import IngestError, IngestLock
+
+    lock = IngestLock(runtime["config"]["data_dir"])
+    lock.acquire()
+    try:
+        with pytest.raises(IngestError):
+            maintenance.reindex(runtime["db"], runtime["embedder"], runtime["config"], log=lambda message: None)
+    finally:
+        lock.release()

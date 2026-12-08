@@ -1,0 +1,165 @@
+"""Claude Code hook handlers.
+
+Three events are handled (``kos hook <event>``, JSON on stdin):
+
+- ``session-start``: injects a short note that the knowledge base exists and
+  lists the active facts that apply to the session's project. No embedding
+  call, so it adds no noticeable latency;
+- ``prompt`` (UserPromptSubmit): embeds the prompt and injects the few facts
+  and passages that clear a similarity threshold. Irrelevant context is worse
+  than none, so the threshold is deliberately strict;
+- ``session-end``: starts a detached ``kos capture`` that indexes the
+  session transcript, then returns immediately.
+
+Hooks must never break the agent: every handler fails open. Errors are
+appended to ``<data_dir>/hooks.log`` and the hook exits 0 with no output.
+"""
+
+import json
+import subprocess
+import sys
+import time
+import traceback
+from pathlib import Path
+
+from . import memory
+from .config import find_source, load_config
+from .runtime import open_runtime
+from .search import search
+from .text import now_iso, preview
+
+CAPTURE_SOURCE = "claude-code"
+
+
+# Append a line to the hooks log.
+def _log(config, message):
+    try:
+        path = Path(config["data_dir"]) / "hooks.log"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with open(path, "a", encoding="utf-8") as handle:
+            handle.write(f"{now_iso()} {message}\n")
+    except OSError:
+        pass
+
+
+# Write hook context to stdout.
+def _emit(event_name, context):
+    if not context:
+        return
+    payload = {"hookSpecificOutput": {"hookEventName": event_name, "additionalContext": context}}
+    sys.stdout.write(json.dumps(payload, ensure_ascii=False))
+
+
+# Facts visible from the session's working directory: global facts plus the
+# ones scoped to that directory or one of its parents.
+def _session_facts(db, cwd, limit=12):
+    facts = memory.list_facts(db, status="active", limit=200)
+    selected = []
+    for fact in facts:
+        if memory.scope_applies(fact["scope"], cwd):
+            selected.append(fact)
+        if len(selected) >= limit:
+            break
+    return selected
+
+
+# Build the session-start context string.
+def session_start(runtime, payload):
+    db = runtime["db"]
+    lines = [
+        "Knowledge OS (MCP server `knowledge-os`) holds the user's past conversations, notes, documents "
+        "and durable facts. Use its `search` tool before answering questions about the user's past work, "
+        "projects or preferences; use `remember` for new durable facts.",
+    ]
+    facts = _session_facts(db, payload.get("cwd"))
+    if facts:
+        lines.append("Active facts:")
+        for fact in facts:
+            lines.append(f"- [{fact['category']}] {preview(fact['text'], 240)}")
+    return "\n".join(lines)
+
+
+# Context for one prompt. Returns "" when nothing clears the threshold.
+def prompt_context(runtime, payload):
+    config = runtime["config"]
+    settings = config["hooks"]
+    prompt = (payload.get("prompt") or "").strip()
+    if not settings.get("prompt_context", True) or len(prompt) < 15 or prompt.startswith("/"):
+        return ""
+    db = runtime["db"]
+    embedder = runtime["embedder"]
+    # Stay well inside the hook timeout Claude Code enforces; on timeout the
+    # hook logs the error and the prompt goes through without context.
+    embedder.query_timeout = float(settings["timeout"])
+    min_score = float(settings["min_score"])
+    limit = int(settings["max_items"])
+    snippet = int(settings["snippet_chars"])
+    query = prompt[:2000]
+    facts = memory.recall(db, embedder, query, k=limit, scope=payload.get("cwd"), min_score=min_score)
+    hits = []
+    for hit in search(db, embedder, config, query, k=limit * 2):
+        if hit["score"] >= min_score:
+            hits.append(hit)
+        if len(hits) >= limit:
+            break
+    if not facts and not hits:
+        return ""
+    lines = ["<knowledge-os>", "Possibly relevant items from the user's knowledge base (verify before relying on them):"]
+    for fact in facts:
+        status = "" if fact["status"] == "active" else " (unconfirmed)"
+        lines.append(f"- fact{status}: {preview(fact['text'], snippet)}")
+    for hit in hits:
+        origin = hit["sources"][0]
+        date = (origin.get("date") or "")[:10]
+        label = f"{origin['source']}: {origin['title']}" + (f", {date}" if date else "")
+        lines.append(f"- [{label}] (document {origin['document_id']}) {preview(hit['text'], snippet)}")
+    lines.append("Use the knowledge-os `search` or `get_document` tools for more.")
+    lines.append("</knowledge-os>")
+    return "\n".join(lines)
+
+
+# Start `kos capture <transcript>` fully detached (new session, no inherited
+# stdio) so the session can end without waiting for the embedding work.
+def session_end(config, payload):
+    transcript = payload.get("transcript_path")
+    if not transcript or find_source(config, CAPTURE_SOURCE) is None:
+        return
+    log_path = Path(config["data_dir"]) / "capture.log"
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    with open(log_path, "a", encoding="utf-8") as log_file:
+        subprocess.Popen(
+            [sys.executable, "-m", "knowledge_os", "capture", str(transcript)],
+            stdin=subprocess.DEVNULL,
+            stdout=log_file,
+            stderr=log_file,
+            start_new_session=True,
+            close_fds=True,
+        )
+
+
+# Entry point: `kos hook <event>`. Always returns exit status 0.
+def run_hook(event, stdin=None):
+    started = time.monotonic()
+    config = None
+    runtime = None
+    try:
+        raw = (stdin or sys.stdin).read()
+        payload = json.loads(raw) if raw.strip() else {}
+        config = load_config()
+        if event == "session-end":
+            session_end(config, payload)
+            return 0
+        runtime = open_runtime()
+        if event == "session-start":
+            _emit("SessionStart", session_start(runtime, payload))
+        elif event == "prompt":
+            _emit("UserPromptSubmit", prompt_context(runtime, payload))
+        else:
+            _log(config, f"unknown hook event {event!r}")
+    except Exception:
+        if config is not None:
+            _log(config, f"hook {event} failed after {time.monotonic() - started:.1f}s:\n{traceback.format_exc()}")
+    finally:
+        if runtime is not None:
+            runtime["db"].close()
+    return 0

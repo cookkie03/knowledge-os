@@ -1,0 +1,179 @@
+"""Retrieval over the chunk store.
+
+``search`` is the single entry point used by the CLI, the MCP server and the
+hooks. Ranking is dense-first: the M0b benchmark (issue #2) showed plain
+dense retrieval beating BM25 fusion on paraphrased and cross-lingual queries.
+Keyword search is still used where it is strictly better, through the
+*identifier boost*: when the query contains something that looks like an
+identifier (a UUID, a path, an error code, an e-mail), chunks containing that
+exact string get a bonus and are added to the candidates even if their dense
+score is low. ``mode="keyword"`` exposes pure BM25 for exact lookups.
+"""
+
+import re
+
+import numpy as np
+
+from . import store, vector_index
+
+# What counts as an identifier. Plain dictionary words never match: a token
+# must be a UUID, a hex string mixing letters and digits, a path or dotted
+# name, an e-mail, or a word that mixes letters with digits or "_".
+_IDENTIFIER_PATTERNS = [
+    re.compile(r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b", re.IGNORECASE),
+    re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+"),
+    re.compile(r"(?:~|\.{1,2})?(?:/[\w.\-]+){2,}/?"),
+    re.compile(r"\b[\w-]+\.(?:py|js|ts|tsx|md|json|toml|yaml|yml|sh|go|rs|java|sql|html|css)\b"),
+    re.compile(r"\b(?=[\w-]*\d)(?=[\w-]*[A-Za-z])[\w-]{4,}\b"),
+    re.compile(r"\b[A-Za-z]+_[\w]+\b"),
+]
+
+
+# Return the distinct identifier-like substrings of a query.
+def extract_identifiers(query):
+    found = []
+    for pattern in _IDENTIFIER_PATTERNS:
+        for match in pattern.finditer(query):
+            value = match.group(0).rstrip("/.,;:")
+            if len(value) >= 4 and value not in found:
+                found.append(value)
+    return found
+
+
+# Choose the date shown for a document: last update, else creation.
+def _document_date(document):
+    return document.get("updated_at") or document.get("created_at")
+
+
+# Shape provenance entries for output (drop internal fields).
+def _sources_for_output(entries):
+    result = []
+    for entry in entries:
+        result.append({
+            "document_id": entry["id"],
+            "source": entry["source"],
+            "uri": entry["uri"],
+            "title": entry["title"],
+            "kind": entry["kind"],
+            "date": _document_date(entry),
+            "position": entry["position"],
+        })
+    return result
+
+
+# Turn ranked (chunk_id, score) pairs into hits with text, provenance and
+# optional same-document context, applying the per-document cap.
+def _build_hits(db, ranked, k, max_per_document, context):
+    chunk_ids = []
+    for chunk_id, _score in ranked:
+        chunk_ids.append(chunk_id)
+    texts = store.chunk_texts(db, chunk_ids)
+    origins = store.provenance(db, chunk_ids)
+    per_document = {}
+    hits = []
+    for chunk_id, score in ranked:
+        entries = origins.get(chunk_id)
+        if not entries or chunk_id not in texts:
+            continue
+        primary = entries[0]
+        used = per_document.get(primary["id"], 0)
+        if used >= max_per_document:
+            continue
+        per_document[primary["id"]] = used + 1
+        hit = {
+            "chunk_id": chunk_id,
+            "score": round(score, 4),
+            "text": texts[chunk_id],
+            "sources": _sources_for_output(entries),
+        }
+        if context > 0:
+            before = []
+            after = []
+            for neighbour in store.neighbours(db, primary["id"], primary["position"], context):
+                if neighbour["position"] < primary["position"]:
+                    before.append(neighbour["text"])
+                else:
+                    after.append(neighbour["text"])
+            hit["context_before"] = "\n\n".join(before)
+            hit["context_after"] = "\n\n".join(after)
+        hits.append(hit)
+        if len(hits) >= k:
+            break
+    return hits
+
+
+# Search the store.
+#
+# Arguments: `query` text; `k` hits wanted; optional filters `sources`,
+# `kinds` (lists) and `since` (ISO date); `mode` "semantic" (default) or
+# "keyword"; `context` = number of neighbouring chunks of the same document
+# to attach to each hit.
+# Returns a list of hits ordered by score, each with chunk text, score and the
+# full provenance list (every document that contains the chunk).
+def search(db, embedder, config, query, k=None, sources=None, kinds=None, since=None,
+           mode="semantic", context=0):
+    settings = config["search"]
+    k = int(k or settings["default_k"])
+    query = (query or "").strip()
+    if not query or k <= 0:
+        return []
+    allowed = store.filtered_chunk_ids(db, sources=sources, kinds=kinds, since=since)
+    if allowed is not None and not allowed:
+        return []
+    candidates = k * 4 + 10
+    if mode == "keyword":
+        ranked = []
+        for row in store.keyword_search(db, query, candidates, allowed):
+            # BM25 ranks are negative (lower is better); expose a positive score.
+            ranked.append((row["chunk_id"], -row["rank"]))
+        return _build_hits(db, ranked, k, settings["max_per_document"], context)
+    if mode != "semantic":
+        raise ValueError("mode must be 'semantic' or 'keyword'")
+
+    query_vector = embedder.embed_query(query)
+    index = vector_index.load(db, config["data_dir"], embedder.dimensions)
+    scores = {}
+    for chunk_id, score in vector_index.nearest(index, query_vector, candidates, allowed):
+        scores[chunk_id] = score
+
+    boost = float(settings["identifier_boost"])
+    identifiers = extract_identifiers(query)
+    if identifiers and boost > 0:
+        boosted = set()
+        for identifier in identifiers:
+            for chunk_id in store.phrase_matches(db, identifier):
+                if allowed is None or chunk_id in allowed:
+                    boosted.add(chunk_id)
+        missing = []
+        for chunk_id in boosted:
+            if chunk_id not in scores:
+                missing.append(chunk_id)
+        if missing:
+            for chunk_id, score in _score_chunks(index, query_vector, missing):
+                scores[chunk_id] = score
+        for chunk_id in boosted:
+            if chunk_id in scores:
+                scores[chunk_id] += boost
+
+    ranked = sorted(scores.items(), key=_by_score_desc)
+    return _build_hits(db, ranked, k, settings["max_per_document"], context)
+
+
+# Sort key for (chunk_id, score) pairs: highest score first, then lowest id
+# so equal scores keep a deterministic order.
+def _by_score_desc(pair):
+    return (-pair[1], pair[0])
+
+
+# Dense scores for specific chunk ids (used for boosted keyword matches that
+# fell outside the dense candidate list).
+def _score_chunks(index, query_vector, chunk_ids):
+    ids = index["ids"]
+    positions = np.nonzero(np.isin(ids, np.asarray(chunk_ids, dtype=np.int64)))[0]
+    result = []
+    if positions.shape[0] == 0:
+        return result
+    scores = index["vectors"][positions] @ query_vector
+    for offset in range(positions.shape[0]):
+        result.append((int(ids[positions[offset]]), float(scores[offset])))
+    return result

@@ -1,22 +1,48 @@
-# Domain Glossary
+# Glossary
 
-## Knowledge Base (KB)
-An isolated domain container grouping source documents, extracted entities, relationship graphs, and vector embeddings under a unique name and port.
+**Source**: a configured origin of documents (a chat export, a folder, a Notion
+workspace, a Drive mirror), named in the configuration and handled by one source
+adapter.
 
-## Document Occurrence
-A concrete record of a file present at a specific relative path within a source, tracked via its SHA-256 digest so file moves and renames require zero re-embedding.
+**Source adapter**: the module that turns one kind of source into documents.
+It exposes `scan` (cheap list of refs with fingerprints) and `load` (full
+content of one ref), and optionally `prepare` (e.g. mirror a remote drive).
 
-## Catalog
-The content-addressable JSON transaction manifest tracking active sources, document occurrences, reference counts, and sync jobs with POSIX file locks (`fcntl.flock`).
+**Ref**: one item reported by a scan: a stable `uri` inside the source and a
+`fingerprint` that changes whenever the item changes.
 
-## Inbox
-An append-only queue with guarded staging states (`pending/` -> `processing/` -> `processed/` or `failed/`) ensuring incoming files are never lost or destructively overwritten.
+**Document**: one indexed item of one source (a conversation, a file, a page),
+identified by `(source, uri)`.
 
-## Dreaming
-An autonomous memory synthesis daemon that clusters raw episodic session learnings, resolves contradictory instructions, and deprecates stale context into long-term agent guidelines.
+**Chunk**: a piece of document text, identified by the SHA-256 of its normalized
+content. Identical text is one chunk, embedded once.
 
-## Staged Sync
-A non-destructive delta synchronization engine that scans folders without following symlinks and aborts with review gates if deletion thresholds (>20% or >100 files) are breached.
+**Provenance**: the ordered links from documents to their chunks. A chunk can
+belong to many documents; every link is kept.
 
-## MCP Router
-Model Context Protocol service exposing multi-KB semantic search, evidence inspection, and episodic memory tools to AI agents (Claude Code, Cursor, Codex).
+**Embedding identity**: the model name and vector dimensions the whole index was
+built with. Mixing identities is refused; `kos reindex` changes it.
+
+**Generation**: a counter increased by every committed change to chunks.
+Derived data (the vector snapshot) is valid for exactly one generation.
+
+**Vector snapshot**: the memory-mapped copy of all chunk vectors used for search,
+rebuilt when its generation is stale and published atomically.
+
+**Identifier boost**: a score bonus for chunks that contain, verbatim, an
+identifier found in the query (UUID, path, file name, error code, e-mail).
+
+**Fact**: a short durable statement for agents (a preference, a decision), with a
+status: `candidate`, `active`, `superseded` or `retired`, an evidence count and a
+full event history.
+
+**Dreaming**: the nightly, deterministic consolidation of facts: promote
+candidates with enough independent evidence and report similar facts for
+review. Nothing is merged on similarity.
+
+**Archive source**: a source whose originals disappear on purpose (pruned
+transcripts, chat exports). Its documents are kept when the original vanishes;
+mirror sources (folders, Drive, Notion) follow deletions.
+
+**Mass-deletion guard**: the rule that refuses a run which would delete more than
+a configured share of a source's documents.

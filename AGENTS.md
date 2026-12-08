@@ -15,6 +15,14 @@ Use Redis-style comments to explain the purpose of functions, classes, decorator
 - Write complete sentences in English. In Python, use `#` comments; use docstrings when documentation must be available through `help()` or other tooling.
 - Prefer clear names and simple code to explanatory comments. Update affected comments when behavior changes, and remove stale or redundant comments.
 
+## Repository privacy
+
+The repository is public. Never commit private content: no real conversations, queries derived from them, page or file titles, personal names, hostnames, IPs or tokens. Tests use synthetic fixtures only.
+
+## No free models
+
+Never use free models on this repository (knowledge-os): not for tests, implementation, review, exploration, summaries or anything else, through any tool (Claude Code `--model free`, OpenCode `omniroute/free` or the `pubblico` agent, pi, Codex or any other harness). Free providers retain prompts and train on them, and work on this project carries the owner's personal data. Use only paid or local models here; if none is available, do the work in the main session.
+
 ## Python style
 
 Prefer simple, minimal Python that a beginner can understand. Favor explicit, straightforward code over advanced language features or clever abstractions, without sacrificing security, validation, error handling or data integrity.
@@ -23,12 +31,12 @@ Prefer simple, minimal Python that a beginner can understand. Favor explicit, st
 - Write procedural code with explicit `try/finally` blocks instead of generators, decorators, or `contextmanager`.
 - Use plain `for` loops with `if/else` instead of nested comprehensions, `any()`, `all()`, or lambdas.
 - Use `sys.argv` or basic `argparse` instead of complex CLI frameworks.
-- Keep one shared Python runtime for CLI, server, and parsers. No external databases (no SQLite, PostgreSQL, Neo4j, Redis server). Persist data only in local JSON files under `kb/<kb-id>/`.
+- Keep one shared Python runtime for CLI, MCP server, hooks and parsers. No database servers (no PostgreSQL, Neo4j, Redis). All state lives in one embedded SQLite file under the data directory (see docs/adr/0002); derived files (the vector snapshot) are published atomically.
 
 ## Non-negotiable safety requirements
 
 Even in the simplest possible code, these must never be removed or weakened:
 
-- **Atomic file writes**: use `fcntl.flock` for locking, `tempfile.mkstemp` for a temporary file, and `os.replace` for atomic replacement. This prevents JSON corruption on crash or concurrent access.
+- **Atomic writes**: database changes go through explicit `BEGIN IMMEDIATE` transactions; any other file is written with `tempfile.mkstemp` and `os.replace`, and shared state is guarded with `fcntl.flock`. This prevents corruption on crash or concurrent access.
 - **Path validation**: always resolve paths with `os.path.abspath` or `Path.resolve` before reading or writing, to block path traversal attacks.
 - **Redis-style comments**: every critical block must document in English why the invariant exists. Never leave security or data integrity logic uncommented.
