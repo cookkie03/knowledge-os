@@ -19,6 +19,10 @@ Use Redis-style comments to explain the purpose of functions, classes, decorator
 
 The repository is public. Never commit private content: no real conversations, queries derived from them, page or file titles, personal names, hostnames, IPs or tokens. Tests use synthetic fixtures only.
 
+## No free models
+
+Never use free models on this repository (knowledge-os): not for tests, implementation, review, exploration, summaries or anything else, through any tool (Claude Code `--model free`, OpenCode `omniroute/free` or the `pubblico` agent, pi, Codex or any other harness). Free providers retain prompts and train on them, and work on this project carries the owner's personal data. Use only paid or local models here; if none is available, do the work in the main session.
+
 ## Python style
 
 Prefer simple, minimal Python that a beginner can understand. Favor explicit, straightforward code over advanced language features or clever abstractions, without sacrificing security, validation, error handling or data integrity.
