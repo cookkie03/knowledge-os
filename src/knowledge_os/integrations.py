@@ -2,13 +2,16 @@
 
 - Claude Code: the MCP server is added at user scope with ``claude mcp add``
   and the hooks are merged into ``~/.claude/settings.json``;
-- Codex: the MCP server is added with ``codex mcp add``.
+- Codex: the MCP server is added with ``codex mcp add`` and the hooks are
+  written to a marked block at the end of ``~/.codex/config.toml``.
 
 Editing settings.json is done carefully because it holds the user's whole
 Claude Code configuration: the file is parsed (a malformed file aborts the
 install untouched), a timestamped backup is written, only entries whose
 command runs ``<kos> hook`` are replaced, and the new file is written to a
-temporary file and atomically renamed into place.
+temporary file and atomically renamed into place. config.toml gets the same
+care: it must parse before and after the edit, only the text between our
+markers is ever replaced, and a backup is kept.
 """
 
 import datetime
@@ -18,6 +21,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import tomllib
 from pathlib import Path
 
 SERVER_NAME = "knowledge-os"
@@ -26,6 +30,13 @@ HOOK_EVENTS = {
     "UserPromptSubmit": ("prompt", 15),
     "SessionEnd": ("session-end", 10),
 }
+# Codex has no transcript source yet, so it gets only the two context hooks.
+CODEX_HOOK_EVENTS = {
+    "SessionStart": ("session-start", 10),
+    "UserPromptSubmit": ("prompt", 15),
+}
+CODEX_BEGIN = "# >>> knowledge-os hooks (managed by `kos install codex`)"
+CODEX_END = "# <<< knowledge-os hooks"
 
 
 class IntegrationError(RuntimeError):
@@ -82,14 +93,13 @@ def merge_hooks(settings, kos, install=True):
     return merged
 
 
-# Write JSON atomically next to the target, keeping the original file mode.
-def _write_json_atomic(path, data):
+# Write text atomically next to the target, keeping the original file mode.
+def _write_atomic(path, text):
     path.parent.mkdir(parents=True, exist_ok=True)
     handle, temp_name = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".")
     try:
         with os.fdopen(handle, "w", encoding="utf-8") as temp:
-            json.dump(data, temp, indent=2, ensure_ascii=False)
-            temp.write("\n")
+            temp.write(text)
         if path.exists():
             os.chmod(temp_name, path.stat().st_mode & 0o777)
         os.replace(temp_name, path)
@@ -113,12 +123,75 @@ def update_claude_hooks(install=True, dry_run=False, settings_path=None):
     result = {"path": str(path), "changed": merged != settings, "backup": None, "installed": _our_hooks(merged, kos)}
     if dry_run or merged == settings:
         return result
-    if path.exists():
-        stamp = datetime.datetime.now().strftime("%Y%m%d%H%M%S")
-        backup = path.with_name(f"{path.name}.bak-kos-{stamp}")
-        shutil.copy2(path, backup)
-        result["backup"] = str(backup)
-    _write_json_atomic(path, merged)
+    result["backup"] = _backup(path)
+    _write_atomic(path, json.dumps(merged, indent=2, ensure_ascii=False) + "\n")
+    return result
+
+
+# Copy `path` to a timestamped sibling and return the copy's path (None when
+# there is nothing to back up).
+def _backup(path):
+    if not path.exists():
+        return None
+    stamp = datetime.datetime.now().strftime("%Y%m%d%H%M%S")
+    backup = path.with_name(f"{path.name}.bak-kos-{stamp}")
+    shutil.copy2(path, backup)
+    return str(backup)
+
+
+# Return the Codex config.toml path.
+def codex_config_path():
+    return Path(os.environ.get("CODEX_HOME") or "~/.codex").expanduser() / "config.toml"
+
+
+# Return `text` with our marked hooks block removed, then appended again when
+# installing. Array-of-tables entries may sit anywhere in a TOML file, so a
+# block at the end adds our hooks next to the user's own without touching them.
+def merge_codex_hooks(text, kos, install=True):
+    start = text.find(CODEX_BEGIN)
+    if start != -1:
+        end = text.find(CODEX_END, start)
+        if end == -1:
+            raise IntegrationError("the knowledge-os hooks block in config.toml has no end marker; fix it by hand")
+        end = end + len(CODEX_END)
+        if text[end:end + 1] == "\n":
+            end = end + 1
+        text = text[:start].rstrip("\n") + ("\n" if start else "") + text[end:]
+    if not install:
+        return text
+    lines = [CODEX_BEGIN]
+    for event, (argument, timeout) in CODEX_HOOK_EVENTS.items():
+        lines.append(f"[[hooks.{event}]]")
+        lines.append(f"[[hooks.{event}.hooks]]")
+        lines.append('type = "command"')
+        lines.append(f"command = {json.dumps(kos + ' hook ' + argument)}")
+        lines.append(f"timeout = {timeout}")
+    lines.append(CODEX_END)
+    block = "\n".join(lines) + "\n"
+    if text.strip():
+        return text.rstrip("\n") + "\n\n" + block
+    return block
+
+
+# Install or remove our hooks in Codex's config.toml. The file must parse
+# before the edit (we never rewrite a file we do not understand) and after it
+# (a bug here must not leave Codex unable to start).
+def update_codex_hooks(install=True, dry_run=False, config_path=None):
+    kos = kos_executable()
+    path = Path(config_path) if config_path else codex_config_path()
+    text = path.read_text(encoding="utf-8") if path.exists() else ""
+    try:
+        tomllib.loads(text)
+    except tomllib.TOMLDecodeError as error:
+        raise IntegrationError(f"{path} is not valid TOML ({error}); fix it before installing hooks") from error
+    merged = merge_codex_hooks(text, kos, install=install)
+    tomllib.loads(merged)
+    result = {"path": str(path), "changed": merged != text, "backup": None, "installed": CODEX_BEGIN in merged}
+    if dry_run or merged == text:
+        return result
+    result["backup"] = _backup(path)
+    _write_atomic(path, merged)
+    result["note"] = "Codex runs new hooks only after you trust them: open codex and run /hooks"
     return result
 
 
@@ -168,6 +241,8 @@ def install(client, dry_run=False, hooks=True):
     result = {"mcp": register_mcp(client, install=True, dry_run=dry_run)}
     if client == "claude-code" and hooks:
         result["hooks"] = update_claude_hooks(install=True, dry_run=dry_run)
+    if client == "codex" and hooks:
+        result["hooks"] = update_codex_hooks(install=True, dry_run=dry_run)
     return result
 
 
@@ -176,4 +251,6 @@ def uninstall(client, dry_run=False):
     result = {"mcp": register_mcp(client, install=False, dry_run=dry_run)}
     if client == "claude-code":
         result["hooks"] = update_claude_hooks(install=False, dry_run=dry_run)
+    if client == "codex":
+        result["hooks"] = update_codex_hooks(install=False, dry_run=dry_run)
     return result

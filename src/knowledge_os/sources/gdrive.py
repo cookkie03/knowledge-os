@@ -40,11 +40,14 @@ def mirror_path(source, config):
 # keep the mirror to indexable formats; mixing --include and --exclude would
 # leave the order undefined. --max-delete caps the damage if the remote
 # suddenly looks empty (an expired token can make a listing come back short).
+# No --fast-list: it lists the whole drive before copying anything, so a rate
+# limit hit hours into a large drive loses all the work. Directory-by-directory
+# listing copies as it goes, and every retry keeps what earlier runs mirrored.
 def rclone_command(source, config):
     mirror = mirror_path(source, config)
     command = [
         "rclone", "sync", source["remote"], str(mirror),
-        "--fast-list", "--tpslimit", "8", "--transfers", "4", "--checkers", "8",
+        "--tpslimit", "5", "--transfers", "4", "--checkers", "8",
         "--drive-export-formats", "docx,xlsx,pptx", "--drive-skip-shortcuts",
         "--max-size", str(int(source.get("max_bytes") or files.DEFAULT_MAX_BYTES)) + "B",
         "--max-delete", str(int(source.get("max_delete", 200))),

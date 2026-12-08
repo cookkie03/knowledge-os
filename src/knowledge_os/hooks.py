@@ -1,4 +1,4 @@
-"""Claude Code hook handlers.
+"""Claude Code and Codex hook handlers (both accept the same JSON on stdin and stdout).
 
 Three events are handled (``kos hook <event>``, JSON on stdin):
 

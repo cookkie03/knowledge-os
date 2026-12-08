@@ -3,6 +3,7 @@
 import asyncio
 import io
 import json
+import tomllib
 
 import pytest
 
@@ -180,6 +181,28 @@ def test_update_claude_hooks_backs_up_and_refuses_bad_json(tmp_path, monkeypatch
     with pytest.raises(integrations.IntegrationError):
         integrations.update_claude_hooks(settings_path=path)
     assert path.read_text() == "{broken"
+
+
+def test_update_codex_hooks_keeps_user_hooks_and_round_trips(tmp_path, monkeypatch):
+    monkeypatch.setattr(integrations, "kos_executable", lambda: "/opt/kos")
+    path = tmp_path / "config.toml"
+    original = 'model = "x"\n\n[[hooks.UserPromptSubmit]]\n[[hooks.UserPromptSubmit.hooks]]\ntype = "command"\ncommand = "guard"\n\n[hooks.state]\n'
+    path.write_text(original)
+    result = integrations.update_codex_hooks(config_path=path)
+    assert result["changed"] and result["backup"] and result["installed"]
+    config = tomllib.loads(path.read_text())
+    commands = []
+    for entry in config["hooks"]["UserPromptSubmit"]:
+        commands.append(entry["hooks"][0]["command"])
+    assert commands == ["guard", "/opt/kos hook prompt"]
+    assert config["hooks"]["SessionStart"][0]["hooks"][0]["command"] == "/opt/kos hook session-start"
+    assert not integrations.update_codex_hooks(config_path=path)["changed"]
+    integrations.update_codex_hooks(install=False, config_path=path)
+    assert path.read_text() == original
+    path.write_text("[broken")
+    with pytest.raises(integrations.IntegrationError):
+        integrations.update_codex_hooks(config_path=path)
+    assert path.read_text() == "[broken"
 
 
 # -------------------------------------------------------------- maintenance

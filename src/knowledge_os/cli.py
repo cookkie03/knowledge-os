@@ -116,6 +116,10 @@ def cmd_doctor(args):
         text = settings.read_text(encoding="utf-8")
         installed = " hook prompt" in text and "kos" in text
         checks.append(("ok" if installed else "warn", "Claude Code hooks " + ("installed" if installed else "not installed: run `kos install claude-code`")))
+    codex = integrations.codex_config_path()
+    if codex.exists():
+        installed = integrations.CODEX_BEGIN in codex.read_text(encoding="utf-8")
+        checks.append(("ok" if installed else "warn", "Codex hooks " + ("installed" if installed else "not installed: run `kos install codex`")))
     for status, message in checks:
         if status == "FAIL":
             problems += 1
@@ -447,7 +451,7 @@ def build_parser():
     sub.add_argument("--path", default="/mcp")
     sub.set_defaults(func=cmd_mcp)
 
-    sub = commands.add_parser("hook", help="handle a Claude Code hook event (reads JSON on stdin)")
+    sub = commands.add_parser("hook", help="handle a Claude Code or Codex hook event (reads JSON on stdin)")
     sub.add_argument("event", choices=["session-start", "prompt", "session-end"])
     sub.set_defaults(func=cmd_hook)
 
