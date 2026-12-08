@@ -33,7 +33,7 @@ The M0b benchmark (issue #2) fixed the retrieval choices: qwen3-embedding 0.6b,
    ranking, plus an explicit keyword mode.
 5. No LLM is needed anywhere in the pipeline. Memory consolidation is
    deterministic (evidence counts and similarity thresholds).
-6. The previous implementation moves to `legacy/` for reference.
+6. The previous implementation was removed from the tree; it stays in git history (last present in commit 31f6b69).
 
 ## Consequences
 

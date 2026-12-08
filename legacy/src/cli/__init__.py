@@ -1,1 +1,0 @@
-"""KnowledgeOS CLI module."""

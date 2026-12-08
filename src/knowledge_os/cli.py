@@ -142,43 +142,31 @@ def _check_source(source):
 
 
 # Run an ingest pass over the configured sources.
-def cmd_ingest(args):
-    runtime = open_runtime()
-    try:
-        results = ingest.run(
-            runtime["db"], runtime["embedder"], runtime["config"], names=args.sources or None, log=_log,
-            force=args.force, allow_mass_delete=args.allow_mass_delete, limit=args.limit,
-        )
-    finally:
-        runtime["db"].close()
+def cmd_ingest(args, runtime):
+    results = ingest.run(
+        runtime["db"], runtime["embedder"], runtime["config"], names=args.sources or None, log=_log,
+        force=args.force, allow_mass_delete=args.allow_mass_delete, limit=args.limit,
+    )
     if args.json:
         _print_json(results)
-    failed = 0
     for stats in results.values():
         if "error" in stats:
-            failed += 1
-    return 1 if failed else 0
+            return 1
+    return 0
 
 
 # Ingest a single transcript file.
-def cmd_capture(args):
-    runtime = open_runtime()
-    try:
-        results = ingest.run(runtime["db"], runtime["embedder"], runtime["config"], names=[hooks.CAPTURE_SOURCE],
-                             log=_log, only_paths=[args.transcript])
-    finally:
-        runtime["db"].close()
+def cmd_capture(args, runtime):
+    results = ingest.run(runtime["db"], runtime["embedder"], runtime["config"], names=[hooks.CAPTURE_SOURCE],
+                         log=_log, only_paths=[args.transcript])
     _log(f"capture {args.transcript}: {results}")
     return 0
 
 
 # Print database and source status.
-def cmd_status(args):
-    runtime = open_runtime()
-    db = runtime["db"]
-    summary = store.source_summary(db)
-    totals = store.totals(db)
-    db.close()
+def cmd_status(args, runtime):
+    summary = store.source_summary(runtime["db"])
+    totals = store.totals(runtime["db"])
     if args.json:
         _print_json({"totals": totals, "sources": summary})
         return 0
@@ -209,16 +197,12 @@ def _print_hits(hits):
 
 
 # Search the knowledge base.
-def cmd_search(args):
-    runtime = open_runtime()
-    try:
-        hits = search(runtime["db"], runtime["embedder"], runtime["config"], args.query, k=args.k,
-                      sources=args.source, kinds=args.kind, since=args.since,
-                      mode="keyword" if args.keyword else "semantic", context=args.context)
-        facts = [] if args.keyword else memory.recall(runtime["db"], runtime["embedder"], args.query, k=3,
-                                                       min_score=runtime["config"]["hooks"]["min_score"])
-    finally:
-        runtime["db"].close()
+def cmd_search(args, runtime):
+    hits = search(runtime["db"], runtime["embedder"], runtime["config"], args.query, k=args.k,
+                  sources=args.source, kinds=args.kind, since=args.since,
+                  mode="keyword" if args.keyword else "semantic", context=args.context)
+    facts = [] if args.keyword else memory.recall(runtime["db"], runtime["embedder"], args.query, k=3,
+                                                   min_score=runtime["config"]["hooks"]["min_score"])
     if args.json:
         _print_json({"facts": facts, "hits": hits})
         return 0
@@ -231,10 +215,8 @@ def cmd_search(args):
 
 
 # Print one document by id.
-def cmd_show(args):
-    runtime = open_runtime()
+def cmd_show(args, runtime):
     document = store.get_document(runtime["db"], args.document_id)
-    runtime["db"].close()
     if document is None:
         print(f"document {args.document_id} does not exist", file=sys.stderr)
         return 1
@@ -247,14 +229,10 @@ def cmd_show(args):
 
 
 # Store a durable fact.
-def cmd_remember(args):
-    runtime = open_runtime()
-    try:
-        result = memory.remember(runtime["db"], runtime["embedder"], runtime["config"], args.text,
-                                 category=args.category, scope=args.scope, origin="user",
-                                 status="candidate" if args.candidate else "active")
-    finally:
-        runtime["db"].close()
+def cmd_remember(args, runtime):
+    result = memory.remember(runtime["db"], runtime["embedder"], runtime["config"], args.text,
+                             category=args.category, scope=args.scope, origin="user",
+                             status="candidate" if args.candidate else "active")
     if args.json:
         _print_json(result)
         return 0
@@ -266,12 +244,8 @@ def cmd_remember(args):
 
 
 # Recall facts matching a query.
-def cmd_recall(args):
-    runtime = open_runtime()
-    try:
-        facts = memory.recall(runtime["db"], runtime["embedder"], args.query, k=args.k, scope=args.scope)
-    finally:
-        runtime["db"].close()
+def cmd_recall(args, runtime):
+    facts = memory.recall(runtime["db"], runtime["embedder"], args.query, k=args.k, scope=args.scope)
     if args.json:
         _print_json(facts)
         return 0
@@ -281,57 +255,45 @@ def cmd_recall(args):
 
 
 # List or modify stored facts.
-def cmd_facts(args):
-    runtime = open_runtime()
+def cmd_facts(args, runtime):
     db = runtime["db"]
-    try:
-        if args.action == "list":
-            facts = memory.list_facts(db, status=args.status, category=args.category, limit=args.limit)
-            if args.json:
-                _print_json(facts)
-            else:
-                for fact in facts:
-                    print(f"#{fact['id']} [{fact['status']}] {fact['category']} ({fact['scope']}) {preview(fact['text'], 160)}")
-            return 0
-        if args.fact_id is None:
-            print("this action needs a fact id", file=sys.stderr)
-            return 2
-        if args.action == "confirm":
-            result = memory.confirm(db, args.fact_id)
-        elif args.action == "retire":
-            result = memory.retire(db, args.fact_id, reason=args.text or "")
-        elif args.action == "supersede":
-            if not args.text:
-                print("supersede needs the replacement text", file=sys.stderr)
-                return 2
-            result = memory.supersede(db, runtime["embedder"], runtime["config"], args.fact_id, args.text)
+    if args.action == "list":
+        facts = memory.list_facts(db, status=args.status, category=args.category, limit=args.limit)
+        if args.json:
+            _print_json(facts)
         else:
-            result = memory.history(db, args.fact_id)
-        _print_json(result)
+            for fact in facts:
+                print(f"#{fact['id']} [{fact['status']}] {fact['category']} ({fact['scope']}) {preview(fact['text'], 160)}")
         return 0
-    finally:
-        db.close()
+    if args.fact_id is None:
+        print("this action needs a fact id", file=sys.stderr)
+        return 2
+    if args.action == "confirm":
+        result = memory.confirm(db, args.fact_id)
+    elif args.action == "retire":
+        result = memory.retire(db, args.fact_id, reason=args.text or "")
+    elif args.action == "supersede":
+        if not args.text:
+            print("supersede needs the replacement text", file=sys.stderr)
+            return 2
+        result = memory.supersede(db, runtime["embedder"], runtime["config"], args.fact_id, args.text)
+    else:
+        result = memory.history(db, args.fact_id)
+    _print_json(result)
+    return 0
 
 
 # Promote and review candidate facts.
-def cmd_dream(args):
-    runtime = open_runtime()
-    try:
-        report = memory.dream(runtime["db"], runtime["config"], runtime["embedder"].dimensions)
-    finally:
-        runtime["db"].close()
+def cmd_dream(args, runtime):
+    report = memory.dream(runtime["db"], runtime["config"], runtime["embedder"].dimensions)
     _print_json(report)
     return 0
 
 
 # Report duplicate documents and chunks.
-def cmd_duplicates(args):
-    runtime = open_runtime()
-    try:
-        report = maintenance.duplicates(runtime["db"], runtime["config"], runtime["embedder"].dimensions,
-                                        near=args.near, threshold=args.threshold, limit=args.limit)
-    finally:
-        runtime["db"].close()
+def cmd_duplicates(args, runtime):
+    report = maintenance.duplicates(runtime["db"], runtime["config"], runtime["embedder"].dimensions,
+                                    near=args.near, threshold=args.threshold, limit=args.limit)
     if args.json:
         _print_json(report)
         return 0
@@ -352,24 +314,15 @@ def cmd_duplicates(args):
 
 
 # Create a database backup.
-def cmd_backup(args):
-    runtime = open_runtime()
-    try:
-        path = maintenance.backup(runtime["db"], runtime["config"], keep=args.keep)
-    finally:
-        runtime["db"].close()
+def cmd_backup(args, runtime):
+    path = maintenance.backup(runtime["db"], runtime["config"], keep=args.keep)
     print(path)
     return 0
 
 
 # Re-embed all chunks and facts.
-def cmd_reindex(args):
-    config = load_config()
-    db = store.open_store(database_path(config))
-    try:
-        result = maintenance.reindex(db, make_embedder(config), config, log=_log)
-    finally:
-        db.close()
+def cmd_reindex(args, runtime):
+    result = maintenance.reindex(runtime["db"], runtime["embedder"], runtime["config"], log=_log)
     _print_json(result)
     return 0
 
@@ -470,7 +423,7 @@ def build_parser():
     sub.add_argument("--json", action="store_true")
     sub.set_defaults(func=cmd_facts)
 
-    sub = commands.add_parser("dream", help="consolidate memory: promote, merge, report conflicts")
+    sub = commands.add_parser("dream", help="consolidate memory: promote confirmed candidates, report similar facts")
     sub.set_defaults(func=cmd_dream)
 
     sub = commands.add_parser("duplicates", help="report duplicated information across sources")
@@ -511,13 +464,30 @@ def build_parser():
     return parser
 
 
+# Commands that manage their own setup instead of receiving the shared runtime:
+# init and doctor must work before a configuration exists, the MCP server and
+# hooks open their own, and install/uninstall never touch the database.
+STANDALONE = {cmd_init, cmd_doctor, cmd_mcp, cmd_hook, cmd_install, cmd_uninstall}
+
+
+# Run one command. Every other command gets an open runtime, and its database
+# connection is closed even when the command fails.
+def _dispatch(args):
+    if args.func in STANDALONE:
+        return args.func(args)
+    runtime = open_runtime()
+    try:
+        return args.func(args, runtime)
+    finally:
+        runtime["db"].close()
+
+
 # Run the CLI. Expected failures (bad configuration, unreachable Ollama, a
 # refused mass deletion) print one clear line instead of a traceback.
 def main(argv=None):
-    parser = build_parser()
-    args = parser.parse_args(argv)
+    args = build_parser().parse_args(argv)
     try:
-        return args.func(args) or 0
+        return _dispatch(args) or 0
     except KeyboardInterrupt:
         print("interrupted", file=sys.stderr)
         return 130
