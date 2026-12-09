@@ -1,0 +1,11 @@
+[Unit]
+Description=Knowledge OS session capture (Claude Code, Codex, OpenCode)
+
+[Service]
+Type=oneshot
+Nice=10
+IOSchedulingClass=idle
+Environment=PATH=@PATH@
+# Targeted run: indexes new and changed sessions only, never deletes, and
+# does not wait for (or block) a full ingest that holds the lock.
+ExecStart=@KOS@ capture

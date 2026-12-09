@@ -133,13 +133,6 @@ def load_config(path=None):
     return config
 
 
-# Return the source table with the given name, or None.
-def find_source(config, name):
-    for source in config["sources"]:
-        if source["name"] == name:
-            return source
-    return None
-
 
 # Location of the SQLite database inside the data directory.
 def database_path(config):

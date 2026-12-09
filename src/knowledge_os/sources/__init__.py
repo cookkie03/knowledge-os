@@ -18,7 +18,7 @@ workspace) into *documents*. Every adapter module exposes:
 whole configuration.
 """
 
-from . import claude_code, files, gdrive, jsonl, notion
+from . import claude_code, codex, files, gdrive, jsonl, notion, opencode
 from .exports import chatgpt_adapter, claude_adapter
 
 
@@ -30,18 +30,22 @@ ADAPTERS = {
     "chatgpt-export": chatgpt_adapter,
     "claude-export": claude_adapter,
     "claude-code": claude_code,
+    "codex": codex,
     "files": files,
     "gdrive": gdrive,
     "jsonl": jsonl,
     "notion": notion,
+    "opencode": opencode,
 }
 
 
 # Archive sources hold history whose originals disappear on purpose: Claude
-# Code prunes old transcripts, a fresh chat export lacks conversations deleted
+# Code prunes old transcripts, OpenCode and Codex sessions get deleted, a fresh chat export lacks conversations deleted
 # upstream. Their documents are kept when the original vanishes. Mirror sources
 # (folders, Drive, Notion) follow deletions. `keep_missing` overrides per source.
-ARCHIVE_TYPES = {"chatgpt-export", "claude-export", "claude-code"}
+ARCHIVE_TYPES = {"chatgpt-export", "claude-export", "claude-code", "codex", "opencode"}
+# Sources holding agent sessions: `kos capture` refreshes these.
+SESSION_TYPES = {"claude-code", "codex", "opencode"}
 
 
 # Whether missing documents are kept.

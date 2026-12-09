@@ -167,7 +167,7 @@ def test_targeted_run_proceeds_while_a_full_run_holds_the_lock(make_runtime, not
     try:
         with pytest.raises(IngestError):
             _run(rt)
-        results, _ = _run(rt, only_paths=[str(notes_dir / "garden.md")])
+        results, _ = _run(rt, only=[str(notes_dir / "garden.md")])
         assert results["notes"]["added"] == 1
     finally:
         full_run.release()
@@ -177,10 +177,23 @@ def test_targeted_run_leaves_the_source_run_status_alone(make_runtime, notes_dir
     rt = make_runtime(_sources(notes_dir))
     store.record_source_run(rt["db"], "notes", "running")
     before = dict(rt["db"].execute("SELECT * FROM source_runs WHERE source = 'notes'").fetchone())
-    _run(rt, only_paths=[str(notes_dir / "garden.md")])
+    _run(rt, only=[str(notes_dir / "garden.md")])
     after = dict(rt["db"].execute("SELECT * FROM source_runs WHERE source = 'notes'").fetchone())
     assert after == before
 
+
+def test_targeted_run_without_items_captures_every_change_under_the_lock(make_runtime, notes_dir):
+    rt = make_runtime(_sources(notes_dir))
+    full_run = IngestLock(rt["config"]["data_dir"])
+    full_run.acquire()
+    try:
+        results, _ = _run(rt, targeted=True)
+        assert results["notes"]["added"] >= 2
+        (notes_dir / "garden.md").unlink()
+        results, _ = _run(rt, targeted=True)
+        assert results["notes"]["deleted"] == 0
+    finally:
+        full_run.release()
 
 def test_archive_sources_keep_documents_whose_originals_vanished(make_runtime, notes_dir):
     rt = make_runtime(_sources(notes_dir) + "keep_missing = true\n")
