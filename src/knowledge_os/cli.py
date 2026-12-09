@@ -202,7 +202,9 @@ def cmd_status(args, runtime):
     for name in names:
         entry = summary.get(name, {"documents": 0, "chunks": 0, "last_run": None})
         run = entry.get("last_run") or {}
-        state = run.get("status", "never run")
+        # Session sources may only ever be filled by captures, which leave
+        # the run status alone: documents without a full run read "captured".
+        state = run.get("status") or ("captured" if entry["documents"] else "never run")
         when = (run.get("finished_at") or run.get("started_at") or "")[:19]
         error = f"  error: {run['error']}" if run.get("error") else ""
         marker = "" if name in configured else "  (not in config)"
