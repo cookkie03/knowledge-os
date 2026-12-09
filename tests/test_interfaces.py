@@ -7,7 +7,7 @@ import tomllib
 
 import pytest
 
-from knowledge_os import cli, hooks, integrations, maintenance, memory, store
+from knowledge_os import cli, hooks, ingest, integrations, maintenance, memory, store
 from knowledge_os.ingest import index_document
 from knowledge_os.mcp_server import build_server
 
@@ -148,6 +148,17 @@ def test_session_end_spawns_detached_capture(make_runtime, monkeypatch):
     assert command[-2:] == ["capture", "/tmp/session.jsonl"]
     assert kwargs["start_new_session"] is True
 
+
+def test_status_shows_captured_sources_without_a_full_run(make_runtime, notes_dir, capsys):
+    rt = make_runtime(f'[[sources]]\nname = "notes"\ntype = "files"\npaths = ["{notes_dir}"]\n')
+    ingest.run(rt["db"], rt["embedder"], rt["config"], log=print, targeted=True)
+    capsys.readouterr()
+    assert cli.main(["status"]) == 0
+    line = ""
+    for candidate in capsys.readouterr().out.splitlines():
+        if candidate.strip().startswith("notes"):
+            line = candidate
+    assert "captured" in line
 
 # ------------------------------------------------------------- integrations
 
