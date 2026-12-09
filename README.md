@@ -18,7 +18,7 @@ through three surfaces:
 | Surface | What it does |
 |---|---|
 | **MCP server** | `search`, `get_document`, `recall`, `remember`, `update_fact`, `list_facts`, `list_sources`, `find_duplicates` |
-| **Claude Code hooks** | inject relevant facts and passages into each prompt; capture every finished session back into the index |
+| **Agent hooks** (Claude Code, Codex) | inject relevant facts and passages into each prompt; capture every finished Claude Code session back into the index |
 | **`kos` CLI** | ingest, search, inspect, manage memory, report duplicates, back up |
 
 ## Design in one picture
@@ -106,8 +106,12 @@ cd knowledge-os
 $EDITOR ~/.config/knowledge-os/config.toml
 kos doctor                   # checks Ollama, database, every source, hooks
 kos ingest                   # first run embeds everything; later runs are deltas
-kos install claude-code      # MCP server + hooks   (kos install codex for Codex)
+kos install claude-code      # MCP server + hooks
+kos install codex            # MCP server + hooks, then trust them with /hooks in Codex
 ```
+
+The **[user guide](docs/USER_GUIDE.md)** walks through sources, agents, search,
+memory, operations and troubleshooting.
 
 ## Configuration
 
@@ -181,6 +185,15 @@ its own entries):
 | `UserPromptSubmit` | embeds the prompt; injects facts and passages above a strict similarity threshold | ~0.3 s warm |
 | `SessionEnd` | starts a detached `kos capture` that indexes the finished transcript | returns immediately |
 
+## Codex integration
+
+`kos install codex` registers the MCP server with `codex mcp add` and writes the
+`SessionStart` and `UserPromptSubmit` hooks (the same handlers, Codex speaks
+the same hook protocol) into a marked block at the end of
+`~/.codex/config.toml`. The file must parse before and after the edit, only the
+marked block is ever rewritten, and a backup is kept. Codex runs new hooks only
+once you trust them with `/hooks`.
+
 ## CLI
 
 ```text
@@ -213,6 +226,11 @@ kos install|uninstall claude-code|codex | kos hook EVENT | kos capture TRANSCRIP
   with MinHash clusters.
 - The HTTP MCP transport has no authentication and only binds to loopback;
   use stdio (the default) or an authenticating proxy.
+- Codex sessions are not captured yet (no adapter for Codex transcripts);
+  Codex gets the context hooks and the MCP server.
+- Google Drive through rclone's shared client ID is heavily rate-limited;
+  configure your own OAuth client ID for large drives. Mirroring is
+  incremental, so an interrupted first sync resumes.
 - While a long ingest keeps Ollama busy, interactive queries may wait a few
   seconds; the prompt hook gives up after its time budget and adds nothing.
 
@@ -229,10 +247,10 @@ src/knowledge_os/
   scrub.py          secret scrubber
   embedding.py      Ollama adapter + deterministic test adapter
   sources/          one adapter per source type (scan + load)
-  mcp_server.py     MCP tools          hooks.py   Claude Code hooks
+  mcp_server.py     MCP tools          hooks.py   Claude Code and Codex hooks
   cli.py            the kos command    integrations.py   client registration
 tests/              offline test suite (synthetic fixtures, fake embedder)
-docs/               glossary and architecture decision records
+docs/               user guide, glossary and architecture decision records
 ```
 
 ## Development

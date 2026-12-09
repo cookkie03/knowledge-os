@@ -1,0 +1,352 @@
+# Knowledge OS user guide
+
+This guide covers day-to-day use of Knowledge OS: install it, add sources,
+connect your agents, search, manage memory and keep it healthy. For the
+design and the retrieval benchmark, see the [README](../README.md).
+
+## 1. What it is, in one paragraph
+
+Knowledge OS reads your chats, notes, documents and agent memory files and
+indexes them all in **one local SQLite file**
+(`~/.local/share/knowledge-os/kos.db`). Your agents query that file in three
+ways:
+
+- through the MCP server, by calling its tools;
+- through hooks, which add relevant context to each prompt for you;
+- through the `kos` command, which is how you use it directly.
+
+Nothing leaves the machine. Embeddings are computed locally by Ollama.
+
+### Why a database and not just files?
+
+The sources come in very different shapes: JSON exports, a web API, PDFs on
+Drive, JSONL transcripts. The agents need one fast answer drawn from all of
+them. The database is what makes that possible:
+
+- **One place to search.** A query runs against one index instead of seven
+  formats spread across folders, the network and an API.
+- **Embeddings are computed once.** Each paragraph is stored under the hash
+  of its text, together with its vector. Re-running an ingest, renaming a file
+  or finding the same text in two sources costs no embedding work. On a CPU
+  machine that is the difference between minutes and days.
+- **Provenance.** Each passage links to every document it appears in, so
+  `kos duplicates` can list the same information in ChatGPT, Notion and Drive.
+- **Transactions.** Each document is written in a single transaction, so an
+  interrupted run never leaves half-indexed data behind. Hooks, the MCP server
+  and the nightly job can all read while an ingest is writing.
+- **Memory with history.** Facts have a status (candidate, active, superseded,
+  retired) and an event log. Plain files would lose that history.
+
+Everything in the database can be rebuilt from your sources, except the
+facts. The facts are your own memory, so the database is backed up every
+night.
+
+## 2. Install
+
+Requirements: Linux or macOS, Python 3.11+, [uv](https://docs.astral.sh/uv/),
+[Ollama](https://ollama.com). Install `rclone` only if you want Google Drive.
+
+```bash
+git clone https://github.com/cookkie03/knowledge-os.git
+cd knowledge-os
+./install.sh
+```
+
+`install.sh` does the following:
+
+1. creates `.venv`;
+2. links `~/.local/bin/kos` to it;
+3. pulls the embedding model;
+4. writes a configuration template;
+5. on Linux, enables the nightly systemd timer.
+
+Run it again whenever you want: it is idempotent.
+
+To update an existing install:
+
+```bash
+cd knowledge-os && git pull
+```
+
+The package is installed in editable mode, so a pull is enough. Re-run
+`./install.sh` only when the dependencies change.
+
+## 3. Configure your sources
+
+All configuration lives in one file: `~/.config/knowledge-os/config.toml`. To
+use another file, set `KOS_CONFIG=/path/to/file.toml`. Every key has a default,
+so you only list your sources:
+
+```toml
+[[sources]]
+name = "chatgpt"               # a-z, 0-9, - and _ only
+type = "chatgpt-export"
+path = "~/Downloads/chatgpt-export"   # the unzipped folder or the .zip
+```
+
+| Type | Point it at | Notes |
+|---|---|---|
+| `chatgpt-export` | the ChatGPT data export (Settings → Data controls → Export) | archive: deleted chats are kept |
+| `claude-export` | the claude.ai export (Settings → Privacy → Export data) | conversations, projects, memory; archive |
+| `claude-code` | `~/.claude/projects/*/*.jsonl` (default) | also fed live by the session-end hook; archive |
+| `files` | `paths = [...]`: folders or globs | Markdown, text, code, PDF, Office, HTML, notebooks |
+| `gdrive` | `remote = "gdrive:"` or `"gdrive:Folder"` | mirrored with `rclone sync`, then read like `files` |
+| `notion` | pages shared with your integration | token read from `token_file`, never stored |
+| `jsonl` | one record per line | map fields with `title_fields`, `text_fields`, `date_field` |
+
+**Archive** sources keep a document after its original disappears. That
+matters because Claude Code prunes old transcripts, and a newer export does
+not contain the chats you deleted. Mirror sources (`files`, `gdrive`,
+`notion`) follow deletions.
+
+Options for the folder and Drive sources: `exclude = ["Archive"]`,
+`extensions = ["md", "pdf"]` and `max_bytes`. For `gdrive` there is also
+`rclone_args = [...]`.
+
+### Google Drive
+
+1. Create the remote with `rclone config`, using the Google Drive type.
+2. **Create your own OAuth client ID** (rclone docs: "Making your own client_id").
+   rclone's built-in client ID is shared by every rclone user and Google
+   rate-limits it hard. On a large drive the first sync then fails with
+   `rateLimitExceeded`.
+3. Run the first sync. A large drive can take hours. Each run keeps the files
+   already mirrored, so an interrupted sync resumes where it stopped.
+
+### Notion
+
+Create an internal integration and share the pages you want indexed with it.
+Then save its token in a file readable only by you, for example
+`~/.config/notion/api_key` with mode `600`, and point `token_file` at that
+file.
+
+Then check everything:
+
+```bash
+kos doctor
+```
+
+`doctor` checks Ollama, the model, the database, every source and the hooks of
+each client. It exits non-zero if anything fails.
+
+## 4. Index
+
+```bash
+kos ingest                 # all sources; the first run embeds everything
+kos ingest notion gdrive   # only some sources
+kos ingest --limit 20      # try a new source on 20 documents (never deletes)
+kos status                 # documents and chunks per source, last run, errors
+```
+
+Later runs are incremental. Each source reports a cheap fingerprint for every
+item, such as its modification time or edit time, and unchanged items are
+skipped without being read.
+
+The first run is the slow one, because every passage has to be embedded on the
+CPU. Expect about 1–4 seconds per chunk on a small machine. An interrupted run
+loses nothing: start it again and it continues.
+
+There are two guards:
+
+- **Mass-deletion guard.** A run that would delete more than half of a source
+  is refused, because that usually means an unmounted disk or an expired
+  token. If the deletion is real, run
+  `kos ingest SOURCE --allow-mass-delete`.
+- **Lock.** Only one ingest runs at a time, and a second one exits with an
+  error. Searches keep working during an ingest.
+
+Secrets are removed before indexing: API keys, tokens, private keys, labelled
+passwords and credentials in URLs. They never reach the database, the embedder
+or an agent.
+
+## 5. Connect your agents
+
+### Claude Code
+
+```bash
+kos install claude-code
+```
+
+This registers the `knowledge-os` MCP server at user scope. It also adds three
+hooks to `~/.claude/settings.json`; a backup is written first, and only
+Knowledge OS's own entries are touched.
+
+| Hook | What you will notice |
+|---|---|
+| `SessionStart` | the agent is told the knowledge base exists and sees the active facts for this project |
+| `UserPromptSubmit` | a `<knowledge-os>` block with up to 3 relevant facts and passages, only when they clear the similarity threshold |
+| `SessionEnd` | the finished session is indexed in the background (`kos capture`) |
+
+### Codex
+
+```bash
+kos install codex
+```
+
+This registers the MCP server with `codex mcp add`. It also writes the
+`SessionStart` and `UserPromptSubmit` hooks into a marked block at the end of
+`~/.codex/config.toml`:
+
+```toml
+# >>> knowledge-os hooks (managed by `kos install codex`)
+...
+# <<< knowledge-os hooks
+```
+
+Your own hooks in that file are left untouched. The file must parse as TOML
+before and after the edit, and a backup is kept.
+
+**Codex runs a new or changed hook only after you trust it.** Open `codex`, run
+`/hooks` and trust the two `kos hook` entries. In the desktop app, use
+Settings → Hooks.
+
+Codex sessions are not indexed yet, because there is no adapter for Codex
+transcripts. Codex memory files are indexed through a `files` source.
+
+### Any other MCP client
+
+```bash
+kos mcp                                   # stdio (default)
+kos mcp --transport streamable-http       # http://127.0.0.1:8743/mcp, loopback only
+```
+
+The HTTP transport has no authentication, so it refuses to bind to anything
+other than loopback.
+
+### Removing an integration
+
+```bash
+kos uninstall claude-code
+kos uninstall codex
+```
+
+Each command removes the MCP server and the hooks. Everything else in the
+client's configuration stays as it was.
+
+## 6. Search
+
+```bash
+kos search "how did we configure the backup timer"
+kos search "invoice" --source gdrive --since 2026-01-01 -k 5
+kos search "ERR_CONNECTION_RESET" --keyword    # exact match (BM25)
+kos search "retry policy" --context 1          # with neighbouring passages
+kos show 12607                                  # the whole document
+```
+
+Search is dense first: it matches meaning, works across languages and handles
+paraphrases. When the query contains an identifier, such as a path, UUID, file
+name, error code or e-mail address, passages that contain it word for word are
+ranked higher. Each result lists every document it appears in.
+
+Agents call the same search through the MCP tools:
+
+| Tool | Use |
+|---|---|
+| `search` | query the index, optionally by source, kind or date |
+| `get_document` | read a whole document, page by page (`offset`, `max_chars`) |
+| `recall` | find the facts relevant to a query and a project |
+| `remember` | store a fact (it starts as a candidate unless `confirmed`) |
+| `update_fact` | confirm, retire or supersede a fact |
+| `list_facts`, `list_sources`, `find_duplicates` | inspect |
+
+The MCP server can add and change facts. It cannot delete anything.
+
+## 7. Memory (facts)
+
+A fact is a short, durable statement, for example "the deploy runs from the
+`main` branch" or "never use free models on this repository". Each fact has a
+**scope**: either `global`, or a project path, in which case it applies only
+when the agent's working directory is inside that path.
+
+```bash
+kos remember "Backups rotate after 7 days" --category ops
+kos remember "Use uv, not pip" --scope ~/code/myproject
+kos recall "package manager"
+kos facts                         # list every fact, newest first
+kos facts --status candidate
+kos facts confirm 12
+kos facts supersede 12 "Use uv 0.9 or later, not pip"
+kos facts retire 12 "no longer true"
+kos facts history 12
+```
+
+The lifecycle:
+
+```text
+candidate ──(confirmation, a user statement, or restatements on different days)──► active
+active ──(supersede)──► superseded, linked to its replacement
+any ──(retire)──► retired
+```
+
+A fact you write yourself with `kos remember` starts out active. A fact an
+agent writes starts as a candidate. An agent repeating its own guess never
+promotes it; independent evidence does. Nothing is overwritten: every change
+is recorded in the fact's history.
+
+`kos dream` runs every night. It promotes candidates that have enough evidence
+and lists pairs of nearly identical facts for you to review. It never merges
+them, because two sentences that look alike can say opposite things.
+
+## 8. Duplicates
+
+```bash
+kos duplicates           # passages stored once but found in several documents
+kos duplicates --near    # nearly identical passages (cosine similarity)
+```
+
+Use it to find the same notes copied across Drive, Notion and chats.
+
+## 9. Operations
+
+The nightly timer is `kos-sync.timer`, which runs at 03:17 and catches up
+after a reboot. It runs `ingest`, then `dream`, then `backup`. A failed ingest
+does not stop the backup.
+
+```bash
+systemctl --user list-timers kos-sync.timer
+journalctl --user -u kos-sync.service -n 50
+```
+
+| Path | Contents |
+|---|---|
+| `~/.local/share/knowledge-os/kos.db` | the database |
+| `~/.local/share/knowledge-os/backups/` | the last 7 nightly backups (`[backup] keep`) |
+| `~/.local/share/knowledge-os/mirrors/` | Google Drive mirror |
+| `~/.local/share/knowledge-os/hooks.log` | hook errors (hooks never fail the agent) |
+| `~/.local/share/knowledge-os/capture.log` | session-end captures |
+
+You can move the data with `KOS_DATA_DIR` or `data_dir` in the configuration.
+
+**Restoring a backup.** Stop the timer and the MCP server, copy the backup over
+`kos.db`, then run `kos doctor`.
+
+**Changing the embedding model.** Edit `[embedding] model` and `dimensions`.
+`kos ingest` then refuses to mix vectors from two models. Run `kos reindex`
+to embed everything again.
+
+### Tuning the prompt hook
+
+These settings live in the `[hooks]` section:
+
+| Key | Default | Meaning |
+|---|---|---|
+| `prompt_context` | `true` | turn per-prompt context on or off |
+| `min_score` | `0.6` | similarity needed to inject an item; raise it if you see noise |
+| `max_items` | `3` | at most this many facts and this many passages |
+| `snippet_chars` | `320` | length of each injected snippet |
+| `timeout` | `8` | seconds to wait for Ollama before adding nothing |
+
+Prompts shorter than 15 characters, and slash commands, are never sent to the
+index.
+
+## 10. Troubleshooting
+
+| Symptom | Cause and fix |
+|---|---|
+| `kos doctor`: Ollama not reachable | start Ollama (`systemctl start ollama` or `ollama serve`) and pull the model in `[embedding] model` |
+| The prompt hook adds nothing | nothing cleared `min_score`, or Ollama was busy with an ingest past `timeout`; see `hooks.log` |
+| `another ingest is already running` | wait for it to finish (`kos status`), or check `systemctl --user list-units 'kos*'` |
+| `source ... would delete N of M documents` | a disk is unmounted or a token expired; fix the source, or pass `--allow-mass-delete` if the deletion is intended |
+| Drive: `rateLimitExceeded` | use your own rclone client ID (section 3) and run again; finished files are kept |
+| Codex ignores the hooks | trust them with `/hooks` in Codex |
+| Embedding model changed | `kos reindex` |
