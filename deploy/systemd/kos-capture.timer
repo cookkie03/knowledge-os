@@ -1,0 +1,11 @@
+[Unit]
+Description=Capture new agent sessions every 15 minutes
+
+[Timer]
+# Session-end hooks capture most sessions at once; this catches the rest
+# (clients without hooks, such as a sandboxed OpenCode, and missed hooks).
+OnCalendar=*:0/15
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -155,13 +155,18 @@ def test_session_end_spawns_detached_capture(make_runtime, monkeypatch):
 def test_merge_hooks_is_idempotent_and_preserves_others():
     other = {"hooks": [{"type": "command", "command": "other-tool notify"}]}
     settings = {"model": "x", "hooks": {"UserPromptSubmit": [other]}}
-    once = integrations.merge_hooks(settings, "/opt/kos")
-    twice = integrations.merge_hooks(once, "/opt/kos")
+    full = integrations.hooks_for("claude-code", context=True)
+    once = integrations.merge_hooks(settings, "/opt/kos", full)
+    twice = integrations.merge_hooks(once, "/opt/kos", full)
     assert once == twice
     assert once["hooks"]["UserPromptSubmit"][0] == other
     assert once["hooks"]["UserPromptSubmit"][1]["hooks"][0]["command"] == "/opt/kos hook prompt"
     assert set(once["hooks"]) == {"SessionStart", "UserPromptSubmit", "SessionEnd"}
-    removed = integrations.merge_hooks(once, "/opt/kos", install=False)
+    # Re-installing without --context keeps only the capture hook.
+    capture_only = integrations.merge_hooks(once, "/opt/kos", integrations.hooks_for("claude-code"))
+    assert capture_only["hooks"]["UserPromptSubmit"] == [other]
+    assert set(capture_only["hooks"]) == {"UserPromptSubmit", "SessionEnd"}
+    removed = integrations.merge_hooks(once, "/opt/kos", {})
     assert removed == settings
     assert settings["hooks"]["UserPromptSubmit"] == [other]
 
@@ -170,16 +175,17 @@ def test_update_claude_hooks_backs_up_and_refuses_bad_json(tmp_path, monkeypatch
     monkeypatch.setattr(integrations, "kos_executable", lambda: "/opt/kos")
     path = tmp_path / "settings.json"
     path.write_text('{"theme": "dark"}')
-    result = integrations.update_claude_hooks(settings_path=path)
+    capture = integrations.hooks_for("claude-code")
+    result = integrations.update_claude_hooks(capture, settings_path=path)
     assert result["changed"] and result["backup"]
-    assert result["installed"]["UserPromptSubmit"] == "/opt/kos hook prompt"
+    assert result["installed"] == {"SessionEnd": "/opt/kos hook session-end"}
     saved = json.loads(path.read_text())
     assert saved["theme"] == "dark" and "SessionEnd" in saved["hooks"]
     assert len(list(tmp_path.glob("settings.json.bak-kos-*"))) == 1
-    assert not integrations.update_claude_hooks(settings_path=path)["changed"]
+    assert not integrations.update_claude_hooks(capture, settings_path=path)["changed"]
     path.write_text("{broken")
     with pytest.raises(integrations.IntegrationError):
-        integrations.update_claude_hooks(settings_path=path)
+        integrations.update_claude_hooks(capture, settings_path=path)
     assert path.read_text() == "{broken"
 
 
@@ -188,7 +194,8 @@ def test_update_codex_hooks_keeps_user_hooks_and_round_trips(tmp_path, monkeypat
     path = tmp_path / "config.toml"
     original = 'model = "x"\n\n[[hooks.UserPromptSubmit]]\n[[hooks.UserPromptSubmit.hooks]]\ntype = "command"\ncommand = "guard"\n\n[hooks.state]\n'
     path.write_text(original)
-    result = integrations.update_codex_hooks(config_path=path)
+    full = integrations.hooks_for("codex", context=True)
+    result = integrations.update_codex_hooks(full, config_path=path)
     assert result["changed"] and result["backup"] and result["installed"]
     config = tomllib.loads(path.read_text())
     commands = []
@@ -196,12 +203,13 @@ def test_update_codex_hooks_keeps_user_hooks_and_round_trips(tmp_path, monkeypat
         commands.append(entry["hooks"][0]["command"])
     assert commands == ["guard", "/opt/kos hook prompt"]
     assert config["hooks"]["SessionStart"][0]["hooks"][0]["command"] == "/opt/kos hook session-start"
-    assert not integrations.update_codex_hooks(config_path=path)["changed"]
-    integrations.update_codex_hooks(install=False, config_path=path)
+    assert config["hooks"]["SessionEnd"][0]["hooks"][0]["timeout"] == 3
+    assert not integrations.update_codex_hooks(full, config_path=path)["changed"]
+    integrations.update_codex_hooks({}, config_path=path)
     assert path.read_text() == original
     path.write_text("[broken")
     with pytest.raises(integrations.IntegrationError):
-        integrations.update_codex_hooks(config_path=path)
+        integrations.update_codex_hooks(full, config_path=path)
     assert path.read_text() == "[broken"
 
 

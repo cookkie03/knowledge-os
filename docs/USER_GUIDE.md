@@ -8,12 +8,14 @@ design and the retrieval benchmark, see the [README](../README.md).
 
 Knowledge OS reads your chats, notes, documents and agent memory files and
 indexes them all in **one local SQLite file**
-(`~/.local/share/knowledge-os/kos.db`). Your agents query that file in three
-ways:
+(`~/.local/share/knowledge-os/kos.db`). Every session you have with Claude
+Code, Codex or OpenCode is saved there too, and it stays there after the
+client deletes it. You and your agents use that file in three ways:
 
 - through the MCP server, by calling its tools;
-- through hooks, which add relevant context to each prompt for you;
-- through the `kos` command, which is how you use it directly.
+- through the `kos` command, which is how you use it directly;
+- optionally, through context hooks that add relevant knowledge to each
+  prompt for you.
 
 Nothing leaves the machine. Embeddings are computed locally by Ollama.
 
@@ -88,14 +90,16 @@ path = "~/Downloads/chatgpt-export"   # the unzipped folder or the .zip
 |---|---|---|
 | `chatgpt-export` | the ChatGPT data export (Settings → Data controls → Export) | archive: deleted chats are kept |
 | `claude-export` | the claude.ai export (Settings → Privacy → Export data) | conversations, projects, memory; archive |
-| `claude-code` | `~/.claude/projects/*/*.jsonl` (default) | also fed live by the session-end hook; archive |
+| `claude-code` | `~/.claude/projects/*/*.jsonl` (default) | Claude Code sessions; archive |
+| `codex` | `~/.codex/sessions/**/rollout-*.jsonl` (default) | Codex sessions, without injected context or sub-agent threads; archive |
+| `opencode` | `~/.local/share/opencode/opencode.db` (default) | OpenCode sessions, read-only; archive |
 | `files` | `paths = [...]`: folders or globs | Markdown, text, code, PDF, Office, HTML, notebooks |
 | `gdrive` | `remote = "gdrive:"` or `"gdrive:Folder"` | mirrored with `rclone sync`, then read like `files` |
 | `notion` | pages shared with your integration | token read from `token_file`, never stored |
 | `jsonl` | one record per line | map fields with `title_fields`, `text_fields`, `date_field` |
 
 **Archive** sources keep a document after its original disappears. That
-matters because Claude Code prunes old transcripts, and a newer export does
+matters because agents prune or delete old sessions, and a newer export does
 not contain the chats you deleted. Mirror sources (`files`, `gdrive`,
 `notion`) follow deletions.
 
@@ -159,33 +163,54 @@ Secrets are removed before indexing: API keys, tokens, private keys, labelled
 passwords and credentials in URLs. They never reach the database, the embedder
 or an agent.
 
-## 5. Connect your agents
+## 5. Save your agent sessions and connect your agents
+
+Add one source per agent you use (section 3): `claude-code`, `codex`,
+`opencode`. From then on each session is saved twice over:
+
+- **at the end of the session**, by a hook (Claude Code and Codex);
+- **every 15 minutes**, by `kos-capture.timer`, which runs `kos capture` and
+  indexes any new or changed session of every agent. This is how OpenCode
+  sessions are saved, and it catches any session whose hook did not run.
+
+A capture never deletes anything and does not wait for a running ingest. You
+can run one yourself at any time:
+
+```bash
+kos capture                          # every new or changed session
+kos capture --source codex           # one agent
+kos capture ~/.claude/projects/-home-me-app/1234.jsonl
+```
 
 ### Claude Code
 
 ```bash
-kos install claude-code
+kos install claude-code              # MCP server + session capture
+kos install claude-code --context    # ... plus the optional context hooks
 ```
 
-This registers the `knowledge-os` MCP server at user scope. It also adds three
-hooks to `~/.claude/settings.json`; a backup is written first, and only
-Knowledge OS's own entries are touched.
+Both register the `knowledge-os` MCP server at user scope and add hooks to
+`~/.claude/settings.json`. A backup is written first, and only Knowledge OS's
+own entries are touched.
 
-| Hook | What you will notice |
-|---|---|
-| `SessionStart` | the agent is told the knowledge base exists and sees the active facts for this project |
-| `UserPromptSubmit` | a `<knowledge-os>` block with up to 3 relevant facts and passages, only when they clear the similarity threshold |
-| `SessionEnd` | the finished session is indexed in the background (`kos capture`) |
+| Hook | Installed | What it does |
+|---|---|---|
+| `SessionEnd` | always | indexes the finished session in the background (`kos capture`) |
+| `SessionStart` | with `--context` | tells the agent the knowledge base exists and lists the active facts for this project |
+| `UserPromptSubmit` | with `--context` | adds a `<knowledge-os>` block with up to 3 relevant facts and passages, only when they clear the similarity threshold |
+
+To turn context off again, run `kos install claude-code` without
+`--context`. Session capture stays.
 
 ### Codex
 
 ```bash
-kos install codex
+kos install codex                    # MCP server + session capture
+kos install codex --context          # ... plus the optional context hooks
 ```
 
-This registers the MCP server with `codex mcp add`. It also writes the
-`SessionStart` and `UserPromptSubmit` hooks into a marked block at the end of
-`~/.codex/config.toml`:
+This registers the MCP server with `codex mcp add`. The same hooks as for
+Claude Code go into a marked block at the end of `~/.codex/config.toml`:
 
 ```toml
 # >>> knowledge-os hooks (managed by `kos install codex`)
@@ -197,11 +222,16 @@ Your own hooks in that file are left untouched. The file must parse as TOML
 before and after the edit, and a backup is kept.
 
 **Codex runs a new or changed hook only after you trust it.** Open `codex`, run
-`/hooks` and trust the two `kos hook` entries. In the desktop app, use
-Settings → Hooks.
+`/hooks` and trust the `kos hook` entries. In the desktop app, use
+Settings → Hooks. Until you do, the capture timer still saves your Codex
+sessions.
 
-Codex sessions are not indexed yet, because there is no adapter for Codex
-transcripts. Codex memory files are indexed through a `files` source.
+### OpenCode
+
+There is nothing to install. The `opencode` source reads OpenCode's own
+database in read-only mode, and the capture timer picks up new sessions. No
+OpenCode plugin is used, because OpenCode often runs in a sandbox where a
+plugin could not reach the index.
 
 ### Any other MCP client
 
@@ -221,7 +251,8 @@ kos uninstall codex
 ```
 
 Each command removes the MCP server and the hooks. Everything else in the
-client's configuration stays as it was.
+client's configuration stays as it was. Sessions already saved stay in the
+index.
 
 ## 6. Search
 
@@ -298,13 +329,17 @@ Use it to find the same notes copied across Drive, Notion and chats.
 
 ## 9. Operations
 
-The nightly timer is `kos-sync.timer`, which runs at 03:17 and catches up
-after a reboot. It runs `ingest`, then `dream`, then `backup`. A failed ingest
-does not stop the backup.
+`install.sh` enables two timers. Both catch up after a reboot.
+
+| Timer | When | What |
+|---|---|---|
+| `kos-sync.timer` | every night at 03:17 | `ingest`, then `dream`, then `backup`; a failed ingest does not stop the backup |
+| `kos-capture.timer` | every 15 minutes | `kos capture`: saves new agent sessions |
 
 ```bash
-systemctl --user list-timers kos-sync.timer
+systemctl --user list-timers 'kos-*'
 journalctl --user -u kos-sync.service -n 50
+journalctl --user -u kos-capture.service -n 20
 ```
 
 | Path | Contents |
@@ -324,9 +359,10 @@ You can move the data with `KOS_DATA_DIR` or `data_dir` in the configuration.
 `kos ingest` then refuses to mix vectors from two models. Run `kos reindex`
 to embed everything again.
 
-### Tuning the prompt hook
+### Tuning the context hooks
 
-These settings live in the `[hooks]` section:
+These settings only matter if you installed the context hooks with
+`--context`. They live in the `[hooks]` section:
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -344,9 +380,10 @@ index.
 | Symptom | Cause and fix |
 |---|---|
 | `kos doctor`: Ollama not reachable | start Ollama (`systemctl start ollama` or `ollama serve`) and pull the model in `[embedding] model` |
+| A session is missing from search | run `kos capture` and check `journalctl --user -u kos-capture.service`; the source must be in the configuration |
 | The prompt hook adds nothing | nothing cleared `min_score`, or Ollama was busy with an ingest past `timeout`; see `hooks.log` |
 | `another ingest is already running` | wait for it to finish (`kos status`), or check `systemctl --user list-units 'kos*'` |
 | `source ... would delete N of M documents` | a disk is unmounted or a token expired; fix the source, or pass `--allow-mass-delete` if the deletion is intended |
 | Drive: `rateLimitExceeded` | use your own rclone client ID (section 3) and run again; finished files are kept |
-| Codex ignores the hooks | trust them with `/hooks` in Codex |
+| Codex ignores the hooks | trust them with `/hooks` in Codex; the capture timer saves sessions meanwhile |
 | Embedding model changed | `kos reindex` |

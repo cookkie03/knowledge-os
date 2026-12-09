@@ -1,6 +1,9 @@
 """Claude Code and Codex hook handlers (both accept the same JSON on stdin and stdout).
 
-Three events are handled (``kos hook <event>``, JSON on stdin):
+The hooks exist first of all to save sessions: ``session-end`` indexes the
+finished transcript. The two context hooks are optional (``kos install
+<client> --context``). Three events are handled (``kos hook <event>``, JSON on
+stdin):
 
 - ``session-start``: injects a short note that the knowledge base exists and
   lists the active facts that apply to the session's project. No embedding
@@ -8,8 +11,9 @@ Three events are handled (``kos hook <event>``, JSON on stdin):
 - ``prompt`` (UserPromptSubmit): embeds the prompt and injects the few facts
   and passages that clear a similarity threshold. Irrelevant context is worse
   than none, so the threshold is deliberately strict;
-- ``session-end``: starts a detached ``kos capture`` that indexes the
-  session transcript, then returns immediately.
+- ``session-end``: starts a detached ``kos capture <transcript>`` that
+  indexes the session transcript, then returns immediately (Codex allows a
+  session-end hook three seconds at most).
 
 Hooks must never break the agent: every handler fails open. Errors are
 appended to ``<data_dir>/hooks.log`` and the hook exits 0 with no output.
@@ -23,12 +27,11 @@ import traceback
 from pathlib import Path
 
 from . import memory
-from .config import find_source, load_config
+from .config import load_config
 from .runtime import open_runtime
 from .search import search
+from .sources import SESSION_TYPES
 from .text import now_iso, preview
-
-CAPTURE_SOURCE = "claude-code"
 
 
 # Append a line to the hooks log.
@@ -118,11 +121,19 @@ def prompt_context(runtime, payload):
     return "\n".join(lines)
 
 
+# Whether any session source is configured (captures need one).
+def _has_session_source(config):
+    for source in config["sources"]:
+        if source["type"] in SESSION_TYPES:
+            return True
+    return False
+
+
 # Start `kos capture <transcript>` fully detached (new session, no inherited
 # stdio) so the session can end without waiting for the embedding work.
 def session_end(config, payload):
     transcript = payload.get("transcript_path")
-    if not transcript or find_source(config, CAPTURE_SOURCE) is None:
+    if not transcript or not _has_session_source(config):
         return
     log_path = Path(config["data_dir"]) / "capture.log"
     log_path.parent.mkdir(parents=True, exist_ok=True)

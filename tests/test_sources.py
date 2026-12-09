@@ -1,11 +1,12 @@
 import json
 import os
+import sqlite3
 import zipfile
 
 import pytest
 
 from conftest import chatgpt_conversation, dump
-from knowledge_os.sources import adapter_for, claude_code, files, jsonl, notion
+from knowledge_os.sources import adapter_for, claude_code, codex, files, jsonl, notion, opencode
 from knowledge_os.sources.exports import chatgpt_adapter, chatgpt_messages, claude_adapter
 
 # ------------------------------------------------------------------ ChatGPT
@@ -209,6 +210,83 @@ def test_claude_code_transcript_keeps_only_conversation(tmp_path):
     for unwanted in ("hmm", "output", "meta", "/clear", "subagent"):
         assert unwanted not in doc["text"]
 
+
+
+# Write JSON Lines entries to a file.
+def _write_jsonl(path, entries):
+    with open(path, "w") as handle:
+        for entry in entries:
+            handle.write(json.dumps(entry) + "\n")
+
+
+# Wrap a Codex response item message.
+def _codex_message(role, kind, text):
+    return {"type": "response_item", "timestamp": "2026-01-01T10:00:00Z",
+            "payload": {"type": "message", "role": role, "content": [{"type": kind, "text": text}]}}
+
+
+def test_codex_rollout_keeps_only_conversation_and_skips_subagents(tmp_path):
+    folder = tmp_path / "sessions" / "2026" / "01" / "01"
+    folder.mkdir(parents=True)
+    _write_jsonl(folder / "rollout-a.jsonl", [
+        {"type": "session_meta", "payload": {"cwd": "/home/user/app", "source": "cli", "thread_source": "user"}},
+        _codex_message("developer", "input_text", "system rules"),
+        _codex_message("user", "input_text", "<environment_context>cwd</environment_context>"),
+        _codex_message("user", "input_text", "# AGENTS.md instructions for /home/user/app"),
+        _codex_message("user", "input_text", "Add a retry to the uploader"),
+        {"type": "response_item", "payload": {"type": "custom_tool_call", "name": "shell"}},
+        _codex_message("assistant", "output_text", "Retries now back off exponentially."),
+    ])
+    _write_jsonl(folder / "rollout-b.jsonl", [
+        {"type": "session_meta", "payload": {"source": {"subagent": {"other": "guardian"}}, "thread_source": "guardian_review"}},
+        _codex_message("user", "input_text", "review this"),
+        _codex_message("assistant", "output_text", "approved"),
+    ])
+    source = {"name": "codex", "paths": [str(tmp_path / "sessions" / "**" / "rollout-*.jsonl")]}
+    refs = {}
+    for ref in codex.scan(source, {}):
+        refs[ref["uri"]] = ref
+    assert set(refs) == {"codex:rollout-a", "codex:rollout-b"}
+    doc = codex.load(source, refs["codex:rollout-a"])
+    assert doc["title"].startswith("app: Add a retry")
+    assert "Retries now back off exponentially." in doc["text"]
+    for unwanted in ("system rules", "environment_context", "AGENTS.md"):
+        assert unwanted not in doc["text"]
+    assert codex.load(source, refs["codex:rollout-b"]) is None
+
+
+def test_opencode_reads_sessions_read_only(tmp_path):
+    path = tmp_path / "opencode.db"
+    db = sqlite3.connect(path)
+    db.executescript("""
+        CREATE TABLE session_v2 (id TEXT, parent_id TEXT, directory TEXT, title TEXT, time_created INT, time_updated INT);
+        CREATE TABLE session_message (id TEXT, session_id TEXT, type TEXT, seq INT, data TEXT);
+        CREATE TABLE session_part (message_id TEXT, session_id TEXT, ordinal INT, type TEXT, data TEXT);
+    """)
+    db.execute("INSERT INTO session_v2 VALUES ('s1', NULL, '/home/user/app', 'Uploader retries', 1767261600000, 1767261700000)")
+    db.execute("INSERT INTO session_v2 VALUES ('s2', 's1', '/home/user/app', 'subagent', 1, 2)")
+    rows = [
+        ("m1", "s1", "user", 0, json.dumps({"text": "Add a retry to the uploader"})),
+        ("m2", "s1", "assistant", 1, json.dumps({"content": [{"type": "reasoning", "text": "thinking"}]})),
+        ("m3", "s1", "synthetic", 2, json.dumps({"text": "synthetic note"})),
+    ]
+    db.executemany("INSERT INTO session_message VALUES (?, ?, ?, ?, ?)", rows)
+    db.execute("INSERT INTO session_part VALUES ('m2', 's1', 0, 'text', ?)", (json.dumps({"text": "Retries now back off."}),))
+    db.execute("INSERT INTO session_part VALUES ('m2', 's1', 1, 'tool', ?)", (json.dumps({"tool": "bash"}),))
+    db.commit()
+    db.close()
+    source = {"name": "opencode", "path": str(path)}
+    refs = opencode.scan(source, {})
+    assert [ref["uri"] for ref in refs] == ["opencode:s1"]
+    assert refs[0]["fingerprint"] == "1767261700000"
+    doc = opencode.load(source, refs[0])
+    assert doc["title"] == "app: Uploader retries"
+    assert "Retries now back off." in doc["text"]
+    for unwanted in ("thinking", "synthetic note", "bash"):
+        assert unwanted not in doc["text"]
+    assert doc["created_at"].startswith("2026-01-01")
+    with pytest.raises(FileNotFoundError):
+        opencode.scan({"name": "opencode", "path": str(tmp_path / "missing.db")}, {})
 
 # ------------------------------------------------------------------- notion
 

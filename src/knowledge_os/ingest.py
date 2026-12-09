@@ -116,12 +116,13 @@ def check_mass_delete(source_name, existing_count, delete_count, config, allow):
         )
 
 
-# Ingest one source. Returns a stats dict. `only_paths`, when given, limits
-# loading to refs of those files (used to capture a single transcript
-# quickly); `limit` caps how many documents are loaded. Both make the run
-# deliberately partial, so deletions are skipped.
+# Ingest one source. Returns a stats dict. A `targeted` run (a session
+# capture) loads new and changed items but skips the source's prepare step,
+# deletions, garbage collection and the run status; `only`, when given, also
+# limits it to the items with those file paths or URIs. `limit` caps how many
+# documents are loaded. All three make the run deliberately partial.
 def ingest_source(db, embedder, config, source, log, force=False, allow_mass_delete=False,
-                  only_paths=None, limit=None):
+                  targeted=False, only=None, limit=None):
     name = source["name"]
     adapter = adapter_for(source)
     stats = {"scanned": 0, "added": 0, "updated": 0, "unchanged": 0, "deleted": 0, "empty": 0,
@@ -129,20 +130,21 @@ def ingest_source(db, embedder, config, source, log, force=False, allow_mass_del
     started = time.monotonic()
     # Only full runs report in source_runs: a targeted capture runs alongside a
     # full ingest and would otherwise mark that still-running source as done.
-    full_run = only_paths is None
+    full_run = not targeted and only is None
     if full_run:
         store.record_source_run(db, name, "running")
     try:
-        if hasattr(adapter, "prepare") and only_paths is None:
+        if hasattr(adapter, "prepare") and full_run:
             adapter.prepare(source, config, log)
         refs = adapter.scan(source, config)
-        if only_paths is not None:
+        if only is not None:
             wanted = set()
-            for path in only_paths:
-                wanted.add(str(Path(path).resolve()))
+            for item in only:
+                wanted.add(item)
+                wanted.add(str(Path(item).resolve()))
             selected = []
             for ref in refs:
-                if ref.get("path") and str(Path(ref["path"]).resolve()) in wanted:
+                if ref["uri"] in wanted or (ref.get("path") and str(Path(ref["path"]).resolve()) in wanted):
                     selected.append(ref)
             refs = selected
         stats["scanned"] = len(refs)
@@ -182,7 +184,7 @@ def ingest_source(db, embedder, config, source, log, force=False, allow_mass_del
             if processed % 25 == 0:
                 log(f"{name}: {processed} documents written ({stats['embedded_chunks']} chunks embedded)")
 
-        if only_paths is None and limit is None and not keeps_missing(source):
+        if full_run and limit is None and not keeps_missing(source):
             present = set()
             for ref in refs:
                 present.add(ref["uri"])
@@ -192,7 +194,7 @@ def ingest_source(db, embedder, config, source, log, force=False, allow_mass_del
                     gone.append(uri)
             check_mass_delete(name, len(existing), len(gone), config, allow_mass_delete)
             stats["deleted"] = store.delete_documents(db, name, gone)
-        if only_paths is None:
+        if full_run:
             # Only full runs collect orphaned chunks (an updated document
             # leaves its old ones behind): a targeted run may race a full run
             # that is about to reuse them.
@@ -213,7 +215,7 @@ def ingest_source(db, embedder, config, source, log, force=False, allow_mass_del
 # is reported and the next one still runs; the call returns
 # {source name: stats or {"error": message}}.
 def run(db, embedder, config, names=None, log=print, force=False, allow_mass_delete=False,
-        only_paths=None, limit=None):
+        targeted=False, only=None, limit=None):
     store.check_embedding_identity(db, embedder.model, embedder.dimensions)
     selected = []
     for source in config["sources"]:
@@ -229,11 +231,12 @@ def run(db, embedder, config, names=None, log=print, force=False, allow_mass_del
         for name in names:
             if name not in found:
                 raise IngestError(f"no source named {name!r} in {config['config_path']}")
-    # Full runs are exclusive. A targeted run (the session-end capture) writes
-    # a handful of documents in their own transactions and deletes nothing, so
-    # it runs alongside a long full ingest instead of being refused.
+    # Full runs are exclusive. A targeted run (a session capture) writes
+    # documents in their own transactions and deletes nothing, so it runs
+    # alongside a long full ingest instead of being refused.
+    targeted = targeted or only is not None
     lock = IngestLock(config["data_dir"])
-    if only_paths is None:
+    if not targeted:
         lock.acquire()
     results = {}
     try:
@@ -241,7 +244,7 @@ def run(db, embedder, config, names=None, log=print, force=False, allow_mass_del
             try:
                 results[source["name"]] = ingest_source(
                     db, embedder, config, source, log, force=force, allow_mass_delete=allow_mass_delete,
-                    only_paths=only_paths, limit=limit,
+                    targeted=targeted, only=only, limit=limit,
                 )
                 log(f"{source['name']}: done {results[source['name']]}")
             except KeyboardInterrupt:

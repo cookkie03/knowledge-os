@@ -11,7 +11,7 @@ from .config import config_path, database_path, load_config
 from .embedding import EmbeddingError, make_embedder
 from .runtime import open_runtime
 from .search import search
-from .sources import adapter_for
+from .sources import SESSION_TYPES, adapter_for
 from .text import now_iso, preview
 
 CONFIG_TEMPLATE = """\
@@ -25,7 +25,7 @@ model = "qwen3-embedding:0.6b"
 dimensions = 512
 
 # One [[sources]] table per source. Types: chatgpt-export, claude-export,
-# claude-code, files, gdrive, jsonl, notion.
+# claude-code, codex, opencode, files, gdrive, jsonl, notion.
 
 # [[sources]]
 # name = "chatgpt"
@@ -37,9 +37,18 @@ dimensions = 512
 # type = "files"
 # paths = ["~/.claude/CLAUDE.md", "~/.claude/projects/*/memory/*.md", "~/.codex/memories/**/*.md"]
 
+# Agent sessions, kept even after the client deletes them.
 [[sources]]
 name = "claude-code"
 type = "claude-code"
+
+# [[sources]]
+# name = "codex"
+# type = "codex"                              # ~/.codex/sessions
+
+# [[sources]]
+# name = "opencode"
+# type = "opencode"                           # ~/.local/share/opencode/opencode.db
 """
 
 
@@ -114,7 +123,7 @@ def cmd_doctor(args):
     settings = integrations.claude_settings_path()
     if settings.exists():
         text = settings.read_text(encoding="utf-8")
-        installed = " hook prompt" in text and "kos" in text
+        installed = " hook session-end" in text and "kos" in text
         checks.append(("ok" if installed else "warn", "Claude Code hooks " + ("installed" if installed else "not installed: run `kos install claude-code`")))
     codex = integrations.codex_config_path()
     if codex.exists():
@@ -159,11 +168,22 @@ def cmd_ingest(args, runtime):
     return 0
 
 
-# Ingest a single transcript file.
+# Index agent sessions without taking the ingest lock. With items: just those
+# transcript paths or session URIs; without: every new or changed session of
+# every session source (what the capture timer runs).
 def cmd_capture(args, runtime):
-    results = ingest.run(runtime["db"], runtime["embedder"], runtime["config"], names=[hooks.CAPTURE_SOURCE],
-                         log=_log, only_paths=[args.transcript])
-    _log(f"capture {args.transcript}: {results}")
+    config = runtime["config"]
+    names = list(args.source or [])
+    if not names:
+        for source in config["sources"]:
+            if source["type"] in SESSION_TYPES and source.get("enabled", True):
+                names.append(source["name"])
+    if not names:
+        _log("capture: no session sources configured")
+        return 0
+    results = ingest.run(runtime["db"], runtime["embedder"], config, names=names, log=_log,
+                         targeted=True, only=args.items or None)
+    _log(f"capture {' '.join(args.items) or 'all sessions'}: {results}")
     return 0
 
 
@@ -346,7 +366,7 @@ def cmd_hook(args):
 
 # Install client integration and hooks.
 def cmd_install(args):
-    result = integrations.install(args.client, dry_run=args.dry_run, hooks=not args.no_hooks)
+    result = integrations.install(args.client, dry_run=args.dry_run, hooks=not args.no_hooks, context=args.context)
     _print_json(result)
     return 0
 
@@ -378,8 +398,9 @@ def build_parser():
     sub.add_argument("--json", action="store_true")
     sub.set_defaults(func=cmd_ingest)
 
-    sub = commands.add_parser("capture", help="index one Claude Code transcript (used by the session-end hook)")
-    sub.add_argument("transcript")
+    sub = commands.add_parser("capture", help="index new agent sessions (session-end hooks and the capture timer)")
+    sub.add_argument("items", nargs="*", help="transcript paths or session URIs (default: every changed session)")
+    sub.add_argument("--source", action="append", help="session source to capture from (repeatable)")
     sub.set_defaults(func=cmd_capture)
 
     sub = commands.add_parser("status", help="show sources, counts and last runs")
@@ -457,7 +478,9 @@ def build_parser():
 
     sub = commands.add_parser("install", help="register the MCP server (and hooks) with a client")
     sub.add_argument("client", choices=["claude-code", "codex"])
-    sub.add_argument("--no-hooks", action="store_true")
+    sub.add_argument("--no-hooks", action="store_true", help="register the MCP server only")
+    sub.add_argument("--context", action="store_true",
+                     help="also inject knowledge into sessions (SessionStart and UserPromptSubmit hooks)")
     sub.add_argument("--dry-run", action="store_true")
     sub.set_defaults(func=cmd_install)
 

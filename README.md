@@ -18,7 +18,8 @@ through three surfaces:
 | Surface | What it does |
 |---|---|
 | **MCP server** | `search`, `get_document`, `recall`, `remember`, `update_fact`, `list_facts`, `list_sources`, `find_duplicates` |
-| **Agent hooks** (Claude Code, Codex) | inject relevant facts and passages into each prompt; capture every finished Claude Code session back into the index |
+| **Session capture** (Claude Code, Codex, OpenCode) | every finished agent session is saved into the index: session-end hooks plus a 15-minute capture timer |
+| **Context hooks** (optional) | inject relevant facts and passages into each prompt (`kos install <client> --context`) |
 | **`kos` CLI** | ingest, search, inspect, manage memory, report duplicates, back up |
 
 ## Design in one picture
@@ -28,7 +29,7 @@ through three surfaces:
  ───────                          ──────                                 ───────────────────────
  ChatGPT export  ─┐                                                      documents (source, uri, title, dates)
  Claude export   ─┤   scan ──► fingerprint unchanged? ──► skip               │ ordered provenance links
- Claude Code     ─┤     │                                                    ▼
+ Agent sessions  ─┤     │                                                    ▼
  Notion API      ─┼──►  load ──► scrub secrets ──► chunk ──► sha256 ──►  chunks  (content-addressed, embedded once)
  Google Drive    ─┤                                      │                   │ FTS5 index      │ float32[512] vector
  folders / globs ─┤                                      └─ new hash? ──► Ollama embed         ▼
@@ -106,8 +107,8 @@ cd knowledge-os
 $EDITOR ~/.config/knowledge-os/config.toml
 kos doctor                   # checks Ollama, database, every source, hooks
 kos ingest                   # first run embeds everything; later runs are deltas
-kos install claude-code      # MCP server + hooks
-kos install codex            # MCP server + hooks, then trust them with /hooks in Codex
+kos install claude-code      # MCP server + session capture   (add --context for prompt context)
+kos install codex            # same for Codex, then trust the hooks with /hooks in Codex
 ```
 
 The **[user guide](docs/USER_GUIDE.md)** walks through sources, agents, search,
@@ -161,6 +162,14 @@ date_field = "date"
 name = "claude-code"                    # session transcripts; also fed live by the hook
 type = "claude-code"
 # keep_missing = true                   # default for archives: keep pruned transcripts
+
+[[sources]]
+name = "codex"                          # ~/.codex/sessions rollouts
+type = "codex"
+
+[[sources]]
+name = "opencode"                       # read-only view of OpenCode's own database
+type = "opencode"
 ```
 
 | Source type | Reads | Fingerprint |
@@ -168,31 +177,43 @@ type = "claude-code"
 | `chatgpt-export` | `conversations*.json` (sharded or not), current branch of each message tree | `update_time` + `current_node` |
 | `claude-export` | conversations, project instructions and documents, account memory, design chats | `updated_at` + message count |
 | `claude-code` | `~/.claude/projects/*/*.jsonl`: prompts and text replies only | size + mtime |
+| `codex` | `~/.codex/sessions/**/rollout-*.jsonl`: prompts and replies, without injected context or sub-agent threads | size + mtime |
+| `opencode` | `~/.local/share/opencode/opencode.db` (read-only): top-level sessions, prompts and reply text | session update time |
 | `files` | folders and globs: Markdown, text, code, PDF, Office, HTML, notebooks | size + mtime |
 | `gdrive` | `rclone sync` into a local mirror, then like `files` | size + mtime |
 | `notion` | every page shared with the integration, via the page Markdown endpoint | `last_edited_time` |
 | `jsonl` | one record per line with an explicit field mapping | hash of the line |
 
-## Claude Code integration
+## Session capture and agent integration
 
-`kos install claude-code` registers the MCP server at user scope and merges three
-hooks into `~/.claude/settings.json` (after a timestamped backup, touching only
-its own entries):
+The hooks exist first of all to **save the conversation**. Agent sessions are
+archive sources: once captured they stay in the index even after the client
+prunes or deletes them.
+
+| Client | Captured by | Installed with |
+|---|---|---|
+| Claude Code | `SessionEnd` hook starts a detached `kos capture <transcript>` | `kos install claude-code` |
+| Codex | `SessionEnd` hook, same handler (Codex speaks the same hook protocol) | `kos install codex`, then trust it with `/hooks` |
+| OpenCode | the capture timer reads OpenCode's database (OpenCode often runs sandboxed, where a plugin could not reach the index) | `install.sh` |
+
+`kos-capture.timer` runs `kos capture` every 15 minutes: a targeted run that
+indexes only new and changed sessions, never deletes, and works alongside a
+long full ingest. It catches sessions whose hook never fired (a crash, a
+client without hooks).
+
+Context injection is **optional**. `kos install <client> --context` adds two
+more hooks; running `kos install <client>` without it removes them again:
 
 | Hook | Behaviour | Cost |
 |---|---|---|
 | `SessionStart` | tells the agent the knowledge base exists, lists active facts for the project | no embedding call |
 | `UserPromptSubmit` | embeds the prompt; injects facts and passages above a strict similarity threshold | ~0.3 s warm |
-| `SessionEnd` | starts a detached `kos capture` that indexes the finished transcript | returns immediately |
 
-## Codex integration
-
-`kos install codex` registers the MCP server with `codex mcp add` and writes the
-`SessionStart` and `UserPromptSubmit` hooks (the same handlers, Codex speaks
-the same hook protocol) into a marked block at the end of
-`~/.codex/config.toml`. The file must parse before and after the edit, only the
-marked block is ever rewritten, and a backup is kept. Codex runs new hooks only
-once you trust them with `/hooks`.
+Every install also registers the MCP server (`claude mcp add` / `codex mcp
+add`). Claude Code hooks are merged into `~/.claude/settings.json`; Codex
+hooks go into a marked block at the end of `~/.codex/config.toml`, which must
+parse before and after the edit. Both files are backed up first, and only
+Knowledge OS's own entries are ever touched.
 
 ## CLI
 
@@ -204,13 +225,15 @@ kos remember TEXT [--category C] [--scope PATH] [--candidate]
 kos recall QUERY | kos facts [list|confirm|retire|supersede|history] [ID] [TEXT]
 kos dream | kos duplicates [--near] | kos backup | kos reindex
 kos status | kos doctor | kos mcp [--transport streamable-http]
-kos install|uninstall claude-code|codex | kos hook EVENT | kos capture TRANSCRIPT
+kos install claude-code|codex [--context] | kos uninstall claude-code|codex
+kos capture [TRANSCRIPT|URI...] [--source S] | kos hook EVENT
 ```
 
 ## Operations
 
-- `deploy/systemd/kos-sync.timer` runs `ingest`, `dream` and `backup` every night
-  (`install.sh` enables it). Backups use SQLite's online backup API and rotate.
+- `deploy/systemd/kos-sync.timer` runs `ingest`, `dream` and `backup` every night;
+  `kos-capture.timer` saves new agent sessions every 15 minutes (`install.sh`
+  enables both). Backups use SQLite's online backup API and rotate.
 - `kos doctor` exits non-zero when something is broken, so it can gate scripts.
 - Changing the embedding model is detected (`kos doctor`, `kos ingest` refuse to
   mix vectors); `kos reindex` re-embeds everything.
@@ -226,8 +249,8 @@ kos install|uninstall claude-code|codex | kos hook EVENT | kos capture TRANSCRIP
   with MinHash clusters.
 - The HTTP MCP transport has no authentication and only binds to loopback;
   use stdio (the default) or an authenticating proxy.
-- Codex sessions are not captured yet (no adapter for Codex transcripts);
-  Codex gets the context hooks and the MCP server.
+- Compressed Codex archives (`~/.codex/archived_sessions/*.jsonl.zst`) are not
+  read; sessions are captured before Codex archives them.
 - Google Drive through rclone's shared client ID is heavily rate-limited;
   configure your own OAuth client ID for large drives. Mirroring is
   incremental, so an interrupted first sync resumes.
@@ -247,7 +270,7 @@ src/knowledge_os/
   scrub.py          secret scrubber
   embedding.py      Ollama adapter + deterministic test adapter
   sources/          one adapter per source type (scan + load)
-  mcp_server.py     MCP tools          hooks.py   Claude Code and Codex hooks
+  mcp_server.py     MCP tools          hooks.py   session capture and context hooks
   cli.py            the kos command    integrations.py   client registration
 tests/              offline test suite (synthetic fixtures, fake embedder)
 docs/               user guide, glossary and architecture decision records
