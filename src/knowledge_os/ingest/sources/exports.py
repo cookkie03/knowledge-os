@@ -63,11 +63,33 @@ def _check_size(name, size):
 
 
 # Concatenate the JSON lists of every matching member (conversation files).
+# Returns (items, problems): an entry that is not a JSON object becomes a
+# problem entry for the ingest to report, instead of crashing the whole scan.
 def _json_lists(path, pattern):
     items = []
+    problems = []
     for value in _json_members(path, pattern):
-        items.extend(value)
-    return items
+        if not isinstance(value, list):
+            raise ExportError(f"a conversations file in {path} does not hold a JSON list")
+        for number, item in enumerate(value, start=1):
+            if isinstance(item, dict):
+                items.append(item)
+            else:
+                problems.append({"problem": f"entry {number} of a conversations file is not a JSON object"})
+    return items, problems
+
+
+# The members matching `pattern` that are JSON objects, plus a problem entry
+# for every member that is not.
+def _json_objects(path, pattern):
+    objects = []
+    problems = []
+    for value in _json_members(path, pattern):
+        if isinstance(value, dict):
+            objects.append(value)
+        else:
+            problems.append({"problem": f"a file matching {pattern.pattern} is not a JSON object"})
+    return objects, problems
 
 
 # Stable fingerprint of a JSON-serializable value.
@@ -125,8 +147,8 @@ def chatgpt_messages(conversation):
 
 # Scan a ChatGPT export.
 def _chatgpt_scan(source, config):
-    refs = []
-    for conversation in _json_lists(source["path"], _CHATGPT_FILE):
+    conversations, refs = _json_lists(source["path"], _CHATGPT_FILE)
+    for conversation in conversations:
         conversation_id = conversation.get("conversation_id") or conversation.get("id")
         if not conversation_id:
             continue
@@ -230,8 +252,8 @@ def _render_memory(memory, project_names):
 
 # Scan a Claude export.
 def _claude_scan(source, config):
-    refs = []
-    for conversation in _json_lists(source["path"], _CLAUDE_FILE):
+    conversations, refs = _json_lists(source["path"], _CLAUDE_FILE)
+    for conversation in conversations:
         conversation_id = conversation.get("uuid")
         if not conversation_id:
             continue
@@ -242,7 +264,9 @@ def _claude_scan(source, config):
             "data": conversation,
         })
     project_names = {}
-    for project in _json_members(source["path"], _CLAUDE_PROJECT_FILE):
+    projects, problems = _json_objects(source["path"], _CLAUDE_PROJECT_FILE)
+    refs.extend(problems)
+    for project in projects:
         if not project.get("uuid"):
             continue
         project_names[project["uuid"]] = project.get("name") or project["uuid"]
@@ -254,7 +278,9 @@ def _claude_scan(source, config):
             "item": "project",
             "data": project,
         })
-    for chat in _json_members(source["path"], _CLAUDE_DESIGN_FILE):
+    chats, problems = _json_objects(source["path"], _CLAUDE_DESIGN_FILE)
+    refs.extend(problems)
+    for chat in chats:
         if chat.get("uuid"):
             refs.append({
                 "uri": f"claude-design:{chat['uuid']}",
@@ -262,7 +288,9 @@ def _claude_scan(source, config):
                 "item": "design",
                 "data": chat,
             })
-    for memory in _json_members(source["path"], _CLAUDE_MEMORY_FILE):
+    memories, problems = _json_objects(source["path"], _CLAUDE_MEMORY_FILE)
+    refs.extend(problems)
+    for memory in memories:
         account = memory.get("account_uuid") or "account"
         refs.append({
             "uri": f"claude-memory:{account}",

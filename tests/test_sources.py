@@ -8,7 +8,7 @@ import pytest
 from conftest import chatgpt_conversation, dump
 from knowledge_os.ingest.pipeline import split_problems
 from knowledge_os.ingest.sources import adapter_for, claude_code, codex, files, jsonl, notion, opencode
-from knowledge_os.ingest.sources.exports import chatgpt_adapter, chatgpt_messages, claude_adapter
+from knowledge_os.ingest.sources.exports import ExportError, chatgpt_adapter, chatgpt_messages, claude_adapter
 
 # ------------------------------------------------------------------ ChatGPT
 
@@ -378,3 +378,19 @@ def test_gdrive_scan_uses_remote_prefix(tmp_path):
     refs = gdrive.scan({"name": "d", "remote": "gdrive:", "mirror": str(mirror)}, {"data_dir": str(tmp_path)})
     assert [ref["uri"] for ref in refs] == ["gdrive:Notes/a.md"]
     assert gdrive.load({}, refs[0])["title"] == "A"
+
+
+def test_malformed_export_is_a_clear_error_or_a_reported_problem(tmp_path):
+    # D9: a non-list conversations file or a non-object entry crashed the whole
+    # source with an AttributeError.
+    folder = tmp_path / "export"
+    folder.mkdir()
+    dump(folder / "conversations.json", {"not": "a list"})
+    with pytest.raises(ExportError, match="JSON list"):
+        chatgpt_adapter.scan({"path": str(folder)}, {})
+    dump(folder / "conversations.json", ["garbage", chatgpt_conversation("c1", "Kettles", [("user", "hi")])])
+    refs, problems = split_problems(chatgpt_adapter.scan({"path": str(folder)}, {}))
+    assert [ref["uri"] for ref in refs] == ["chatgpt:c1"]
+    assert problems == [{"problem": "entry 1 of a conversations file is not a JSON object"}]
+    refs, problems = split_problems(claude_adapter.scan({"path": str(folder)}, {}))
+    assert refs == [] and len(problems) == 1
