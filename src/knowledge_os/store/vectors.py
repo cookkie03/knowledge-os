@@ -120,6 +120,22 @@ def load(db, data_dir, dimensions):
     cached = _CACHE.get(key)
     if cached is not None and cached["generation"] == current:
         return cached
+    # Another process may publish a newer snapshot and delete this one between
+    # refresh() and the reads below; refreshing again finds the new one.
+    try:
+        published, ids, vectors = _read_snapshot(db, data_dir, dimensions)
+    except FileNotFoundError:
+        published, ids, vectors = _read_snapshot(db, data_dir, dimensions)
+    snapshot_dir = _index_dir(data_dir) / f"gen-{published}"
+    if vectors.shape[0] != ids.shape[0] or (vectors.shape[0] and vectors.shape[1] != dimensions):
+        raise RuntimeError(f"vector snapshot {snapshot_dir} is inconsistent; delete {snapshot_dir.parent}")
+    entry = {"generation": published, "ids": ids, "vectors": vectors}
+    _CACHE[key] = entry
+    return entry
+
+
+# Refresh the snapshot and map its files. Returns (generation, ids, vectors).
+def _read_snapshot(db, data_dir, dimensions):
     published = refresh(db, data_dir, dimensions)
     snapshot_dir = _index_dir(data_dir) / f"gen-{published}"
     ids = np.load(snapshot_dir / "ids.npy")
@@ -128,11 +144,7 @@ def load(db, data_dir, dimensions):
         vectors = np.load(snapshot_dir / "vectors.npy")
     else:
         vectors = np.load(snapshot_dir / "vectors.npy", mmap_mode="r")
-    if vectors.shape[0] != ids.shape[0] or (vectors.shape[0] and vectors.shape[1] != dimensions):
-        raise RuntimeError(f"vector snapshot {snapshot_dir} is inconsistent; delete {snapshot_dir.parent}")
-    entry = {"generation": published, "ids": ids, "vectors": vectors}
-    _CACHE[key] = entry
-    return entry
+    return published, ids, vectors
 
 
 # Score all chunks against a normalized query vector and return the best

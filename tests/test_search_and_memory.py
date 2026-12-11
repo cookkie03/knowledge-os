@@ -198,3 +198,22 @@ def test_ollama_query_is_tried_once_and_cached(monkeypatch):
     monkeypatch.setattr(embedder, "_post", failing_post)
     with pytest.raises(EmbeddingError):
         embedder.embed_query("another question")
+
+
+def test_snapshot_replaced_by_another_process_is_reloaded(runtime, monkeypatch):
+    # D8: between refresh() and np.load another process may publish a newer
+    # snapshot and delete the one we were about to read.
+    doc = {"uri": "k", "title": "K", "kind": "note", "text": "kettles boil water quickly", "meta": {}}
+    index_document(runtime["db"], runtime["embedder"], runtime["config"], "notes", doc, "f")
+    real = vectors.refresh
+    calls = []
+
+    def vanished_first(db, data_dir, dimensions):
+        calls.append(1)
+        published = real(db, data_dir, dimensions)
+        return published + 1000 if len(calls) == 1 else published
+
+    monkeypatch.setattr(vectors, "refresh", vanished_first)
+    vectors._CACHE.clear()
+    index = vectors.load(runtime["db"], runtime["config"]["data_dir"], runtime["embedder"].dimensions)
+    assert index["ids"].shape[0] == 1 and len(calls) == 2
