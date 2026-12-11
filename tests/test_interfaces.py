@@ -396,3 +396,27 @@ def test_cli_search_default_k_follows_the_configuration(make_runtime, notes_dir,
     assert cli.main(["search", "tomatoes chain backup", "--keyword", "--json", "-k", "3"]) == 0
     assert len(json.loads(capsys.readouterr().out)["hits"]) == 3
     assert rt["config"]["search"]["default_k"] == 8
+
+
+def test_backups_in_the_same_second_do_not_overwrite_and_keep_zero_keeps_all(runtime, monkeypatch):
+    # D13: a second backup in the same second replaced the first, and
+    # --keep 0 fell back to the configured count instead of keeping everything.
+    import datetime as real_datetime
+    import types
+
+    class FrozenDatetime(real_datetime.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 1, 2, 3, 4, 5)
+
+    monkeypatch.setattr(maintenance, "datetime", types.SimpleNamespace(datetime=FrozenDatetime,
+                                                                       timedelta=real_datetime.timedelta))
+    paths = set()
+    for _ in range(3):
+        paths.add(maintenance.backup(runtime["db"], runtime["config"], keep=0))
+    assert len(paths) == 3
+    folder = next(iter(paths)).parent
+    names = sorted(path.name for path in folder.glob("kos-*.db"))
+    assert names == ["kos-20260102-030405.db", "kos-20260102-030406.db", "kos-20260102-030407.db"]
+    maintenance.backup(runtime["db"], runtime["config"], keep=2)
+    assert len(list(folder.glob("kos-*.db"))) == 2

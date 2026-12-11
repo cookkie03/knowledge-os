@@ -132,12 +132,18 @@ def _titles(entries):
 
 
 # Online backup with SQLite's backup API (consistent even while an ingest is
-# writing), then keep only the newest `keep` backups. Returns the new path.
+# writing), then keep only the newest `keep` backups (0 keeps them all).
+# Returns the new path. Names sort by time, so when a backup of the same second
+# exists the stamp moves to the next free second instead of overwriting it.
 def backup(db, config, keep=None):
-    keep = int(keep or config["backup"]["keep"])
+    keep = int(config["backup"]["keep"] if keep is None else keep)
     folder = Path(config["data_dir"]) / "backups"
     folder.mkdir(parents=True, exist_ok=True)
-    stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+    moment = datetime.datetime.now()
+    stamp = moment.strftime("%Y%m%d-%H%M%S")
+    while (folder / f"kos-{stamp}.db").exists():
+        moment = moment + datetime.timedelta(seconds=1)
+        stamp = moment.strftime("%Y%m%d-%H%M%S")
     target_path = folder / f"kos-{stamp}.db"
     partial_path = folder / f".kos-{stamp}.db.partial"
     target = sqlite3.connect(str(partial_path))

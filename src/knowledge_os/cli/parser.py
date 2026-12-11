@@ -89,7 +89,7 @@ def build_parser():
     sub.set_defaults(func=commands.cmd_duplicates)
 
     sub = subcommands.add_parser("backup", help="write a consistent copy of the database")
-    sub.add_argument("--keep", type=int, help="number of backups to keep")
+    sub.add_argument("--keep", type=int, help="number of backups to keep (0 keeps all; default: backup.keep)")
     sub.set_defaults(func=commands.cmd_backup)
 
     sub = subcommands.add_parser("reindex", help="re-embed everything after changing the embedding model")
