@@ -27,6 +27,14 @@ def _slices(values):
     return result
 
 
+# True when the stored document `(source, uri)` has indexed text (it exists
+# and is not an empty placeholder).
+def has_text(db, source, uri):
+    row = db.execute("SELECT 1 FROM document_chunks dc JOIN documents d ON d.id = dc.document_id "
+                     "WHERE d.source = ? AND d.uri = ? LIMIT 1", (source, uri)).fetchone()
+    return row is not None
+
+
 # Return the subset of chunk hashes that are already stored (and therefore
 # already embedded).
 def existing_chunk_hashes(db, hashes):

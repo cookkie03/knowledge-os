@@ -238,3 +238,24 @@ def test_corrupted_jsonl_line_does_not_delete_its_document(make_runtime, tmp_pat
     assert results["records"]["unreadable"] == 1
     assert any("line 4" in line for line in logs)
     assert any("deletions skipped" in line for line in logs)
+
+
+def test_corrupted_archive_original_keeps_the_indexed_copy(make_runtime, tmp_path):
+    # D2: a session transcript that becomes unreadable must not blank the good copy.
+    folder = tmp_path / "sessions"
+    folder.mkdir()
+    transcript = folder / "s1.jsonl"
+    lines = [
+        '{"type": "user", "message": {"content": "How do I rotate the backup logs?"}}',
+        '{"type": "assistant", "message": {"content": [{"type": "text", "text": "Use logrotate weekly."}]}}',
+    ]
+    transcript.write_text("\n".join(lines) + "\n")
+    rt = make_runtime(f'[[sources]]\nname = "cc"\ntype = "claude-code"\npaths = ["{folder}/*.jsonl"]\n')
+    results, _ = _run(rt)
+    assert results["cc"]["added"] == 1
+    transcript.write_text('{"type": "user", "mess')
+    results, logs = _run(rt)
+    assert results["cc"]["kept"] == 1 and results["cc"]["empty"] == 0
+    assert any("kept the indexed copy" in line for line in logs)
+    hits = rt["db"].execute("SELECT COUNT(*) FROM document_chunks").fetchone()[0]
+    assert hits > 0

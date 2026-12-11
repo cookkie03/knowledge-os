@@ -149,7 +149,7 @@ def ingest_source(db, embedder, config, source, log, force=False, allow_mass_del
     name = source["name"]
     adapter = adapter_for(source)
     stats = {"scanned": 0, "added": 0, "updated": 0, "unchanged": 0, "deleted": 0, "empty": 0,
-             "failed": 0, "unreadable": 0, "embedded_chunks": 0, "seconds": 0.0}
+             "failed": 0, "unreadable": 0, "kept": 0, "embedded_chunks": 0, "seconds": 0.0}
     started = time.monotonic()
     # Only full runs report in source_runs: a targeted capture runs alongside a
     # full ingest and would otherwise mark that still-running source as done.
@@ -201,6 +201,14 @@ def ingest_source(db, embedder, config, source, log, force=False, allow_mass_del
                 log(f"{name}: skipped {uri}: {error}")
                 continue
             if doc is None or not doc.get("text", "").strip():
+                # An archive keeps history whose original may be gone or
+                # damaged: never replace an indexed copy with nothing. The
+                # fingerprint is left as it was, so a repaired original is
+                # picked up again by a later run.
+                if previous is not None and keeps_missing(source) and documents.has_text(db, name, uri):
+                    stats["kept"] += 1
+                    log(f"{name}: {uri} now loads as empty; kept the indexed copy")
+                    continue
                 # Store an empty document so the item is not re-loaded on
                 # every run; it has no chunks and never appears in results.
                 doc = {"uri": uri, "title": (doc or {}).get("title", ""), "kind": (doc or {}).get("kind", "empty"),
