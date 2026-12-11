@@ -1,0 +1,191 @@
+"""Database file: schema, connection, transactions, change generation and embedding identity.
+
+One database file holds everything. The model:
+
+- a *document* is one item of one source (a conversation, a file, a Notion
+  page), identified by ``(source, uri)``;
+- a *chunk* is a piece of text identified by the SHA-256 of its normalized
+  content. Identical text from any number of documents is stored and embedded
+  once (issue #23);
+- *provenance* (``document_chunks``) links every document to its ordered
+  chunks, so no source of a piece of content is ever lost.
+
+Invariants:
+- every chunk row has a vector; a document is written in one transaction
+  together with the vectors of its new chunks, so an interrupted ingest never
+  leaves a half-indexed document behind;
+- all vectors share one embedding identity (model and dimensions) recorded in
+  ``meta``; mixing models would make similarity scores meaningless;
+- ``meta.generation`` increases on every committed change to chunks, which
+  lets the derived vector snapshot detect staleness cheaply.
+"""
+
+import sqlite3
+from pathlib import Path
+
+SCHEMA_VERSION = 1
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS meta (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS documents (
+    id INTEGER PRIMARY KEY,
+    source TEXT NOT NULL,
+    uri TEXT NOT NULL,
+    title TEXT NOT NULL DEFAULT '',
+    kind TEXT NOT NULL,
+    created_at TEXT,
+    updated_at TEXT,
+    fingerprint TEXT NOT NULL,
+    content_hash TEXT NOT NULL,
+    meta TEXT NOT NULL DEFAULT '{}',
+    ingested_at TEXT NOT NULL,
+    UNIQUE (source, uri)
+);
+CREATE INDEX IF NOT EXISTS documents_content ON documents (content_hash);
+CREATE TABLE IF NOT EXISTS chunks (
+    id INTEGER PRIMARY KEY,
+    hash TEXT NOT NULL UNIQUE,
+    text TEXT NOT NULL,
+    vector BLOB NOT NULL
+);
+CREATE TABLE IF NOT EXISTS document_chunks (
+    document_id INTEGER NOT NULL REFERENCES documents (id) ON DELETE CASCADE,
+    position INTEGER NOT NULL,
+    chunk_id INTEGER NOT NULL REFERENCES chunks (id),
+    PRIMARY KEY (document_id, position)
+);
+CREATE INDEX IF NOT EXISTS document_chunks_chunk ON document_chunks (chunk_id);
+CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fts USING fts5 (
+    text, content='chunks', content_rowid='id', tokenize='unicode61 remove_diacritics 2'
+);
+CREATE TRIGGER IF NOT EXISTS chunks_ai AFTER INSERT ON chunks BEGIN
+    INSERT INTO chunks_fts (rowid, text) VALUES (new.id, new.text);
+END;
+CREATE TRIGGER IF NOT EXISTS chunks_ad AFTER DELETE ON chunks BEGIN
+    INSERT INTO chunks_fts (chunks_fts, rowid, text) VALUES ('delete', old.id, old.text);
+END;
+CREATE TABLE IF NOT EXISTS facts (
+    id INTEGER PRIMARY KEY,
+    text TEXT NOT NULL,
+    hash TEXT NOT NULL,
+    category TEXT NOT NULL DEFAULT 'general',
+    scope TEXT NOT NULL DEFAULT 'global',
+    status TEXT NOT NULL CHECK (status IN ('candidate', 'active', 'superseded', 'retired')),
+    origin TEXT NOT NULL,
+    evidence INTEGER NOT NULL DEFAULT 1,
+    superseded_by INTEGER REFERENCES facts (id),
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    vector BLOB NOT NULL
+);
+CREATE INDEX IF NOT EXISTS facts_status ON facts (status);
+CREATE INDEX IF NOT EXISTS facts_hash ON facts (hash);
+CREATE TABLE IF NOT EXISTS fact_events (
+    id INTEGER PRIMARY KEY,
+    fact_id INTEGER NOT NULL REFERENCES facts (id),
+    event TEXT NOT NULL,
+    detail TEXT NOT NULL DEFAULT '',
+    at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS source_runs (
+    source TEXT PRIMARY KEY,
+    started_at TEXT NOT NULL,
+    finished_at TEXT,
+    status TEXT NOT NULL,
+    stats TEXT NOT NULL DEFAULT '{}',
+    error TEXT NOT NULL DEFAULT ''
+);
+"""
+
+
+class StoreError(RuntimeError):
+    """Raised when the database cannot be used safely as configured."""
+
+
+# Open (and create or migrate) the database. WAL mode lets the MCP server and
+# hooks read while an ingest writes; busy_timeout makes concurrent writers wait
+# instead of failing immediately. Autocommit mode is used so every write goes
+# through an explicit BEGIN IMMEDIATE ... COMMIT block (see run_in_transaction).
+def open_store(path):
+    path = Path(path).expanduser().resolve()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    db = sqlite3.connect(str(path), timeout=30, isolation_level=None, check_same_thread=False)
+    db.row_factory = sqlite3.Row
+    db.execute("PRAGMA journal_mode = WAL")
+    db.execute("PRAGMA synchronous = NORMAL")
+    db.execute("PRAGMA foreign_keys = ON")
+    db.execute("PRAGMA busy_timeout = 30000")
+    db.executescript(_SCHEMA)
+    version = get_meta(db, "schema_version")
+    if version is None:
+        run_in_transaction(db, set_meta, "schema_version", str(SCHEMA_VERSION))
+    elif int(version) > SCHEMA_VERSION:
+        raise StoreError(f"database schema {version} is newer than this program ({SCHEMA_VERSION})")
+    return db
+
+
+# Run work(db, *args) inside one write transaction. BEGIN IMMEDIATE takes the
+# write lock up front, so two writers serialize instead of deadlocking on lock
+# upgrade. Any exception rolls back everything the work did.
+def run_in_transaction(db, work, *args):
+    db.execute("BEGIN IMMEDIATE")
+    try:
+        result = work(db, *args)
+        db.execute("COMMIT")
+    except BaseException:
+        db.execute("ROLLBACK")
+        raise
+    return result
+
+
+# Read a meta value.
+def get_meta(db, key, default=None):
+    row = db.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
+    if row is None:
+        return default
+    return row["value"]
+
+
+# Write a meta value.
+def set_meta(db, key, value):
+    db.execute(
+        "INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+        (key, str(value)),
+    )
+
+
+# Increase the change counter. Must be called inside the transaction that made
+# the change, so readers never see new data with an old generation.
+def bump_generation(db):
+    current = int(get_meta(db, "generation", "0"))
+    set_meta(db, "generation", str(current + 1))
+
+
+# Return the change generation.
+def generation(db):
+    return int(get_meta(db, "generation", "0"))
+
+
+# Record the embedding identity on first use and refuse a different one later.
+# Changing the model requires `kos reindex`, which re-embeds every chunk and
+# fact and then calls set_embedding_identity explicitly.
+def check_embedding_identity(db, model, dimensions):
+    stored_model = get_meta(db, "embedding_model")
+    stored_dims = get_meta(db, "embedding_dimensions")
+    if stored_model is None:
+        set_embedding_identity(db, model, dimensions)
+        return
+    if stored_model != model or int(stored_dims) != int(dimensions):
+        raise StoreError(
+            f"index was built with {stored_model} ({stored_dims} dims) but the configuration says "
+            f"{model} ({dimensions} dims); run `kos reindex` to re-embed everything"
+        )
+
+
+# Store the embedding model identity.
+def set_embedding_identity(db, model, dimensions):
+    set_meta(db, "embedding_model", model)
+    set_meta(db, "embedding_dimensions", str(int(dimensions)))

@@ -27,10 +27,12 @@ import os
 import time
 from pathlib import Path
 
-from . import chunking, store, vector_index
+from . import chunking
 from .embedding import EmbeddingError
 from .scrub import scrub
 from .sources import adapter_for, keeps_missing
+from .store import documents, runs, vectors
+from .store.db import check_embedding_identity
 from .text import content_hash
 
 
@@ -86,19 +88,19 @@ def prepare_chunks(text, config):
 # Returns the number of newly embedded chunks.
 def index_document(db, embedder, config, source_name, doc, fingerprint):
     digest, chunks = prepare_chunks(doc["text"], config)
-    known = store.existing_chunk_hashes(db, [chunk["hash"] for chunk in chunks])
+    known = documents.existing_chunk_hashes(db, [chunk["hash"] for chunk in chunks])
     pending = {}
     for chunk in chunks:
         if chunk["hash"] not in known and chunk["hash"] not in pending:
             pending[chunk["hash"]] = chunk["text"]
-    vectors = {}
+    new_vectors = {}
     if pending:
         hashes = list(pending)
         matrix = embedder.embed_documents([pending[value] for value in hashes])
         for row, value in enumerate(hashes):
-            vectors[value] = matrix[row].tobytes()
-    store.write_document(db, source_name, doc, fingerprint, digest, chunks, vectors)
-    return len(vectors)
+            new_vectors[value] = matrix[row].tobytes()
+    documents.write_document(db, source_name, doc, fingerprint, digest, chunks, new_vectors)
+    return len(new_vectors)
 
 
 # Refuse to delete a large share of a source in one run. An unmounted drive,
@@ -132,7 +134,7 @@ def ingest_source(db, embedder, config, source, log, force=False, allow_mass_del
     # full ingest and would otherwise mark that still-running source as done.
     full_run = not targeted and only is None
     if full_run:
-        store.record_source_run(db, name, "running")
+        runs.record_source_run(db, name, "running")
     try:
         if hasattr(adapter, "prepare") and full_run:
             adapter.prepare(source, config, log)
@@ -148,7 +150,7 @@ def ingest_source(db, embedder, config, source, log, force=False, allow_mass_del
                     selected.append(ref)
             refs = selected
         stats["scanned"] = len(refs)
-        existing = store.document_fingerprints(db, name)
+        existing = documents.document_fingerprints(db, name)
         log(f"{name}: {len(refs)} items found, {len(existing)} already indexed")
 
         processed = 0
@@ -193,21 +195,21 @@ def ingest_source(db, embedder, config, source, log, force=False, allow_mass_del
                 if uri not in present:
                     gone.append(uri)
             check_mass_delete(name, len(existing), len(gone), config, allow_mass_delete)
-            stats["deleted"] = store.delete_documents(db, name, gone)
+            stats["deleted"] = documents.delete_documents(db, name, gone)
         if full_run:
             # Only full runs collect orphaned chunks (an updated document
             # leaves its old ones behind): a targeted run may race a full run
             # that is about to reuse them.
-            store.collect_garbage(db)
+            documents.collect_garbage(db)
         stats["seconds"] = round(time.monotonic() - started, 1)
         if full_run:
-            store.record_source_run(db, name, "ok", stats)
+            runs.record_source_run(db, name, "ok", stats)
         return stats
     except BaseException as error:
         stats["seconds"] = round(time.monotonic() - started, 1)
         reason = "interrupted" if isinstance(error, KeyboardInterrupt) else str(error)
         if full_run:
-            store.record_source_run(db, name, "failed", stats, reason)
+            runs.record_source_run(db, name, "failed", stats, reason)
         raise
 
 
@@ -216,7 +218,7 @@ def ingest_source(db, embedder, config, source, log, force=False, allow_mass_del
 # {source name: stats or {"error": message}}.
 def run(db, embedder, config, names=None, log=print, force=False, allow_mass_delete=False,
         targeted=False, only=None, limit=None):
-    store.check_embedding_identity(db, embedder.model, embedder.dimensions)
+    check_embedding_identity(db, embedder.model, embedder.dimensions)
     selected = []
     for source in config["sources"]:
         if names:
@@ -252,7 +254,7 @@ def run(db, embedder, config, names=None, log=print, force=False, allow_mass_del
             except Exception as error:
                 results[source["name"]] = {"error": str(error)}
                 log(f"{source['name']}: FAILED: {error}")
-        vector_index.refresh(db, config["data_dir"], embedder.dimensions)
+        vectors.refresh(db, config["data_dir"], embedder.dimensions)
     finally:
         lock.release()
     return results

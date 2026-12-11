@@ -8,7 +8,7 @@ import pytest
 
 from knowledge_os.config import load_config
 from knowledge_os.embedding import HashEmbedder
-from knowledge_os.store import open_store
+from knowledge_os.store.db import open_store
 
 
 def write_config(path, data_dir, sources_toml=""):

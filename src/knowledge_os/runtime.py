@@ -2,7 +2,7 @@
 
 from .config import database_path, load_config
 from .embedding import make_embedder
-from .store import open_store
+from .store.db import open_store
 
 
 # Load the configuration, open the database and build the embedder.

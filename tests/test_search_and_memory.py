@@ -1,8 +1,9 @@
 import pytest
 
-from knowledge_os import memory, store, vector_index
+from knowledge_os import memory
 from knowledge_os.ingest import index_document
 from knowledge_os.search import extract_identifiers, search
+from knowledge_os.store import runs, vectors
 
 
 def _add(rt, source, uri, text, kind="note", updated_at=None):
@@ -71,11 +72,11 @@ def test_context_and_per_document_cap(runtime):
 def test_snapshot_refreshes_after_changes(runtime):
     _add(runtime, "notes", "one", "alpha beta gamma")
     search(runtime["db"], runtime["embedder"], runtime["config"], "alpha")
-    first = vector_index.load(runtime["db"], runtime["config"]["data_dir"], 64)["generation"]
+    first = vectors.load(runtime["db"], runtime["config"]["data_dir"], 64)["generation"]
     _add(runtime, "notes", "two", "delta epsilon")
     hits = search(runtime["db"], runtime["embedder"], runtime["config"], "delta epsilon")
     assert hits[0]["sources"][0]["uri"] == "two"
-    assert vector_index.load(runtime["db"], runtime["config"]["data_dir"], 64)["generation"] > first
+    assert vectors.load(runtime["db"], runtime["config"]["data_dir"], 64)["generation"] > first
 
 
 def test_empty_index_and_empty_query(runtime):
@@ -163,7 +164,7 @@ def test_dream_promotes_and_reports_without_merging(runtime):
     pairs = [entry["facts"] for entry in report["review"]]
     assert [candidate["id"], active["id"]] in pairs, "a near match is reported, never merged"
     assert memory.list_facts(db, status="superseded") == []
-    assert store.totals(db)["live_facts"] == 5
+    assert runs.totals(db)["live_facts"] == 5
 
 
 def test_supersede_refuses_a_fact_that_is_no_longer_live(runtime):
@@ -172,7 +173,7 @@ def test_supersede_refuses_a_fact_that_is_no_longer_live(runtime):
     memory.retire(db, old["id"])
     with pytest.raises(memory.FactError):
         memory.supersede(db, emb, cfg, old["id"], "the build uses just")
-    assert store.totals(db)["live_facts"] == 0
+    assert runs.totals(db)["live_facts"] == 0
 
 
 def test_ollama_query_is_tried_once_and_cached(monkeypatch):

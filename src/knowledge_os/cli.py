@@ -6,12 +6,14 @@ import shutil
 import sys
 from pathlib import Path
 
-from . import __version__, hooks, ingest, integrations, maintenance, memory, store
+from . import __version__, hooks, ingest, integrations, maintenance, memory
 from .config import config_path, database_path, load_config
 from .embedding import EmbeddingError, make_embedder
 from .runtime import open_runtime
 from .search import search
 from .sources import SESSION_TYPES, adapter_for, notion
+from .store import documents, runs
+from .store.db import StoreError, get_meta, open_store
 from .text import now_iso, preview
 
 CONFIG_TEMPLATE = """\
@@ -101,14 +103,14 @@ def cmd_doctor(args):
         except EmbeddingError as error:
             checks.append(("FAIL", str(error)))
     try:
-        db = store.open_store(database_path(config))
-        model = store.get_meta(db, "embedding_model")
-        if model and (model != embedder.model or int(store.get_meta(db, "embedding_dimensions")) != embedder.dimensions):
+        db = open_store(database_path(config))
+        model = get_meta(db, "embedding_model")
+        if model and (model != embedder.model or int(get_meta(db, "embedding_dimensions")) != embedder.dimensions):
             checks.append(("FAIL", f"index built with {model}; run `kos reindex`"))
         else:
-            totals = store.totals(db)
+            totals = runs.totals(db)
             checks.append(("ok", f"database {database_path(config)}: {totals['documents']} documents, {totals['chunks']} chunks, {totals['live_facts']} facts"))
-        if store.get_meta(db, "reindex_in_progress"):
+        if get_meta(db, "reindex_in_progress"):
             checks.append(("FAIL", "an interrupted reindex was detected: run `kos reindex` again"))
         db.close()
     except Exception as error:
@@ -186,8 +188,8 @@ def cmd_capture(args, runtime):
 
 # Print database and source status.
 def cmd_status(args, runtime):
-    summary = store.source_summary(runtime["db"])
-    totals = store.totals(runtime["db"])
+    summary = runs.source_summary(runtime["db"])
+    totals = runs.totals(runtime["db"])
     if args.json:
         _print_json({"totals": totals, "sources": summary})
         return 0
@@ -237,7 +239,7 @@ def cmd_search(args, runtime):
 
 # Print one document by id.
 def cmd_show(args, runtime):
-    document = store.get_document(runtime["db"], args.document_id)
+    document = documents.get_document(runtime["db"], args.document_id)
     if document is None:
         print(f"document {args.document_id} does not exist", file=sys.stderr)
         return 1
@@ -515,7 +517,7 @@ def main(argv=None):
     except KeyboardInterrupt:
         print("interrupted", file=sys.stderr)
         return 130
-    except (ingest.IngestError, EmbeddingError, store.StoreError, memory.FactError,
+    except (ingest.IngestError, EmbeddingError, StoreError, memory.FactError,
             integrations.IntegrationError, ValueError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1

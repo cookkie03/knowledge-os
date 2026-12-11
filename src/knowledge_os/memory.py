@@ -22,7 +22,7 @@ the history of what was believed and when stays inspectable.
 import numpy as np
 
 from .scrub import scrub
-from .store import run_in_transaction
+from .store.db import run_in_transaction
 from .text import content_hash, now_iso
 
 LIVE_STATUSES = ("active", "candidate")

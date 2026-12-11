@@ -25,7 +25,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .store import generation
+from .db import generation
 
 # Per-process cache: data dir -> {"generation", "ids", "vectors"}.
 _CACHE = {}

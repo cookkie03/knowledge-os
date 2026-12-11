@@ -7,9 +7,11 @@ import tomllib
 
 import pytest
 
-from knowledge_os import cli, hooks, integrations, maintenance, memory, store
+from knowledge_os import cli, hooks, integrations, maintenance, memory
 from knowledge_os.ingest import index_document
 from knowledge_os.mcp_server import build_server
+from knowledge_os.store import runs
+from knowledge_os.store.db import check_embedding_identity, get_meta
 
 
 def _seed(rt):
@@ -231,13 +233,13 @@ def test_duplicates_backup_and_reindex(runtime):
         maintenance.backup(db, cfg, keep=2)
     backups = list((runtime["config"]["data_dir"] and __import__("pathlib").Path(cfg["data_dir"]) / "backups").glob("kos-*.db"))
     assert 1 <= len(backups) <= 2
-    store.check_embedding_identity(db, emb.model, emb.dimensions)
+    check_embedding_identity(db, emb.model, emb.dimensions)
     from knowledge_os.embedding import HashEmbedder
 
     result = maintenance.reindex(db, HashEmbedder(dimensions=32, model="hash-small"), cfg, log=lambda message: None)
-    assert result["chunks"] == store.totals(db)["chunks"]
-    assert store.get_meta(db, "embedding_model") == "hash-small"
-    assert store.get_meta(db, "embedding_dimensions") == "32"
+    assert result["chunks"] == runs.totals(db)["chunks"]
+    assert get_meta(db, "embedding_model") == "hash-small"
+    assert get_meta(db, "embedding_dimensions") == "32"
 
 
 def test_http_transport_refuses_non_loopback_hosts():

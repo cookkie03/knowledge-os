@@ -16,9 +16,10 @@ import threading
 from mcp.server.mcpserver import MCPServer
 from mcp.types import ToolAnnotations
 
-from . import __version__, maintenance, memory, store
+from . import __version__, maintenance, memory
 from .runtime import open_runtime
 from .search import search as run_search
+from .store import documents, runs
 
 INSTRUCTIONS = """\
 Knowledge OS is the user's personal, local knowledge base: past ChatGPT and Claude
@@ -89,7 +90,7 @@ def build_server(runtime=None):
     def get_document(document_id: int, offset: int = 0, max_chars: int = 20000) -> dict:
         """Read a document by id (from search results), in pages of `max_chars` characters."""
         with lock:
-            document = store.get_document(db, int(document_id))
+            document = documents.get_document(db, int(document_id))
             if document is None:
                 raise ValueError(f"document {document_id} does not exist")
             offset = max(0, int(offset))
@@ -155,7 +156,7 @@ def build_server(runtime=None):
     def list_sources() -> dict:
         """List the indexed sources with document and chunk counts and the last ingest run."""
         with lock:
-            return {"totals": store.totals(db), "sources": store.source_summary(db)}
+            return {"totals": runs.totals(db), "sources": runs.source_summary(db)}
 
     # Find tool: report duplicated content.
     @server.tool(annotations=READ_ONLY)

@@ -2,8 +2,9 @@ import os
 
 import pytest
 
-from knowledge_os import ingest, store
+from knowledge_os import ingest
 from knowledge_os.ingest import IngestError, IngestLock
+from knowledge_os.store import runs
 
 
 def _sources(notes_dir):
@@ -81,7 +82,7 @@ def test_mass_delete_guard_blocks_then_allows(make_runtime, notes_dir):
         path.unlink()
     results, _ = _run(rt)
     assert "would delete" in results["notes"]["error"]
-    assert store.totals(rt["db"])["documents"] == 6
+    assert runs.totals(rt["db"])["documents"] == 6
     results, _ = _run(rt, allow_mass_delete=True)
     assert results["notes"]["deleted"] == 6
 
@@ -131,7 +132,7 @@ path = "{tmp_path / 'nope'}"
     results, _ = _run(rt)
     assert results["notes"]["added"] == 3
     assert "error" in results["missing"]
-    summary = store.source_summary(rt["db"])
+    summary = runs.source_summary(rt["db"])
     assert summary["missing"]["last_run"]["status"] == "failed"
     assert summary["notes"]["last_run"]["status"] == "ok"
 
@@ -175,7 +176,7 @@ def test_targeted_run_proceeds_while_a_full_run_holds_the_lock(make_runtime, not
 
 def test_targeted_run_leaves_the_source_run_status_alone(make_runtime, notes_dir):
     rt = make_runtime(_sources(notes_dir))
-    store.record_source_run(rt["db"], "notes", "running")
+    runs.record_source_run(rt["db"], "notes", "running")
     before = dict(rt["db"].execute("SELECT * FROM source_runs WHERE source = 'notes'").fetchone())
     _run(rt, only=[str(notes_dir / "garden.md")])
     after = dict(rt["db"].execute("SELECT * FROM source_runs WHERE source = 'notes'").fetchone())

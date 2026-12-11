@@ -6,8 +6,9 @@ from pathlib import Path
 
 import numpy as np
 
-from . import store, vector_index
 from .ingest import IngestLock
+from .store import documents, vectors
+from .store.db import bump_generation, run_in_transaction, set_embedding_identity, set_meta
 from .text import content_hash
 
 
@@ -49,15 +50,15 @@ def duplicates(db, config, dimensions, near=False, threshold=0.95, limit=50):
     chunk_ids = []
     for row in shared:
         chunk_ids.append(row["chunk_id"])
-    origins = store.provenance(db, chunk_ids)
-    texts = store.chunk_texts(db, chunk_ids)
+    origins = documents.provenance(db, chunk_ids)
+    texts = documents.chunk_texts(db, chunk_ids)
     for row in shared:
-        documents = []
+        linked = []
         for entry in origins.get(row["chunk_id"], []):
-            documents.append({"document_id": entry["id"], "source": entry["source"], "title": entry["title"]})
+            linked.append({"document_id": entry["id"], "source": entry["source"], "title": entry["title"]})
         report["shared_chunks"].append({
             "chunk_id": row["chunk_id"],
-            "documents": documents,
+            "documents": linked,
             "text": texts.get(row["chunk_id"], "")[:300],
         })
 
@@ -75,14 +76,14 @@ _EMPTY_HASH = content_hash("")
 # by the block size; pairs inside the same document are ignored because
 # consecutive chunks of one text are naturally similar.
 def _near_pairs(db, config, dimensions, threshold, limit, block=256):
-    index = vector_index.load(db, config["data_dir"], dimensions)
+    index = vectors.load(db, config["data_dir"], dimensions)
     ids = index["ids"]
-    vectors = index["vectors"]
+    matrix = index["vectors"]
     count = ids.shape[0]
     candidates = []
     for start in range(0, count, block):
-        rows = np.asarray(vectors[start:start + block])
-        scores = rows @ np.asarray(vectors).T
+        rows = np.asarray(matrix[start:start + block])
+        scores = rows @ np.asarray(matrix).T
         for offset in range(rows.shape[0]):
             position = start + offset
             row_scores = scores[offset]
@@ -102,7 +103,7 @@ def _near_pairs(db, config, dimensions, threshold, limit, block=256):
     shortlist = candidates[: limit * 5]
     for _score, first, second in shortlist:
         chunk_ids.extend([first, second])
-    origins = store.provenance(db, chunk_ids)
+    origins = documents.provenance(db, chunk_ids)
     for score, first, second in shortlist:
         first_docs = set()
         for entry in origins.get(first, []):
@@ -170,7 +171,7 @@ def reindex(db, embedder, config, log=print):
 
 # Body of `reindex`, run under the ingest lock.
 def _reindex(db, embedder, log):
-    store.run_in_transaction(db, store.set_meta, "reindex_in_progress", "1")
+    run_in_transaction(db, set_meta, "reindex_in_progress", "1")
     batch = 64
     last_id = 0
     done = 0
@@ -188,7 +189,7 @@ def _reindex(db, embedder, log):
             for index, row in enumerate(rows):
                 db.execute("UPDATE chunks SET vector = ? WHERE id = ?", (matrix[index].tobytes(), row["id"]))
 
-        store.run_in_transaction(db, write)
+        run_in_transaction(db, write)
         last_id = rows[-1]["id"]
         done += len(rows)
         if done % 1024 < batch:
@@ -205,13 +206,13 @@ def _reindex(db, embedder, log):
             for index, row in enumerate(facts):
                 db.execute("UPDATE facts SET vector = ? WHERE id = ?", (matrix[index].tobytes(), row["id"]))
 
-        store.run_in_transaction(db, write_facts)
+        run_in_transaction(db, write_facts)
 
     # Finalize reindex and bump generation.
     def finish(db):
-        store.set_embedding_identity(db, embedder.model, embedder.dimensions)
+        set_embedding_identity(db, embedder.model, embedder.dimensions)
         db.execute("DELETE FROM meta WHERE key = 'reindex_in_progress'")
-        store.bump_generation(db)
+        bump_generation(db)
 
-    store.run_in_transaction(db, finish)
+    run_in_transaction(db, finish)
     return {"chunks": done, "facts": len(facts)}

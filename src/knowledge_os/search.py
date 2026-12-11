@@ -14,7 +14,7 @@ import re
 
 import numpy as np
 
-from . import store, vector_index
+from .store import documents, vectors
 
 # What counts as an identifier. Plain dictionary words never match: a token
 # must be a UUID, a hex string mixing letters and digits, a path or dotted
@@ -67,8 +67,8 @@ def _build_hits(db, ranked, k, max_per_document, context):
     chunk_ids = []
     for chunk_id, _score in ranked:
         chunk_ids.append(chunk_id)
-    texts = store.chunk_texts(db, chunk_ids)
-    origins = store.provenance(db, chunk_ids)
+    texts = documents.chunk_texts(db, chunk_ids)
+    origins = documents.provenance(db, chunk_ids)
     per_document = {}
     hits = []
     for chunk_id, score in ranked:
@@ -89,7 +89,7 @@ def _build_hits(db, ranked, k, max_per_document, context):
         if context > 0:
             before = []
             after = []
-            for neighbour in store.neighbours(db, primary["id"], primary["position"], context):
+            for neighbour in documents.neighbours(db, primary["id"], primary["position"], context):
                 if neighbour["position"] < primary["position"]:
                     before.append(neighbour["text"])
                 else:
@@ -117,13 +117,13 @@ def search(db, embedder, config, query, k=None, sources=None, kinds=None, since=
     query = (query or "").strip()
     if not query or k <= 0:
         return []
-    allowed = store.filtered_chunk_ids(db, sources=sources, kinds=kinds, since=since)
+    allowed = documents.filtered_chunk_ids(db, sources=sources, kinds=kinds, since=since)
     if allowed is not None and not allowed:
         return []
     candidates = k * 4 + 10
     if mode == "keyword":
         ranked = []
-        for row in store.keyword_search(db, query, candidates, allowed):
+        for row in documents.keyword_search(db, query, candidates, allowed):
             # BM25 ranks are negative (lower is better); expose a positive score.
             ranked.append((row["chunk_id"], -row["rank"]))
         return _build_hits(db, ranked, k, settings["max_per_document"], context)
@@ -131,9 +131,9 @@ def search(db, embedder, config, query, k=None, sources=None, kinds=None, since=
         raise ValueError("mode must be 'semantic' or 'keyword'")
 
     query_vector = embedder.embed_query(query)
-    index = vector_index.load(db, config["data_dir"], embedder.dimensions)
+    index = vectors.load(db, config["data_dir"], embedder.dimensions)
     scores = {}
-    for chunk_id, score in vector_index.nearest(index, query_vector, candidates, allowed):
+    for chunk_id, score in vectors.nearest(index, query_vector, candidates, allowed):
         scores[chunk_id] = score
 
     boost = float(settings["identifier_boost"])
@@ -141,7 +141,7 @@ def search(db, embedder, config, query, k=None, sources=None, kinds=None, since=
     if identifiers and boost > 0:
         boosted = set()
         for identifier in identifiers:
-            for chunk_id in store.phrase_matches(db, identifier):
+            for chunk_id in documents.phrase_matches(db, identifier):
                 if allowed is None or chunk_id in allowed:
                     boosted.add(chunk_id)
         missing = []
