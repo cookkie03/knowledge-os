@@ -20,6 +20,7 @@ appended to ``<data_dir>/hooks.log`` and the hook exits 0 with no output.
 """
 
 import json
+import os
 import subprocess
 import sys
 import time
@@ -27,7 +28,7 @@ import traceback
 from pathlib import Path
 
 from .. import memory
-from ..config import load_config
+from ..config import DEFAULTS, expand_path, load_config
 from ..ingest.sources import SESSION_TYPES
 from ..runtime import open_runtime
 from ..search import search
@@ -171,8 +172,16 @@ def run_hook(event, stdin=None):
         else:
             _log(config, f"unknown hook event {event!r}")
     except Exception:
-        if config is not None:
-            _log(config, f"hook {event} failed after {time.monotonic() - started:.1f}s:\n{traceback.format_exc()}")
+        message = f"hook {event} failed after {time.monotonic() - started:.1f}s:\n{traceback.format_exc()}"
+        if config is None:
+            # The configuration itself failed to load, so its data directory
+            # is unknown: log to the default one and say so on stderr, which
+            # the client shows in its hook output without blocking the agent.
+            fallback = expand_path(os.environ.get("KOS_DATA_DIR") or DEFAULTS["data_dir"])
+            _log({"data_dir": str(fallback)}, message)
+            sys.stderr.write(f"knowledge-os: hook {event} failed; see {fallback / 'hooks.log'}\n")
+        else:
+            _log(config, message)
     finally:
         if runtime is not None:
             runtime["db"].close()

@@ -369,3 +369,16 @@ def test_cli_capture_fails_when_a_session_source_fails(make_runtime, tmp_path, c
     make_runtime(f'[[sources]]\nname = "oc"\ntype = "opencode"\npath = "{tmp_path / "missing.db"}"\n')
     assert cli.main(["capture"]) == 1
     assert "oc: FAILED" in capsys.readouterr().err
+
+
+def test_hook_with_broken_config_still_logs(tmp_path, monkeypatch, capsys):
+    # D6: a malformed configuration made hooks fail with no trace anywhere.
+    config_file = tmp_path / "config.toml"
+    config_file.write_text("data_dir = [unclosed")
+    monkeypatch.setenv("KOS_CONFIG", str(config_file))
+    monkeypatch.setenv("KOS_DATA_DIR", str(tmp_path / "data"))
+    assert hooks.run_hook("prompt", io.StringIO('{"prompt": "a long enough prompt here"}')) == 0
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "hook prompt failed" in (tmp_path / "data" / "hooks.log").read_text()
+    assert "hook prompt failed" in captured.err
