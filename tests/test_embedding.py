@@ -23,9 +23,11 @@ def _fake_ollama(responses):
             requests.append((self.command, self.path, json.loads(body) if body else None))
             status, payload = responses.pop(0)
             data = payload if isinstance(payload, bytes) else json.dumps(payload).encode("utf-8")
+            declared = len(data) + 50 if status == "truncated" else len(data)
+            status = 200 if status == "truncated" else status
             self.send_response(status)
             self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Content-Length", str(declared))
             self.end_headers()
             self.wfile.write(data)
 
@@ -123,3 +125,24 @@ def test_make_embedder_providers():
     assert isinstance(make_embedder({"embedding": dict(base, provider="hash")}), HashEmbedder)
     with pytest.raises(EmbeddingError, match="unknown embedding provider"):
         make_embedder({"embedding": dict(base, provider="nope")})
+
+
+def test_non_object_reply_is_an_embedding_error():
+    # D10: a JSON reply that is not an object raised AttributeError.
+    url, _requests, stop = _fake_ollama([(200, [1, 2, 3])])
+    try:
+        with pytest.raises(EmbeddingError, match="unexpected"):
+            OllamaEmbedder(url, "m", 2).embed_query("x")
+    finally:
+        stop()
+
+
+def test_truncated_reply_is_retried():
+    # D10: a reply cut short (http.client.IncompleteRead) escaped the retry loop.
+    url, requests, stop = _fake_ollama([("truncated", {"embeddings": [[1.0, 0.0]]}),
+                                        (200, {"embeddings": [[1.0, 0.0]]})])
+    try:
+        assert OllamaEmbedder(url, "m", 2).embed_documents(["a"]).shape == (1, 2)
+    finally:
+        stop()
+    assert len(requests) == 2

@@ -14,6 +14,7 @@ is how Matryoshka-trained models such as qwen3-embedding are meant to be used.
 """
 
 import hashlib
+import http.client
 import json
 import time
 import urllib.error
@@ -74,6 +75,8 @@ class OllamaEmbedder:
             try:
                 with urllib.request.urlopen(request, timeout=timeout) as response:
                     data = json.load(response)
+                if not isinstance(data, dict):
+                    raise EmbeddingError("Ollama returned an unexpected reply (not a JSON object)")
                 vectors = data.get("embeddings")
                 if not isinstance(vectors, list) or len(vectors) != len(texts):
                     raise EmbeddingError("Ollama returned an unexpected number of embeddings")
@@ -83,7 +86,9 @@ class OllamaEmbedder:
                 last_error = EmbeddingError(f"Ollama HTTP {error.code}: {detail}")
                 if error.code < 500:
                     raise last_error from error
-            except (urllib.error.URLError, TimeoutError, ConnectionError, json.JSONDecodeError) as error:
+            except (urllib.error.URLError, http.client.HTTPException, TimeoutError, ConnectionError,
+                    json.JSONDecodeError) as error:
+                # HTTPException covers a reply cut short (IncompleteRead).
                 last_error = EmbeddingError(f"cannot reach Ollama at {self.url}: {error}")
             if attempt + 1 < attempts:
                 time.sleep(2 ** attempt)
