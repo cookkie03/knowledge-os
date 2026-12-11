@@ -62,6 +62,25 @@ def claude_settings_path():
     return Path(os.environ.get("CLAUDE_CONFIG_DIR") or "~/.claude").expanduser() / "settings.json"
 
 
+# Whether our session-end hook appears in Claude Code's settings.json: None
+# when the file does not exist, so `kos doctor` can skip the check.
+def claude_hooks_installed():
+    path = claude_settings_path()
+    if not path.exists():
+        return None
+    text = path.read_text(encoding="utf-8")
+    return " hook session-end" in text and "kos" in text
+
+
+# Whether our marked hooks block is in Codex's config.toml: None when the
+# file does not exist.
+def codex_hooks_installed():
+    path = codex_config_path()
+    if not path.exists():
+        return None
+    return CODEX_BEGIN in path.read_text(encoding="utf-8")
+
+
 # Check whether a hook entry belongs to us.
 def _is_our_hook(entry, kos):
     for hook in entry.get("hooks") or []:

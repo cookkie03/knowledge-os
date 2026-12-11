@@ -11,7 +11,7 @@ from .config import config_path, database_path, load_config
 from .embedding import EmbeddingError, make_embedder
 from .runtime import open_runtime
 from .search import search
-from .sources import SESSION_TYPES, adapter_for
+from .sources import SESSION_TYPES, adapter_for, notion
 from .text import now_iso, preview
 
 CONFIG_TEMPLATE = """\
@@ -120,14 +120,11 @@ def cmd_doctor(args):
         except Exception as error:
             status, detail = "FAIL", str(error)
         checks.append((status, f"source {source['name']} ({source['type']}): {detail}"))
-    settings = integrations.claude_settings_path()
-    if settings.exists():
-        text = settings.read_text(encoding="utf-8")
-        installed = " hook session-end" in text and "kos" in text
+    installed = integrations.claude_hooks_installed()
+    if installed is not None:
         checks.append(("ok" if installed else "warn", "Claude Code hooks " + ("installed" if installed else "not installed: run `kos install claude-code`")))
-    codex = integrations.codex_config_path()
-    if codex.exists():
-        installed = integrations.CODEX_BEGIN in codex.read_text(encoding="utf-8")
+    installed = integrations.codex_hooks_installed()
+    if installed is not None:
         checks.append(("ok" if installed else "warn", "Codex hooks " + ("installed" if installed else "not installed: run `kos install codex`")))
     for status, message in checks:
         if status == "FAIL":
@@ -147,7 +144,7 @@ def _check_source(source):
             return "FAIL", "rclone is not installed"
         return "ok", f"remote {source.get('remote')}"
     if kind == "notion":
-        token_file = Path(source.get("token_file") or "~/.config/notion/api_key").expanduser()
+        token_file = Path(source.get("token_file") or notion.DEFAULT_TOKEN_FILE).expanduser()
         if source.get("token_env") or token_file.exists():
             return "ok", "token available"
         return "FAIL", f"token file {token_file} missing"

@@ -8,6 +8,7 @@ import numpy as np
 
 from . import store, vector_index
 from .ingest import IngestLock
+from .text import content_hash
 
 
 # Report duplicated information across sources (issue #25, read-only).
@@ -67,7 +68,7 @@ def duplicates(db, config, dimensions, near=False, threshold=0.95, limit=50):
 
 # Content hash of the empty string: empty placeholder documents share it and
 # must not be reported as duplicates of each other.
-_EMPTY_HASH = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+_EMPTY_HASH = content_hash("")
 
 
 # Blocked all-pairs similarity over the vector snapshot. Memory stays bounded

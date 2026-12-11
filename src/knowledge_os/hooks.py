@@ -33,6 +33,9 @@ from .search import search
 from .sources import SESSION_TYPES
 from .text import now_iso, preview
 
+# Prompts shorter than this ("ok", "go on") carry too little meaning to search for.
+MIN_PROMPT_CHARS = 15
+
 
 # Append a line to the hooks log.
 def _log(config, message):
@@ -87,7 +90,7 @@ def prompt_context(runtime, payload):
     config = runtime["config"]
     settings = config["hooks"]
     prompt = (payload.get("prompt") or "").strip()
-    if not settings.get("prompt_context", True) or len(prompt) < 15 or prompt.startswith("/"):
+    if not settings.get("prompt_context", True) or len(prompt) < MIN_PROMPT_CHARS or prompt.startswith("/"):
         return ""
     db = runtime["db"]
     embedder = runtime["embedder"]

@@ -29,6 +29,10 @@ class DriveError(RuntimeError):
     """Raised when the rclone mirror cannot be updated."""
 
 
+# Folders never worth mirroring, whatever the source's own excludes say.
+_ALWAYS_EXCLUDED = [".git", "node_modules", ".trash", ".obsidian", ".venv", "__pycache__"]
+
+
 # Return the mirror directory path.
 def mirror_path(source, config):
     if source.get("mirror"):
@@ -66,9 +70,6 @@ def rclone_command(source, config):
     command.extend(["--filter", "- *"])
     command.extend(source.get("rclone_args") or [])
     return command
-
-
-_ALWAYS_EXCLUDED = [".git", "node_modules", ".trash", ".obsidian", ".venv", "__pycache__"]
 
 
 # Mirror a Google Drive remote.

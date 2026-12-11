@@ -27,6 +27,7 @@ import urllib.request
 from ..config import expand_path
 
 API = "https://api.notion.com/v1"
+DEFAULT_TOKEN_FILE = "~/.config/notion/api_key"
 VERSION = "2022-06-28"
 _MIN_INTERVAL = 0.34
 _last_request = [0.0]
@@ -41,7 +42,7 @@ def _token(source):
     env_name = source.get("token_env")
     if env_name and os.environ.get(env_name):
         return os.environ[env_name].strip()
-    path = expand_path(source.get("token_file") or "~/.config/notion/api_key")
+    path = expand_path(source.get("token_file") or DEFAULT_TOKEN_FILE)
     try:
         token = path.read_text(encoding="utf-8").strip()
     except OSError as error:
