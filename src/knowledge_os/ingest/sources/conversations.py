@@ -30,8 +30,9 @@ def render_conversation(title, messages):
 # Yield (line_number, line, value) for every non-blank line of a JSON Lines
 # file that parses as JSON. Lines are read one at a time so a large transcript
 # never sits in memory whole; invalid UTF-8 is replaced and unparsable lines
-# (such as a half-written last line) are skipped.
-def iter_json_lines(path):
+# (such as a half-written last line) are skipped. When `bad_lines` is a list,
+# the numbers of the skipped lines are appended to it.
+def iter_json_lines(path, bad_lines=None):
     with open(path, encoding="utf-8", errors="replace") as handle:
         for number, line in enumerate(handle, start=1):
             line = line.strip()
@@ -40,6 +41,8 @@ def iter_json_lines(path):
             try:
                 value = json.loads(line)
             except json.JSONDecodeError:
+                if bad_lines is not None:
+                    bad_lines.append(number)
                 continue
             yield number, line, value
 

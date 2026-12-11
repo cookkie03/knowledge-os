@@ -14,6 +14,12 @@ workspace) into *documents*. Every adapter module exposes:
 - optionally ``prepare(source, config, log)``: work to do before scanning,
   such as mirroring a remote drive.
 
+A scan may also return *problem* entries, ``{"problem": reason}`` plus the
+``uri`` when the item's identity is known, for items it found but could not
+read. The ingest logs and counts them, never deletes a document whose uri is
+in a problem, and deletes nothing at all in a run with a problem that has no
+uri, because any document might be the unreadable one.
+
 ``source`` is the source's table from the configuration; ``config`` is the
 whole configuration.
 """

@@ -23,13 +23,17 @@ from ...text import iso_from_epoch, preview
 from .conversations import iter_json_lines
 
 
-# Read JSONL records from a file.
+# Read JSONL records from a file. Returns (records, bad_lines): the numbers of
+# lines that are not a JSON object, which the scan reports as problems.
 def _records(source):
     records = []
-    for number, line, record in iter_json_lines(expand_path(source["path"])):
+    bad_lines = []
+    for number, line, record in iter_json_lines(expand_path(source["path"]), bad_lines):
         if isinstance(record, dict):
             records.append((number, line, record))
-    return records
+        else:
+            bad_lines.append(number)
+    return records, bad_lines
 
 
 # Convert a value to text.
@@ -56,12 +60,17 @@ def _date(value):
     return str(value)
 
 
-# Scan JSONL records.
+# Scan JSONL records. An unreadable line cannot be matched to its record, so
+# it is reported as a problem without a uri, and the ingest then deletes
+# nothing in that run rather than dropping the record it used to hold.
 def scan(source, config):
     id_field = source.get("id_field", "id")
+    records, bad_lines = _records(source)
     refs = []
+    for number in sorted(bad_lines):
+        refs.append({"problem": f"line {number} is not a JSON object"})
     seen = set()
-    for number, line, record in _records(source):
+    for number, line, record in records:
         identifier = record.get(id_field)
         uri = f"{source['name']}:{identifier if identifier not in (None, '') else 'line-' + str(number)}"
         if uri in seen:

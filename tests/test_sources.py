@@ -6,6 +6,7 @@ import zipfile
 import pytest
 
 from conftest import chatgpt_conversation, dump
+from knowledge_os.ingest.pipeline import split_problems
 from knowledge_os.ingest.sources import adapter_for, claude_code, codex, files, jsonl, notion, opencode
 from knowledge_os.ingest.sources.exports import chatgpt_adapter, chatgpt_messages, claude_adapter
 
@@ -170,8 +171,9 @@ def test_jsonl_field_mapping(tmp_path):
             handle.write((json.dumps(line) if isinstance(line, dict) else line) + "\n")
     source = {"name": "saved", "path": str(path), "title_fields": ["web_title"], "text_fields": ["text", "urls", "transcript"],
               "meta_fields": ["categoria"], "min_chars": 5}
-    refs = jsonl.scan(source, {})
+    refs, problems = split_problems(jsonl.scan(source, {}))
     assert [ref["uri"] for ref in refs] == ["saved:1", "saved:2"]
+    assert problems == [{"problem": "line 3 is not a JSON object"}]
     doc = jsonl.load(source, refs[0])
     assert doc["title"] == "Great article"
     assert doc["text"].startswith("Check this article\n\n## urls\n\nhttps://example.org/a")

@@ -103,6 +103,27 @@ def index_document(db, embedder, config, source_name, doc, fingerprint):
     return len(new_vectors)
 
 
+# Split a scan result into readable refs and problem entries (see the
+# contract in ingest/sources/__init__.py).
+def split_problems(scanned):
+    refs = []
+    problems = []
+    for entry in scanned:
+        if "problem" in entry:
+            problems.append(entry)
+        else:
+            refs.append(entry)
+    return refs, problems
+
+
+# True when an entry is one of the items a targeted run asked for, by uri or
+# by file path.
+def _is_wanted(entry, wanted):
+    if entry.get("uri") in wanted:
+        return True
+    return bool(entry.get("path")) and str(Path(entry["path"]).resolve()) in wanted
+
+
 # Refuse to delete a large share of a source in one run. An unmounted drive,
 # an expired token or a moved export folder looks exactly like "everything was
 # deleted"; dropping the index for that would be silent data loss.
@@ -128,7 +149,7 @@ def ingest_source(db, embedder, config, source, log, force=False, allow_mass_del
     name = source["name"]
     adapter = adapter_for(source)
     stats = {"scanned": 0, "added": 0, "updated": 0, "unchanged": 0, "deleted": 0, "empty": 0,
-             "failed": 0, "embedded_chunks": 0, "seconds": 0.0}
+             "failed": 0, "unreadable": 0, "embedded_chunks": 0, "seconds": 0.0}
     started = time.monotonic()
     # Only full runs report in source_runs: a targeted capture runs alongside a
     # full ingest and would otherwise mark that still-running source as done.
@@ -138,7 +159,7 @@ def ingest_source(db, embedder, config, source, log, force=False, allow_mass_del
     try:
         if hasattr(adapter, "prepare") and full_run:
             adapter.prepare(source, config, log)
-        refs = adapter.scan(source, config)
+        refs, problems = split_problems(adapter.scan(source, config))
         if only is not None:
             wanted = set()
             for item in only:
@@ -146,10 +167,18 @@ def ingest_source(db, embedder, config, source, log, force=False, allow_mass_del
                 wanted.add(str(Path(item).resolve()))
             selected = []
             for ref in refs:
-                if ref["uri"] in wanted or (ref.get("path") and str(Path(ref["path"]).resolve()) in wanted):
+                if _is_wanted(ref, wanted):
                     selected.append(ref)
             refs = selected
+            selected = []
+            for problem in problems:
+                if _is_wanted(problem, wanted):
+                    selected.append(problem)
+            problems = selected
         stats["scanned"] = len(refs)
+        stats["unreadable"] = len(problems)
+        for problem in problems:
+            log(f"{name}: cannot read {problem.get('uri') or 'an item'}: {problem['problem']}")
         existing = documents.document_fingerprints(db, name)
         log(f"{name}: {len(refs)} items found, {len(existing)} already indexed")
 
@@ -186,10 +215,16 @@ def ingest_source(db, embedder, config, source, log, force=False, allow_mass_del
             if processed % 25 == 0:
                 log(f"{name}: {processed} documents written ({stats['embedded_chunks']} chunks embedded)")
 
-        if full_run and limit is None and not keeps_missing(source):
+        unknown_problem = False
+        for problem in problems:
+            if not problem.get("uri"):
+                unknown_problem = True
+        if full_run and limit is None and not keeps_missing(source) and unknown_problem:
+            log(f"{name}: deletions skipped: the scan could not read every item")
+        elif full_run and limit is None and not keeps_missing(source):
             present = set()
-            for ref in refs:
-                present.add(ref["uri"])
+            for entry in refs + problems:
+                present.add(entry["uri"])
             gone = []
             for uri in existing:
                 if uri not in present:

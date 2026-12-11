@@ -212,3 +212,29 @@ def test_archive_policy_defaults_by_source_type():
     assert keeps_missing({"type": "chatgpt-export"})
     assert not keeps_missing({"type": "files"})
     assert not keeps_missing({"type": "claude-code", "keep_missing": False})
+
+
+# ------------------------------------------------- regression tests (Track B)
+
+
+def _jsonl_source(path):
+    return f'[[sources]]\nname = "records"\ntype = "jsonl"\npath = "{path}"\n'
+
+
+def test_corrupted_jsonl_line_does_not_delete_its_document(make_runtime, tmp_path):
+    # D1: a record whose line becomes unparsable must not vanish from the index.
+    path = tmp_path / "records.jsonl"
+    lines = []
+    for index in range(10):
+        lines.append(f'{{"id": "r{index}", "text": "record number {index} about topic {index}"}}')
+    path.write_text("\n".join(lines) + "\n")
+    rt = make_runtime(_jsonl_source(path))
+    results, _ = _run(rt)
+    assert results["records"]["added"] == 10
+    lines[3] = lines[3][:-5]
+    path.write_text("\n".join(lines) + "\n")
+    results, logs = _run(rt)
+    assert results["records"]["deleted"] == 0
+    assert results["records"]["unreadable"] == 1
+    assert any("line 4" in line for line in logs)
+    assert any("deletions skipped" in line for line in logs)
