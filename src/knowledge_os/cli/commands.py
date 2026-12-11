@@ -217,7 +217,7 @@ def cmd_reindex(args, runtime):
 
 # Start the MCP server.
 def cmd_mcp(args):
-    from .agents.mcp_server import serve
+    from ..agents.mcp_server import serve
 
     serve(transport=args.transport, host=args.host, port=args.port, path=args.path)
     return 0

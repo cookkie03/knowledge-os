@@ -436,3 +436,14 @@ def test_hook_logs_rotate_instead_of_growing_forever(make_runtime, tmp_path, mon
     hooks.session_end(rt["config"], {"transcript_path": str(tmp_path / "t.jsonl")})
     assert (data_dir / "capture.log.1").read_text() == big
     assert (data_dir / "capture.log").stat().st_size == 0
+
+
+def test_cli_mcp_command_starts_the_server(monkeypatch):
+    # `kos mcp` imports the server lazily; a wrong import path only showed up
+    # when the systemd unit started.
+    from knowledge_os.agents import mcp_server
+
+    started = []
+    monkeypatch.setattr(mcp_server, "serve", lambda **kwargs: started.append(kwargs))
+    assert cli.main(["mcp", "--transport", "streamable-http", "--port", "9999"]) == 0
+    assert started == [{"transport": "streamable-http", "host": "127.0.0.1", "port": 9999, "path": "/mcp"}]
