@@ -54,5 +54,9 @@ ingest lock, mirrors, backups and logs (default `~/.local/share/knowledge-os`).
 transcripts, chat exports). Its documents are kept when the original vanishes;
 mirror sources (folders, Drive, Notion) follow deletions.
 
+**Problem entry**: an item a scan found but could not read, reported as
+`{"problem": reason}` plus its `uri` when known. The ingest logs it, keeps
+its document, and deletes nothing in a run with a problem of unknown identity.
+
 **Mass-deletion guard**: the rule that refuses a run which would delete more than
 a configured share of a source's documents.

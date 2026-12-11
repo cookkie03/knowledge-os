@@ -39,9 +39,12 @@ outward.
 lock, then for each source: `prepare` (Drive mirror), `scan` refs, skip refs
 whose fingerprint is unchanged, `load` the rest, scrub secrets, chunk, embed only
 chunks whose hash is new, and write each document with its new vectors in one
-transaction. Mirror sources then delete vanished documents behind the
-mass-deletion guard, orphan chunks are collected, and the vector snapshot is
-refreshed.
+transaction. Items a scan found but could not read (an unparsable record, a
+file over `max_bytes`) come back as *problem entries*: they are logged and
+counted, their documents are kept, and a problem of unknown identity skips
+deletions for that run. Mirror sources then delete vanished documents behind
+the mass-deletion guard, orphan chunks are collected, and the vector snapshot
+is refreshed. An archive document is never replaced by an empty one.
 
 **Capture** (session-end hook, capture timer). The hook spawns a detached
 `python -m knowledge_os capture <transcript>`; the timer runs `kos capture`.
