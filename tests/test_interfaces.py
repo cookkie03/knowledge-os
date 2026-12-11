@@ -458,3 +458,12 @@ def test_hook_log_write_failure_is_reported_on_stderr(runtime, monkeypatch, caps
     hooks._log(runtime["config"], "something failed")
     assert "cannot write" in capsys.readouterr().err
 
+
+def test_install_reports_the_outcome_of_removing_the_old_registration(monkeypatch):
+    # The result of `claude mcp remove` was discarded, even when it failed for a real reason.
+    replies = [(1, "No MCP server found with name: knowledge-os"), (0, "Added")]
+    monkeypatch.setattr(integrations.shutil, "which", lambda name: "/usr/bin/" + name)
+    monkeypatch.setattr(integrations, "kos_executable", lambda: "/x/kos")
+    monkeypatch.setattr(integrations, "_run", lambda command: replies.pop(0))
+    result = integrations.register_mcp("claude-code")
+    assert result["removed"] == {"code": 1, "output": "No MCP server found with name: knowledge-os"}

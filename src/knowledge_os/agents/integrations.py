@@ -258,12 +258,15 @@ def register_mcp(client, install=True, dry_run=False):
     commands = [remove, add] if install else [remove]
     if dry_run:
         return {"client": client, "commands": commands}
-    _run(remove)
+    # Removing fails harmlessly when nothing was registered yet (a first
+    # install), so it never stops the install; its outcome is still returned
+    # so a real failure is visible in the command's output.
+    removed_code, removed_output = _run(remove)
     if install:
         code, output = _run(add)
         if code != 0:
             raise IntegrationError(f"{' '.join(add[:4])} failed: {output}")
-    return {"client": client, "commands": commands}
+    return {"client": client, "commands": commands, "removed": {"code": removed_code, "output": removed_output}}
 
 
 # Write the selected hooks into a client's configuration.
