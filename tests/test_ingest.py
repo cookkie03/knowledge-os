@@ -259,3 +259,23 @@ def test_corrupted_archive_original_keeps_the_indexed_copy(make_runtime, tmp_pat
     assert any("kept the indexed copy" in line for line in logs)
     hits = rt["db"].execute("SELECT COUNT(*) FROM document_chunks").fetchone()[0]
     assert hits > 0
+
+
+def test_chunk_collected_between_check_and_write_is_reembedded(runtime, monkeypatch):
+    # D3: a full run's garbage collection may delete a chunk right after a
+    # concurrent capture saw it as stored; the write must not fail for that.
+    from knowledge_os.store import documents
+
+    real = documents.existing_chunk_hashes
+    calls = []
+
+    def stale_first_answer(db, hashes):
+        calls.append(1)
+        if len(calls) == 1:
+            return set(hashes)
+        return real(db, hashes)
+
+    monkeypatch.setattr(documents, "existing_chunk_hashes", stale_first_answer)
+    doc = {"uri": "n1", "title": "N", "kind": "note", "text": "a fresh paragraph about kettles", "meta": {}}
+    embedded = pipeline.index_document(runtime["db"], runtime["embedder"], runtime["config"], "notes", doc, "f1")
+    assert embedded == 1 and len(calls) == 2

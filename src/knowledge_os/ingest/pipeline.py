@@ -30,7 +30,7 @@ from pathlib import Path
 from ..embedding import EmbeddingError
 from ..scrub import scrub
 from ..store import documents, runs, vectors
-from ..store.db import check_embedding_identity
+from ..store.db import MissingVectorError, check_embedding_identity
 from ..text import content_hash
 from . import chunking
 from .sources import adapter_for, keeps_missing
@@ -86,8 +86,21 @@ def prepare_chunks(text, config):
 
 # Embed the chunks that are not in the store yet and write the document.
 # Returns the number of newly embedded chunks.
+#
+# A targeted run (a capture) works next to a full run, whose garbage
+# collection can delete a chunk between our "already stored?" check and our
+# write. The write then refuses the document; checking again and embedding
+# what is now missing makes the second attempt succeed.
 def index_document(db, embedder, config, source_name, doc, fingerprint):
     digest, chunks = prepare_chunks(doc["text"], config)
+    try:
+        return _embed_and_write(db, embedder, source_name, doc, fingerprint, digest, chunks)
+    except MissingVectorError:
+        return _embed_and_write(db, embedder, source_name, doc, fingerprint, digest, chunks)
+
+
+# One attempt of index_document: embed the chunks not stored yet, then write.
+def _embed_and_write(db, embedder, source_name, doc, fingerprint, digest, chunks):
     known = documents.existing_chunk_hashes(db, [chunk["hash"] for chunk in chunks])
     pending = {}
     for chunk in chunks:

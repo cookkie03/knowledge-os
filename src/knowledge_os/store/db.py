@@ -105,6 +105,10 @@ class StoreError(RuntimeError):
     """Raised when the database cannot be used safely as configured."""
 
 
+class MissingVectorError(StoreError):
+    """Raised when a document write meets a chunk that is neither stored nor supplied with a vector."""
+
+
 # Open (and create or migrate) the database. WAL mode lets the MCP server and
 # hooks read while an ingest writes; busy_timeout makes concurrent writers wait
 # instead of failing immediately. Autocommit mode is used so every write goes

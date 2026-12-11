@@ -3,7 +3,7 @@
 import json
 
 from ..text import now_iso
-from .db import StoreError, bump_generation, run_in_transaction
+from .db import MissingVectorError, bump_generation, run_in_transaction
 
 
 # Map uri -> fingerprint for one source. The ingest compares these with the
@@ -89,7 +89,7 @@ def _write_document(db, source, doc, fingerprint, content_hash, chunks, vectors)
         if found is None:
             vector = vectors.get(chunk["hash"])
             if vector is None:
-                raise StoreError(f"no vector supplied for new chunk {chunk['hash'][:12]}")
+                raise MissingVectorError(f"no vector supplied for new chunk {chunk['hash'][:12]}")
             found = db.execute(
                 "INSERT INTO chunks (hash, text, vector) VALUES (?, ?, ?) RETURNING id",
                 (chunk["hash"], chunk["text"], vector),
