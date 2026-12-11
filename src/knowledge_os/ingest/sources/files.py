@@ -7,7 +7,7 @@ Configuration keys:
   supported formats);
 - ``exclude``: glob patterns matched against each path relative to its root
   (default excludes VCS, dependency and trash folders);
-- ``max_bytes``: files larger than this are skipped (default 20 MB).
+- ``max_bytes``: files larger than this are reported and not loaded (default 20 MB).
 
 Safety: symbolic links are never followed (a link could point anywhere on
 the disk), and every file must resolve inside the root it was found under.
@@ -70,7 +70,9 @@ def _settings(source):
     return allowed, exclude, max_bytes
 
 
-# Build a ref for a regular file, or None when it must be skipped.
+# Build a ref for a regular file, or None when it must be skipped. A file
+# larger than max_bytes becomes a problem entry, so the ingest reports it and
+# keeps any copy indexed while it was smaller.
 def _ref_for(path, root, allowed, exclude, max_bytes, uri_prefix):
     if path.suffix.lower() not in allowed:
         return None
@@ -84,11 +86,14 @@ def _ref_for(path, root, allowed, exclude, max_bytes, uri_prefix):
         info = path.lstat()
     except OSError:
         return None
-    if not path.is_file() or path.is_symlink() or info.st_size == 0 or info.st_size > max_bytes:
+    if not path.is_file() or path.is_symlink() or info.st_size == 0:
         return None
     if not is_inside(path, root):
         return None
     uri = uri_prefix + relative if uri_prefix else str(path)
+    if info.st_size > max_bytes:
+        return {"problem": f"too large ({info.st_size} bytes, max_bytes is {max_bytes})", "uri": uri,
+                "path": str(path)}
     return {
         "uri": uri,
         "fingerprint": f"{info.st_size}:{info.st_mtime_ns}",

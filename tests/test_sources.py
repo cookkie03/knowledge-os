@@ -363,7 +363,8 @@ def test_session_scans_default_size_cap_and_uri_prefix(tmp_path):
     for module, prefix in ((claude_code, "claude-code:"), (codex, "codex:")):
         refs = module.scan({"paths": [str(tmp_path / "*.jsonl")]}, {})
         assert [ref["uri"] for ref in refs] == [prefix + "abc"]
-        assert module.scan({"paths": [str(tmp_path / "*.jsonl")], "max_bytes": 5}, {}) == []
+        refs, problems = split_problems(module.scan({"paths": [str(tmp_path / "*.jsonl")], "max_bytes": 5}, {}))
+        assert refs == [] and [problem["uri"] for problem in problems] == [prefix + "abc"]
 
 
 def test_gdrive_scan_uses_remote_prefix(tmp_path):

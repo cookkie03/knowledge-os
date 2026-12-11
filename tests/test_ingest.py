@@ -279,3 +279,21 @@ def test_chunk_collected_between_check_and_write_is_reembedded(runtime, monkeypa
     doc = {"uri": "n1", "title": "N", "kind": "note", "text": "a fresh paragraph about kettles", "meta": {}}
     embedded = pipeline.index_document(runtime["db"], runtime["embedder"], runtime["config"], "notes", doc, "f1")
     assert embedded == 1 and len(calls) == 2
+
+
+def test_oversized_files_are_reported_and_their_copy_kept(make_runtime, tmp_path):
+    # D7: files above max_bytes were skipped silently, and a file that grew
+    # past the limit had its indexed copy deleted as if the file were gone.
+    folder = tmp_path / "docs"
+    folder.mkdir()
+    (folder / "small.md").write_text("# Small\n\nshort note about kettles\n")
+    (folder / "growing.md").write_text("# Growing\n\nstarts short\n")
+    rt = make_runtime(f'[[sources]]\nname = "docs"\ntype = "files"\npaths = ["{folder}"]\nmax_bytes = 200\n')
+    results, _ = _run(rt)
+    assert results["docs"]["added"] == 2
+    (folder / "growing.md").write_text("# Growing\n\n" + "much longer text " * 40)
+    (folder / "huge.md").write_text("x " * 500)
+    results, logs = _run(rt)
+    assert results["docs"]["deleted"] == 0
+    assert results["docs"]["unreadable"] == 2
+    assert sum(1 for line in logs if "too large" in line) == 2
