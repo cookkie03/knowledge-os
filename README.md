@@ -261,20 +261,22 @@ kos capture [TRANSCRIPT|URI...] [--source S] | kos hook EVENT
 
 ```text
 src/knowledge_os/
-  store.py          SQLite schema, transactions, provenance       (the core module)
-  ingest.py         scan -> scrub -> chunk -> embed -> write, guards and lock
+  cli/              the kos command (parser, commands, init and doctor)
+  agents/           MCP server, lifecycle hooks, client registration
+  ingest/           pipeline, chunking, file conversion
+    sources/        one adapter per source type (scan + load)
   search.py         dense retrieval, identifier boost, same-document context
-  vector_index.py   memory-mapped vector snapshot, atomic generations
   memory.py         facts lifecycle and nightly consolidation
-  chunking.py       structure-aware, non-overlapping chunker
-  scrub.py          secret scrubber
+  maintenance.py    duplicate reports, backups, re-indexing
+  store/            SQLite schema and queries, memory-mapped vector snapshot
   embedding.py      Ollama adapter + deterministic test adapter
-  sources/          one adapter per source type (scan + load)
-  mcp_server.py     MCP tools          hooks.py   session capture and context hooks
-  cli.py            the kos command    integrations.py   client registration
+  scrub.py          secret scrubber
 tests/              offline test suite (synthetic fixtures, fake embedder)
 docs/               user guide, glossary and architecture decision records
 ```
+
+[ARCHITECTURE.md](ARCHITECTURE.md) describes the module map, the dependency
+direction and the main flows.
 
 ## Development
 

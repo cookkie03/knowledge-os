@@ -40,6 +40,16 @@ full event history.
 candidates with enough independent evidence and report similar facts for
 review. Nothing is merged on similarity.
 
+**Session source**: a source holding agent sessions (Claude Code, Codex,
+OpenCode). `kos capture` refreshes these.
+
+**Capture**: a *targeted* ingest run over session sources, started by the
+session-end hook or the capture timer. It takes no lock, deletes nothing and
+collects no garbage, so it can run next to a full ingest.
+
+**Data directory**: the folder holding the database, the vector snapshot, the
+ingest lock, mirrors, backups and logs (default `~/.local/share/knowledge-os`).
+
 **Archive source**: a source whose originals disappear on purpose (pruned
 transcripts, chat exports). Its documents are kept when the original vanishes;
 mirror sources (folders, Drive, Notion) follow deletions.
