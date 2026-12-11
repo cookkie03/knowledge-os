@@ -16,6 +16,7 @@ import zipfile
 
 from ..config import expand_path
 from ..text import iso_from_epoch
+from .conversations import render_conversation
 
 MAX_MEMBER_BYTES = 512 * 1024 * 1024
 
@@ -67,22 +68,6 @@ def _json_lists(path, pattern):
     for value in _json_members(path, pattern):
         items.extend(value)
     return items
-
-
-# Render a conversation as Markdown: a title heading, then one paragraph
-# group per message prefixed with the speaker. Messages are separated by blank
-# lines, which the chunker uses as cut points.
-def render_conversation(title, messages):
-    parts = []
-    if title:
-        parts.append("# " + title)
-    for message in messages:
-        text = message["text"].strip()
-        if not text:
-            continue
-        speaker = "User" if message["role"] == "user" else "Assistant"
-        parts.append(f"**{speaker}:** {text}")
-    return "\n\n".join(parts)
 
 
 # Stable fingerprint of a JSON-serializable value.

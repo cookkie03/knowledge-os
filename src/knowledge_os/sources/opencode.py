@@ -19,8 +19,8 @@ import os
 import sqlite3
 
 from ..config import expand_path
-from ..text import iso_from_epoch, preview
-from .exports import render_conversation
+from ..text import iso_from_epoch
+from .conversations import transcript_document
 
 DEFAULT_PATH = "~/.local/share/opencode/opencode.db"
 
@@ -99,13 +99,6 @@ def load(source, ref):
     if len(messages) < int(source.get("min_messages", 2)):
         return None
     project = os.path.basename(directory) if directory else "opencode"
-    title = f"{project}: {preview(stored_title or messages[0]['text'], 70)}"
-    return {
-        "uri": ref["uri"],
-        "title": title,
-        "kind": "transcript",
-        "text": render_conversation(title, messages),
-        "created_at": iso_from_epoch(created / 1000),
-        "updated_at": iso_from_epoch(updated / 1000),
-        "meta": {"cwd": directory, "messages": len(messages), "client": "opencode"},
-    }
+    return transcript_document(ref["uri"], project, stored_title or messages[0]["text"], messages,
+                               iso_from_epoch(created / 1000), iso_from_epoch(updated / 1000),
+                               {"cwd": directory, "messages": len(messages), "client": "opencode"})

@@ -12,13 +12,10 @@ Configuration keys:
   (default 2).
 """
 
-import json
 import os
 from pathlib import Path
 
-from ..text import iso_from_epoch, preview
-from .exports import render_conversation
-from .files import scan_paths
+from .conversations import iter_json_lines, scan_transcripts, session_updated_at, transcript_document
 
 DEFAULT_PATHS = ["~/.claude/projects/*/*.jsonl"]
 _SYSTEM_PREFIXES = ("<command-", "<local-command", "<system-reminder", "Caveat:", "<bash-", "<task-notification")
@@ -51,38 +48,23 @@ def parse_transcript(path):
     first = None
     last = None
     cwd = None
-    with open(path, encoding="utf-8", errors="replace") as handle:
-        for line in handle:
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                entry = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            if not isinstance(entry, dict) or entry.get("type") not in ("user", "assistant"):
-                continue
-            stamp = entry.get("timestamp")
-            if stamp:
-                first = first or stamp
-                last = stamp
-            cwd = cwd or entry.get("cwd")
-            text = _text(entry)
-            if text:
-                messages.append({"role": entry["type"], "text": text})
+    for _number, _line, entry in iter_json_lines(path):
+        if not isinstance(entry, dict) or entry.get("type") not in ("user", "assistant"):
+            continue
+        stamp = entry.get("timestamp")
+        if stamp:
+            first = first or stamp
+            last = stamp
+        cwd = cwd or entry.get("cwd")
+        text = _text(entry)
+        if text:
+            messages.append({"role": entry["type"], "text": text})
     return messages, first, last, cwd
 
 
 # Scan Claude Code transcript files.
 def scan(source, config):
-    patterns = source.get("paths") or DEFAULT_PATHS
-    settings = dict(source)
-    settings["extensions"] = [".jsonl"]
-    settings.setdefault("max_bytes", 200 * 1024 * 1024)
-    refs = scan_paths(patterns, settings)
-    for ref in refs:
-        ref["uri"] = "claude-code:" + Path(ref["path"]).stem
-    return refs
+    return scan_transcripts(source, DEFAULT_PATHS, "claude-code:")
 
 
 # Load one Claude Code transcript.
@@ -91,13 +73,5 @@ def load(source, ref):
     if len(messages) < int(source.get("min_messages", 2)):
         return None
     project = os.path.basename(cwd) if cwd else Path(ref["path"]).parent.name
-    title = f"{project}: {preview(messages[0]['text'], 70)}"
-    return {
-        "uri": ref["uri"],
-        "title": title,
-        "kind": "transcript",
-        "text": render_conversation(title, messages),
-        "created_at": first,
-        "updated_at": last or iso_from_epoch(ref["mtime"]),
-        "meta": {"cwd": cwd, "messages": len(messages)},
-    }
+    return transcript_document(ref["uri"], project, messages[0]["text"], messages, first,
+                               session_updated_at(last, ref), {"cwd": cwd, "messages": len(messages)})

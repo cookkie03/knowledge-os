@@ -15,13 +15,9 @@ Configuration keys:
   (default 2).
 """
 
-import json
 import os
-from pathlib import Path
 
-from ..text import iso_from_epoch, preview
-from .exports import render_conversation
-from .files import scan_paths
+from .conversations import iter_json_lines, scan_transcripts, session_updated_at, transcript_document
 
 DEFAULT_PATHS = ["~/.codex/sessions/**/rollout-*.jsonl"]
 _INJECTED_PREFIXES = ("<", "# AGENTS.md instructions")
@@ -54,47 +50,32 @@ def parse_rollout(path):
     first = None
     last = None
     cwd = None
-    with open(path, encoding="utf-8", errors="replace") as handle:
-        for line in handle:
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                entry = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            if not isinstance(entry, dict):
-                continue
-            payload = entry.get("payload") or {}
-            if entry.get("type") == "session_meta":
-                if _is_subagent(payload):
-                    return None, None, None, None
-                cwd = cwd or payload.get("cwd")
-                continue
-            if entry.get("type") != "response_item" or payload.get("type") != "message":
-                continue
-            if payload.get("role") not in ("user", "assistant"):
-                continue
-            stamp = entry.get("timestamp")
-            if stamp:
-                first = first or stamp
-                last = stamp
-            text = _text(payload)
-            if text:
-                messages.append({"role": payload["role"], "text": text})
+    for _number, _line, entry in iter_json_lines(path):
+        if not isinstance(entry, dict):
+            continue
+        payload = entry.get("payload") or {}
+        if entry.get("type") == "session_meta":
+            if _is_subagent(payload):
+                return None, None, None, None
+            cwd = cwd or payload.get("cwd")
+            continue
+        if entry.get("type") != "response_item" or payload.get("type") != "message":
+            continue
+        if payload.get("role") not in ("user", "assistant"):
+            continue
+        stamp = entry.get("timestamp")
+        if stamp:
+            first = first or stamp
+            last = stamp
+        text = _text(payload)
+        if text:
+            messages.append({"role": payload["role"], "text": text})
     return messages, first, last, cwd
 
 
 # Scan Codex rollout files.
 def scan(source, config):
-    patterns = source.get("paths") or DEFAULT_PATHS
-    settings = dict(source)
-    settings["extensions"] = [".jsonl"]
-    settings.setdefault("max_bytes", 200 * 1024 * 1024)
-    refs = scan_paths(patterns, settings)
-    for ref in refs:
-        ref["uri"] = "codex:" + Path(ref["path"]).stem
-    return refs
+    return scan_transcripts(source, DEFAULT_PATHS, "codex:")
 
 
 # Load one Codex thread.
@@ -103,13 +84,6 @@ def load(source, ref):
     if messages is None or len(messages) < int(source.get("min_messages", 2)):
         return None
     project = os.path.basename(cwd) if cwd else "codex"
-    title = f"{project}: {preview(messages[0]['text'], 70)}"
-    return {
-        "uri": ref["uri"],
-        "title": title,
-        "kind": "transcript",
-        "text": render_conversation(title, messages),
-        "created_at": first,
-        "updated_at": last or iso_from_epoch(ref["mtime"]),
-        "meta": {"cwd": cwd, "messages": len(messages), "client": "codex"},
-    }
+    return transcript_document(ref["uri"], project, messages[0]["text"], messages, first,
+                               session_updated_at(last, ref),
+                               {"cwd": cwd, "messages": len(messages), "client": "codex"})

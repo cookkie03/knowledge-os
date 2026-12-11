@@ -20,23 +20,15 @@ import json
 
 from ..config import expand_path
 from ..text import iso_from_epoch, preview
+from .conversations import iter_json_lines
 
 
 # Read JSONL records from a file.
 def _records(source):
-    path = expand_path(source["path"])
     records = []
-    with open(path, encoding="utf-8", errors="replace") as handle:
-        for number, line in enumerate(handle, start=1):
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                record = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            if isinstance(record, dict):
-                records.append((number, line, record))
+    for number, line, record in iter_json_lines(expand_path(source["path"])):
+        if isinstance(record, dict):
+            records.append((number, line, record))
     return records
 
 
