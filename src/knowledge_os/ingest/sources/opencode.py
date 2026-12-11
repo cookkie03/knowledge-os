@@ -18,8 +18,8 @@ import json
 import os
 import sqlite3
 
-from ..config import expand_path
-from ..text import iso_from_epoch
+from ...config import expand_path
+from ...text import iso_from_epoch
 from .conversations import transcript_document
 
 DEFAULT_PATH = "~/.local/share/opencode/opencode.db"

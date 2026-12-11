@@ -14,8 +14,8 @@ import json
 import re
 import zipfile
 
-from ..config import expand_path
-from ..text import iso_from_epoch
+from ...config import expand_path
+from ...text import iso_from_epoch
 from .conversations import render_conversation
 
 MAX_MEMBER_BYTES = 512 * 1024 * 1024

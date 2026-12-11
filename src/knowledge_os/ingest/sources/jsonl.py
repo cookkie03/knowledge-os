@@ -18,8 +18,8 @@ exactly that record.
 import hashlib
 import json
 
-from ..config import expand_path
-from ..text import iso_from_epoch, preview
+from ...config import expand_path
+from ...text import iso_from_epoch, preview
 from .conversations import iter_json_lines
 
 

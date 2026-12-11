@@ -6,8 +6,8 @@ import zipfile
 import pytest
 
 from conftest import chatgpt_conversation, dump
-from knowledge_os.sources import adapter_for, claude_code, codex, files, jsonl, notion, opencode
-from knowledge_os.sources.exports import chatgpt_adapter, chatgpt_messages, claude_adapter
+from knowledge_os.ingest.sources import adapter_for, claude_code, codex, files, jsonl, notion, opencode
+from knowledge_os.ingest.sources.exports import chatgpt_adapter, chatgpt_messages, claude_adapter
 
 # ------------------------------------------------------------------ ChatGPT
 
@@ -333,14 +333,14 @@ def test_notion_missing_token_is_clear_error(tmp_path):
 
 
 def test_unknown_source_type():
-    from knowledge_os.sources import SourceError
+    from knowledge_os.ingest.sources import SourceError
 
     with pytest.raises(SourceError):
         adapter_for({"name": "x", "type": "nope"})
 
 
 def test_gdrive_command_uses_ordered_filters(tmp_path):
-    from knowledge_os.sources import gdrive
+    from knowledge_os.ingest.sources import gdrive
 
     source = {"name": "drive", "remote": "gdrive:", "exclude": ["Archive", "*.tmp"], "extensions": ["md", "pdf"]}
     command = gdrive.rclone_command(source, {"data_dir": str(tmp_path)})
@@ -365,7 +365,7 @@ def test_session_scans_default_size_cap_and_uri_prefix(tmp_path):
 
 
 def test_gdrive_scan_uses_remote_prefix(tmp_path):
-    from knowledge_os.sources import gdrive
+    from knowledge_os.ingest.sources import gdrive
 
     mirror = tmp_path / "mirror"
     (mirror / "Notes").mkdir(parents=True)

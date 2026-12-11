@@ -6,7 +6,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .ingest import IngestLock
+from .ingest.pipeline import IngestLock
 from .store import documents, vectors
 from .store.db import bump_generation, run_in_transaction, set_embedding_identity, set_meta
 from .text import content_hash

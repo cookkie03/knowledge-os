@@ -20,8 +20,8 @@ import shutil
 import subprocess
 from pathlib import Path
 
+from ...config import expand_path
 from .. import convert
-from ..config import expand_path
 from . import files
 
 

@@ -2,8 +2,8 @@ import os
 
 import pytest
 
-from knowledge_os import ingest
-from knowledge_os.ingest import IngestError, IngestLock
+from knowledge_os.ingest import pipeline
+from knowledge_os.ingest.pipeline import IngestError, IngestLock
 from knowledge_os.store import runs
 
 
@@ -35,7 +35,7 @@ class CountingEmbedder:
 
 def _run(rt, embedder=None, **kwargs):
     logs = []
-    results = ingest.run(rt["db"], embedder or rt["embedder"], rt["config"], log=logs.append, **kwargs)
+    results = pipeline.run(rt["db"], embedder or rt["embedder"], rt["config"], log=logs.append, **kwargs)
     return results, logs
 
 
@@ -206,7 +206,7 @@ def test_archive_sources_keep_documents_whose_originals_vanished(make_runtime, n
 
 
 def test_archive_policy_defaults_by_source_type():
-    from knowledge_os.sources import keeps_missing
+    from knowledge_os.ingest.sources import keeps_missing
 
     assert keeps_missing({"type": "claude-code"})
     assert keeps_missing({"type": "chatgpt-export"})

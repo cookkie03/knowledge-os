@@ -27,13 +27,13 @@ import os
 import time
 from pathlib import Path
 
+from ..embedding import EmbeddingError
+from ..scrub import scrub
+from ..store import documents, runs, vectors
+from ..store.db import check_embedding_identity
+from ..text import content_hash
 from . import chunking
-from .embedding import EmbeddingError
-from .scrub import scrub
 from .sources import adapter_for, keeps_missing
-from .store import documents, runs, vectors
-from .store.db import check_embedding_identity
-from .text import content_hash
 
 
 class IngestError(RuntimeError):

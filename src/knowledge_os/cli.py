@@ -6,12 +6,13 @@ import shutil
 import sys
 from pathlib import Path
 
-from . import __version__, hooks, ingest, integrations, maintenance, memory
+from . import __version__, hooks, integrations, maintenance, memory
 from .config import config_path, database_path, load_config
 from .embedding import EmbeddingError, make_embedder
+from .ingest import pipeline
+from .ingest.sources import SESSION_TYPES, adapter_for, notion
 from .runtime import open_runtime
 from .search import search
-from .sources import SESSION_TYPES, adapter_for, notion
 from .store import documents, runs
 from .store.db import StoreError, get_meta, open_store
 from .text import now_iso, preview
@@ -155,7 +156,7 @@ def _check_source(source):
 
 # Run an ingest pass over the configured sources.
 def cmd_ingest(args, runtime):
-    results = ingest.run(
+    results = pipeline.run(
         runtime["db"], runtime["embedder"], runtime["config"], names=args.sources or None, log=_log,
         force=args.force, allow_mass_delete=args.allow_mass_delete, limit=args.limit,
     )
@@ -180,7 +181,7 @@ def cmd_capture(args, runtime):
     if not names:
         _log("capture: no session sources configured")
         return 0
-    results = ingest.run(runtime["db"], runtime["embedder"], config, names=names, log=_log,
+    results = pipeline.run(runtime["db"], runtime["embedder"], config, names=names, log=_log,
                          targeted=True, only=args.items or None)
     _log(f"capture {' '.join(args.items) or 'all sessions'}: {results}")
     return 0
@@ -517,7 +518,7 @@ def main(argv=None):
     except KeyboardInterrupt:
         print("interrupted", file=sys.stderr)
         return 130
-    except (ingest.IngestError, EmbeddingError, StoreError, memory.FactError,
+    except (pipeline.IngestError, EmbeddingError, StoreError, memory.FactError,
             integrations.IntegrationError, ValueError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1

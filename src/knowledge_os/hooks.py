@@ -28,9 +28,9 @@ from pathlib import Path
 
 from . import memory
 from .config import load_config
+from .ingest.sources import SESSION_TYPES
 from .runtime import open_runtime
 from .search import search
-from .sources import SESSION_TYPES
 from .text import now_iso, preview
 
 # Prompts shorter than this ("ok", "go on") carry too little meaning to search for.

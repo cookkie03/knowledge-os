@@ -3,7 +3,7 @@
 import json
 from pathlib import Path
 
-from ..text import iso_from_epoch, preview
+from ...text import iso_from_epoch, preview
 from .files import scan_paths
 
 # Session transcripts are append-only logs that can grow large; files above

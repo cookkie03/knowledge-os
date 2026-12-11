@@ -1,6 +1,6 @@
 import pytest
 
-from knowledge_os.chunking import chunk_text, split_blocks
+from knowledge_os.ingest.chunking import chunk_text, split_blocks
 
 
 def test_split_blocks_keeps_fenced_code_together():

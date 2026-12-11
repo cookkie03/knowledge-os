@@ -1,6 +1,6 @@
 import pytest
 
-from knowledge_os.ingest import index_document, prepare_chunks
+from knowledge_os.ingest.pipeline import index_document, prepare_chunks
 from knowledge_os.store import documents, runs
 from knowledge_os.store.db import StoreError, check_embedding_identity, generation, open_store, set_meta
 

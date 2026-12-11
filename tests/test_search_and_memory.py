@@ -1,7 +1,7 @@
 import pytest
 
 from knowledge_os import memory
-from knowledge_os.ingest import index_document
+from knowledge_os.ingest.pipeline import index_document
 from knowledge_os.search import extract_identifiers, search
 from knowledge_os.store import runs, vectors
 

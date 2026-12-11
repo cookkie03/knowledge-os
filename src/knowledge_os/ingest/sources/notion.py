@@ -24,7 +24,7 @@ import time
 import urllib.error
 import urllib.request
 
-from ..config import expand_path
+from ...config import expand_path
 
 API = "https://api.notion.com/v1"
 DEFAULT_TOKEN_FILE = "~/.config/notion/api_key"
