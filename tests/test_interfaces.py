@@ -420,3 +420,19 @@ def test_backups_in_the_same_second_do_not_overwrite_and_keep_zero_keeps_all(run
     assert names == ["kos-20260102-030405.db", "kos-20260102-030406.db", "kos-20260102-030407.db"]
     maintenance.backup(runtime["db"], runtime["config"], keep=2)
     assert len(list(folder.glob("kos-*.db"))) == 2
+
+
+def test_hook_logs_rotate_instead_of_growing_forever(make_runtime, tmp_path, monkeypatch):
+    # D14: hooks.log and capture.log grew without bound.
+    rt = make_runtime('[[sources]]\nname = "cc"\ntype = "claude-code"\n')
+    data_dir = tmp_path / "data"
+    big = "x" * (hooks.LOG_MAX_BYTES + 10)
+    (data_dir / "hooks.log").write_text(big)
+    (data_dir / "capture.log").write_text(big)
+    hooks._log(rt["config"], "fresh line")
+    assert (data_dir / "hooks.log.1").read_text() == big
+    assert (data_dir / "hooks.log").read_text().endswith("fresh line\n")
+    monkeypatch.setattr(hooks.subprocess, "Popen", lambda *args, **kwargs: None)
+    hooks.session_end(rt["config"], {"transcript_path": str(tmp_path / "t.jsonl")})
+    assert (data_dir / "capture.log.1").read_text() == big
+    assert (data_dir / "capture.log").stat().st_size == 0

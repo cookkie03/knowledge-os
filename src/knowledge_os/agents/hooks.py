@@ -34,8 +34,22 @@ from ..runtime import open_runtime
 from ..search import search
 from ..text import now_iso, preview
 
+# A hook log larger than this is moved to "<name>.1" (replacing the previous
+# one) before the next write, so each log stays under about twice this size.
+LOG_MAX_BYTES = 1024 * 1024
+
 # Prompts shorter than this ("ok", "go on") carry too little meaning to search for.
 MIN_PROMPT_CHARS = 15
+
+
+# Move a log that outgrew LOG_MAX_BYTES to "<name>.1". os.replace is atomic,
+# so two hooks rotating at once lose at most the older rotated copy.
+def _rotate(path):
+    try:
+        if path.stat().st_size > LOG_MAX_BYTES:
+            os.replace(path, path.with_name(path.name + ".1"))
+    except FileNotFoundError:
+        pass
 
 
 # Append a line to the hooks log.
@@ -43,6 +57,7 @@ def _log(config, message):
     try:
         path = Path(config["data_dir"]) / "hooks.log"
         path.parent.mkdir(parents=True, exist_ok=True)
+        _rotate(path)
         with open(path, "a", encoding="utf-8") as handle:
             handle.write(f"{now_iso()} {message}\n")
     except OSError:
@@ -141,6 +156,7 @@ def session_end(config, payload):
         return
     log_path = Path(config["data_dir"]) / "capture.log"
     log_path.parent.mkdir(parents=True, exist_ok=True)
+    _rotate(log_path)
     with open(log_path, "a", encoding="utf-8") as log_file:
         subprocess.Popen(
             [sys.executable, "-m", "knowledge_os", "capture", str(transcript)],
