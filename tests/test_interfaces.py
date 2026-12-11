@@ -362,3 +362,10 @@ def test_maintenance_empty_hash_is_hash_of_empty_text():
     from knowledge_os.text import content_hash
 
     assert maintenance._EMPTY_HASH == content_hash("")
+
+
+def test_cli_capture_fails_when_a_session_source_fails(make_runtime, tmp_path, capsys):
+    # D5: the capture timer must see a failing source in the exit status.
+    make_runtime(f'[[sources]]\nname = "oc"\ntype = "opencode"\npath = "{tmp_path / "missing.db"}"\n')
+    assert cli.main(["capture"]) == 1
+    assert "oc: FAILED" in capsys.readouterr().err

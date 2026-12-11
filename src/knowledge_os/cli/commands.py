@@ -20,6 +20,12 @@ def cmd_ingest(args, runtime):
     )
     if args.json:
         print_json(results)
+    return _exit_status(results)
+
+
+# Exit status of an ingest or capture: 1 when any source failed, so systemd
+# timers and scripts see the failure.
+def _exit_status(results):
     for stats in results.values():
         if "error" in stats:
             return 1
@@ -42,7 +48,7 @@ def cmd_capture(args, runtime):
     results = pipeline.run(runtime["db"], runtime["embedder"], config, names=names, log=log,
                          targeted=True, only=args.items or None)
     log(f"capture {' '.join(args.items) or 'all sessions'}: {results}")
-    return 0
+    return _exit_status(results)
 
 
 # Print database and source status.
