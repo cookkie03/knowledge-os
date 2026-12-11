@@ -10,6 +10,7 @@ import pytest
 from knowledge_os import cli, maintenance, memory
 from knowledge_os.agents import hooks, integrations
 from knowledge_os.agents.mcp_server import build_server
+from knowledge_os.cli import setup_commands
 from knowledge_os.ingest.pipeline import index_document
 from knowledge_os.store import runs
 from knowledge_os.store.db import check_embedding_identity, get_meta
@@ -271,14 +272,14 @@ def test_reindex_refuses_to_run_during_an_ingest(runtime):
 def test_cli_check_source_per_type(tmp_path, monkeypatch):
     present = tmp_path / "export.zip"
     present.write_text("x")
-    assert cli._check_source({"type": "jsonl", "path": str(present)}) == ("ok", str(present))
-    assert cli._check_source({"type": "chatgpt-export", "path": str(tmp_path / "no")})[0] == "FAIL"
-    assert cli._check_source({"type": "notion", "token_env": "SOME_ENV"}) == ("ok", "token available")
-    status, detail = cli._check_source({"type": "notion", "token_file": str(tmp_path / "missing")})
+    assert setup_commands._check_source({"type": "jsonl", "path": str(present)}) == ("ok", str(present))
+    assert setup_commands._check_source({"type": "chatgpt-export", "path": str(tmp_path / "no")})[0] == "FAIL"
+    assert setup_commands._check_source({"type": "notion", "token_env": "SOME_ENV"}) == ("ok", "token available")
+    status, detail = setup_commands._check_source({"type": "notion", "token_file": str(tmp_path / "missing")})
     assert status == "FAIL" and "missing" in detail
-    monkeypatch.setattr(cli.shutil, "which", lambda name: None)
-    assert cli._check_source({"type": "gdrive", "remote": "g:"}) == ("FAIL", "rclone is not installed")
-    assert cli._check_source({"type": "files"}) == ("ok", "configured")
+    monkeypatch.setattr(setup_commands.shutil, "which", lambda name: None)
+    assert setup_commands._check_source({"type": "gdrive", "remote": "g:"}) == ("FAIL", "rclone is not installed")
+    assert setup_commands._check_source({"type": "files"}) == ("ok", "configured")
 
 
 def test_cli_doctor_reports_installed_client_hooks(make_runtime, tmp_path, monkeypatch, capsys):
@@ -291,7 +292,7 @@ def test_cli_doctor_reports_installed_client_hooks(make_runtime, tmp_path, monke
     (codex_dir / "config.toml").write_text("model = 'x'\n")
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(claude_dir))
     monkeypatch.setenv("CODEX_HOME", str(codex_dir))
-    monkeypatch.setattr(cli, "make_embedder", lambda config: _hash_embedder())
+    monkeypatch.setattr(setup_commands, "make_embedder", lambda config: _hash_embedder())
     assert cli.main(["doctor"]) == 0
     out = capsys.readouterr().out
     assert "ok   Claude Code hooks installed" in out

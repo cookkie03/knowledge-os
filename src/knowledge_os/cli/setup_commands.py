@@ -1,0 +1,137 @@
+"""Setup commands: `kos init` writes the configuration, `kos doctor` checks the installation."""
+
+import shutil
+from pathlib import Path
+
+from ..agents import integrations
+from ..config import config_path, database_path, load_config
+from ..embedding import EmbeddingError, make_embedder
+from ..ingest.sources import adapter_for, notion
+from ..runtime import open_runtime
+from ..store import runs
+from ..store.db import get_meta, open_store
+
+CONFIG_TEMPLATE = """\
+# Knowledge OS configuration. Every key is optional; see README.md.
+# data_dir = "~/.local/share/knowledge-os"
+
+[embedding]
+# Frozen by the M0b benchmark: qwen3-embedding 0.6b, 512 Matryoshka dimensions.
+url = "http://127.0.0.1:11434"
+model = "qwen3-embedding:0.6b"
+dimensions = 512
+
+# One [[sources]] table per source. Types: chatgpt-export, claude-export,
+# claude-code, codex, opencode, files, gdrive, jsonl, notion.
+
+# [[sources]]
+# name = "chatgpt"
+# type = "chatgpt-export"
+# path = "~/Downloads/chatgpt-export"        # folder or .zip
+
+# [[sources]]
+# name = "agent-memory"
+# type = "files"
+# paths = ["~/.claude/CLAUDE.md", "~/.claude/projects/*/memory/*.md", "~/.codex/memories/**/*.md"]
+
+# Agent sessions, kept even after the client deletes them.
+[[sources]]
+name = "claude-code"
+type = "claude-code"
+
+# [[sources]]
+# name = "codex"
+# type = "codex"                              # ~/.codex/sessions
+
+# [[sources]]
+# name = "opencode"
+# type = "opencode"                           # ~/.local/share/opencode/opencode.db
+"""
+
+
+# Create the configuration file and database.
+def cmd_init(args):
+    path = config_path()
+    if path.exists() and not args.force:
+        print(f"configuration already exists: {path}")
+    else:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(CONFIG_TEMPLATE, encoding="utf-8")
+        print(f"wrote {path}")
+    runtime = open_runtime()
+    print(f"database: {database_path(runtime['config'])}")
+    runtime["db"].close()
+    return 0
+
+
+# Check every dependency and report problems with a fix. Exit status 1 when a
+# check fails, so the command can gate scripts and CI.
+def cmd_doctor(args):
+    problems = 0
+    checks = []
+    try:
+        config = load_config()
+        checks.append(("ok", f"configuration {config['config_path']}" + ("" if Path(config["config_path"]).exists() else " (missing: using defaults; run `kos init`)")))
+    except Exception as error:
+        print(f"FAIL configuration: {error}")
+        return 1
+    embedder = make_embedder(config)
+    if hasattr(embedder, "available_models"):
+        try:
+            models = embedder.available_models()
+            wanted = config["embedding"]["model"]
+            if wanted in models or wanted + ":latest" in models:
+                checks.append(("ok", f"Ollama reachable, model {wanted} installed"))
+            else:
+                checks.append(("FAIL", f"model {wanted} missing: run `ollama pull {wanted}`"))
+        except EmbeddingError as error:
+            checks.append(("FAIL", str(error)))
+    try:
+        db = open_store(database_path(config))
+        model = get_meta(db, "embedding_model")
+        if model and (model != embedder.model or int(get_meta(db, "embedding_dimensions")) != embedder.dimensions):
+            checks.append(("FAIL", f"index built with {model}; run `kos reindex`"))
+        else:
+            totals = runs.totals(db)
+            checks.append(("ok", f"database {database_path(config)}: {totals['documents']} documents, {totals['chunks']} chunks, {totals['live_facts']} facts"))
+        if get_meta(db, "reindex_in_progress"):
+            checks.append(("FAIL", "an interrupted reindex was detected: run `kos reindex` again"))
+        db.close()
+    except Exception as error:
+        checks.append(("FAIL", f"database: {error}"))
+    for source in config["sources"]:
+        try:
+            adapter_for(source)
+            status, detail = _check_source(source)
+        except Exception as error:
+            status, detail = "FAIL", str(error)
+        checks.append((status, f"source {source['name']} ({source['type']}): {detail}"))
+    installed = integrations.claude_hooks_installed()
+    if installed is not None:
+        checks.append(("ok" if installed else "warn", "Claude Code hooks " + ("installed" if installed else "not installed: run `kos install claude-code`")))
+    installed = integrations.codex_hooks_installed()
+    if installed is not None:
+        checks.append(("ok" if installed else "warn", "Codex hooks " + ("installed" if installed else "not installed: run `kos install codex`")))
+    for status, message in checks:
+        if status == "FAIL":
+            problems += 1
+        print(f"{status:4} {message}")
+    return 1 if problems else 0
+
+
+# Lightweight per-source checks (paths exist, tools present, token readable).
+def _check_source(source):
+    kind = source["type"]
+    if kind in ("chatgpt-export", "claude-export", "jsonl"):
+        path = Path(source.get("path", "")).expanduser()
+        return ("ok", str(path)) if path.exists() else ("FAIL", f"{path} does not exist")
+    if kind == "gdrive":
+        if shutil.which("rclone") is None:
+            return "FAIL", "rclone is not installed"
+        return "ok", f"remote {source.get('remote')}"
+    if kind == "notion":
+        token_file = Path(source.get("token_file") or notion.DEFAULT_TOKEN_FILE).expanduser()
+        if source.get("token_env") or token_file.exists():
+            return "ok", "token available"
+        return "FAIL", f"token file {token_file} missing"
+    return "ok", "configured"
