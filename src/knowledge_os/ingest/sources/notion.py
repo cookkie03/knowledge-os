@@ -73,11 +73,10 @@ def _call(token, method, path, body=None):
         )
         try:
             with urllib.request.urlopen(request, timeout=60) as response:
-                return json.load(response)
+                raw = response.read()
         except urllib.error.HTTPError as error:
             if error.code == 429 or error.code >= 500:
-                retry_after = error.headers.get("Retry-After")
-                time.sleep(float(retry_after) if retry_after else 2 ** attempt)
+                time.sleep(_retry_delay(error.headers.get("Retry-After"), attempt))
                 continue
             detail = error.read().decode("utf-8", "replace")[:200]
             raise NotionError(f"Notion API {method} {path.split('?')[0]} failed with HTTP {error.code}: {detail}") from error
@@ -85,7 +84,21 @@ def _call(token, method, path, body=None):
             if attempt == 5:
                 raise NotionError(f"cannot reach the Notion API: {error}") from error
             time.sleep(2 ** attempt)
+            continue
+        try:
+            return json.loads(raw)
+        except json.JSONDecodeError as error:
+            raise NotionError(f"Notion API {method} {path.split('?')[0]} returned a reply that is not valid JSON") from error
     raise NotionError(f"Notion API {method} {path} kept failing after retries")
+
+
+# Seconds to wait before retrying: Retry-After when it is a number of seconds,
+# otherwise (absent, or an HTTP date) exponential backoff.
+def _retry_delay(retry_after, attempt):
+    try:
+        return float(retry_after)
+    except (TypeError, ValueError):
+        return 2 ** attempt
 
 
 # Plain text of a rich-text array.
@@ -161,6 +174,10 @@ def scan(source, config):
         if not data.get("has_more"):
             break
         cursor = data.get("next_cursor")
+        if not cursor:
+            # Paging again without a cursor would restart the listing forever,
+            # and stopping early would make the missing pages look deleted.
+            raise NotionError("Notion search reported more results but no cursor to fetch them")
     return refs
 
 

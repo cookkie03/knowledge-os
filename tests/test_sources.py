@@ -394,3 +394,60 @@ def test_malformed_export_is_a_clear_error_or_a_reported_problem(tmp_path):
     assert problems == [{"problem": "entry 1 of a conversations file is not a JSON object"}]
     refs, problems = split_problems(claude_adapter.scan({"path": str(folder)}, {}))
     assert refs == [] and len(problems) == 1
+
+
+class _FakeResponse:
+    def __init__(self, body):
+        self.body = body
+
+    def read(self, *args):
+        return self.body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+
+def test_notion_call_survives_date_retry_after_and_bad_json(monkeypatch):
+    # D11: a Retry-After given as an HTTP date crashed with ValueError, and a
+    # reply that is not JSON escaped as a raw JSONDecodeError.
+    import email.message
+    import urllib.error
+
+    headers = email.message.Message()
+    headers["Retry-After"] = "Wed, 21 Oct 2026 07:28:00 GMT"
+    replies = [urllib.error.HTTPError("u", 429, "slow down", headers, None), _FakeResponse(b'{"ok": true}')]
+    sleeps = []
+
+    def fake_urlopen(request, timeout):
+        reply = replies.pop(0)
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
+
+    monkeypatch.setattr(notion.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(notion.time, "sleep", sleeps.append)
+    assert notion._call("t", "GET", "/x") == {"ok": True}
+    assert sleeps and max(sleeps) <= 60
+    replies.append(_FakeResponse(b"<html>gateway</html>"))
+    with pytest.raises(notion.NotionError, match="not valid JSON"):
+        notion._call("t", "GET", "/x")
+
+
+def test_notion_scan_stops_on_a_missing_cursor(monkeypatch, tmp_path):
+    # D11: has_more without next_cursor restarted the listing forever.
+    token_file = tmp_path / "token"
+    token_file.write_text("t")
+    calls = []
+
+    def fake_call(token, method, path, body=None):
+        calls.append(body)
+        if len(calls) > 3:
+            raise AssertionError("scan keeps paging")
+        return {"results": [], "has_more": True, "next_cursor": None}
+
+    monkeypatch.setattr(notion, "_call", fake_call)
+    with pytest.raises(notion.NotionError, match="cursor"):
+        notion.scan({"name": "n", "token_file": str(token_file)}, {})
