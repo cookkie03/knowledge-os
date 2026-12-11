@@ -347,8 +347,8 @@ journalctl --user -u kos-capture.service -n 20
 | `~/.local/share/knowledge-os/kos.db` | the database |
 | `~/.local/share/knowledge-os/backups/` | the last 7 nightly backups (`[backup] keep`) |
 | `~/.local/share/knowledge-os/mirrors/` | Google Drive mirror |
-| `~/.local/share/knowledge-os/hooks.log` | hook errors (hooks never fail the agent) |
-| `~/.local/share/knowledge-os/capture.log` | session-end captures |
+| `~/.local/share/knowledge-os/hooks.log` | hook errors (hooks never fail the agent); rotated to `hooks.log.1` past 1 MB |
+| `~/.local/share/knowledge-os/capture.log` | session-end captures; rotated to `capture.log.1` past 1 MB |
 
 You can move the data with `KOS_DATA_DIR` or `data_dir` in the configuration.
 
