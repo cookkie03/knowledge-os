@@ -217,3 +217,15 @@ def test_snapshot_replaced_by_another_process_is_reloaded(runtime, monkeypatch):
     vectors._CACHE.clear()
     index = vectors.load(runtime["db"], runtime["config"]["data_dir"], runtime["embedder"].dimensions)
     assert index["ids"].shape[0] == 1 and len(calls) == 2
+
+
+def test_since_must_be_an_iso_date(runtime):
+    # D12: "last week" was compared as a string and silently filtered wrongly.
+    doc = {"uri": "k", "title": "K", "kind": "note", "text": "kettles boil water quickly", "meta": {},
+           "updated_at": "2026-03-01T10:00:00+00:00"}
+    index_document(runtime["db"], runtime["embedder"], runtime["config"], "notes", doc, "f")
+    with pytest.raises(ValueError, match="ISO date"):
+        search(runtime["db"], runtime["embedder"], runtime["config"], "kettles", since="last week")
+    assert search(runtime["db"], runtime["embedder"], runtime["config"], "kettles", since="2026-02-01")
+    assert search(runtime["db"], runtime["embedder"], runtime["config"], "kettles", since="2026-02-01T00:00:00Z")
+    assert not search(runtime["db"], runtime["embedder"], runtime["config"], "kettles", since="2026-04-01")

@@ -10,6 +10,7 @@ exact string get a bonus and are added to the candidates even if their dense
 score is low. ``mode="keyword"`` exposes pure BM25 for exact lookups.
 """
 
+import datetime
 import re
 
 import numpy as np
@@ -38,6 +39,17 @@ def extract_identifiers(query):
             if len(value) >= 4 and value not in found:
                 found.append(value)
     return found
+
+
+# Refuse a `since` filter that is not an ISO date or date-time. Dates are
+# compared as strings in SQL, so any other text would filter silently wrong.
+def _check_since(since):
+    if not since:
+        return
+    try:
+        datetime.datetime.fromisoformat(since)
+    except (TypeError, ValueError):
+        raise ValueError(f"since must be an ISO date such as 2026-01-31, not {since!r}") from None
 
 
 # Choose the date shown for a document: last update, else creation.
@@ -117,6 +129,7 @@ def search(db, embedder, config, query, k=None, sources=None, kinds=None, since=
     query = (query or "").strip()
     if not query or k <= 0:
         return []
+    _check_since(since)
     allowed = documents.filtered_chunk_ids(db, sources=sources, kinds=kinds, since=since)
     if allowed is not None and not allowed:
         return []
