@@ -68,3 +68,13 @@ def test_scrub_is_idempotent():
     text = f"Password: hunter22 and {FAKE_GITHUB}"
     once = scrub(text)
     assert scrub(once) == once
+
+
+def test_truncated_private_key_is_redacted():
+    # D4: a key pasted without its END line must not leak its body.
+    body = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7\nVJTUt9Us8cKjMzEfYyjiWA4R4/M2bS1GB4t7NXp98C3SC6dV"
+    text = "here is my key\n-----BEGIN RSA PRIVATE KEY-----\n" + body + "\n\nthanks for the help"
+    clean = scrub(text)
+    assert "MIIEvQIBADAN" not in clean and "NXp98C3SC6dV" not in clean
+    assert clean.startswith("here is my key\n") and clean.endswith("thanks for the help")
+    assert scrub(clean) == clean
