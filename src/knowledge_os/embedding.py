@@ -1,4 +1,4 @@
-"""Embedding adapters.
+"""Text embedding: the Ollama adapter used in production and a deterministic offline adapter.
 
 The seam has two adapters: ``OllamaEmbedder`` (production) and
 ``HashEmbedder`` (deterministic, offline; used by tests and by `--offline`

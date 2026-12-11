@@ -1,4 +1,4 @@
-"""Configuration loading.
+"""Configuration: defaults, the TOML file, validation of sources and the data directory.
 
 The configuration is one TOML file (default ``~/.config/knowledge-os/config.toml``,
 overridable with ``KOS_CONFIG``). It names the data directory, the embedding

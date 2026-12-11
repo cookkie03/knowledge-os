@@ -1,4 +1,4 @@
-"""Small text helpers shared by ingestion, storage and memory."""
+"""Text normalization, content hashing, previews and ISO timestamps shared by every module."""
 
 import datetime
 import hashlib
