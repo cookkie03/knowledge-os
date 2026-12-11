@@ -60,8 +60,10 @@ def _log(config, message):
         _rotate(path)
         with open(path, "a", encoding="utf-8") as handle:
             handle.write(f"{now_iso()} {message}\n")
-    except OSError:
-        pass
+    except OSError as error:
+        # The log is the only record of a hook failure; when it cannot be
+        # written, say so on stderr (shown by the client, never blocking).
+        sys.stderr.write(f"knowledge-os: cannot write hooks.log ({error}): {message.splitlines()[0]}\n")
 
 
 # Write hook context to stdout.

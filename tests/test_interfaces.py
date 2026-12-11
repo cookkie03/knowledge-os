@@ -447,3 +447,14 @@ def test_cli_mcp_command_starts_the_server(monkeypatch):
     monkeypatch.setattr(mcp_server, "serve", lambda **kwargs: started.append(kwargs))
     assert cli.main(["mcp", "--transport", "streamable-http", "--port", "9999"]) == 0
     assert started == [{"transport": "streamable-http", "host": "127.0.0.1", "port": 9999, "path": "/mcp"}]
+
+
+def test_hook_log_write_failure_is_reported_on_stderr(runtime, monkeypatch, capsys):
+    # A hook that could not write hooks.log (disk full, permissions) lost the error silently.
+    def refuse(*args, **kwargs):
+        raise PermissionError("read-only")
+
+    monkeypatch.setattr(hooks, "open", refuse, raising=False)
+    hooks._log(runtime["config"], "something failed")
+    assert "cannot write" in capsys.readouterr().err
+
