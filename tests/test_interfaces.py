@@ -382,3 +382,17 @@ def test_hook_with_broken_config_still_logs(tmp_path, monkeypatch, capsys):
     assert captured.out == ""
     assert "hook prompt failed" in (tmp_path / "data" / "hooks.log").read_text()
     assert "hook prompt failed" in captured.err
+
+
+def test_cli_search_default_k_follows_the_configuration(make_runtime, notes_dir, capsys, tmp_path):
+    # Without -k, kos search returned 8 hits whatever search.default_k said.
+    rt = make_runtime(f'[[sources]]\nname = "notes"\ntype = "files"\npaths = ["{notes_dir}"]\n')
+    config_file = tmp_path / "config.toml"
+    config_file.write_text(config_file.read_text().replace("[hooks]", "[search]\ndefault_k = 1\nmax_per_document = 3\n\n[hooks]"))
+    assert cli.main(["ingest"]) == 0
+    capsys.readouterr()
+    assert cli.main(["search", "tomatoes chain backup", "--keyword", "--json"]) == 0
+    assert len(json.loads(capsys.readouterr().out)["hits"]) == 1
+    assert cli.main(["search", "tomatoes chain backup", "--keyword", "--json", "-k", "3"]) == 0
+    assert len(json.loads(capsys.readouterr().out)["hits"]) == 3
+    assert rt["config"]["search"]["default_k"] == 8

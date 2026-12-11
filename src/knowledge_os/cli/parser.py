@@ -39,7 +39,7 @@ def build_parser():
 
     sub = subcommands.add_parser("search", help="search the knowledge base")
     sub.add_argument("query")
-    sub.add_argument("-k", type=int, default=8)
+    sub.add_argument("-k", type=int, help="number of hits (default: search.default_k from the configuration)")
     sub.add_argument("--source", action="append", help="restrict to a source (repeatable)")
     sub.add_argument("--kind", action="append", help="restrict to a document kind (repeatable)")
     sub.add_argument("--since", help="only documents updated on or after this ISO date")
