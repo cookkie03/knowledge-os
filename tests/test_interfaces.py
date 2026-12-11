@@ -260,3 +260,101 @@ def test_reindex_refuses_to_run_during_an_ingest(runtime):
             maintenance.reindex(runtime["db"], runtime["embedder"], runtime["config"], log=lambda message: None)
     finally:
         lock.release()
+
+
+# ------------------------------------------------- CLI characterization
+
+
+def test_cli_check_source_per_type(tmp_path, monkeypatch):
+    present = tmp_path / "export.zip"
+    present.write_text("x")
+    assert cli._check_source({"type": "jsonl", "path": str(present)}) == ("ok", str(present))
+    assert cli._check_source({"type": "chatgpt-export", "path": str(tmp_path / "no")})[0] == "FAIL"
+    assert cli._check_source({"type": "notion", "token_env": "SOME_ENV"}) == ("ok", "token available")
+    status, detail = cli._check_source({"type": "notion", "token_file": str(tmp_path / "missing")})
+    assert status == "FAIL" and "missing" in detail
+    monkeypatch.setattr(cli.shutil, "which", lambda name: None)
+    assert cli._check_source({"type": "gdrive", "remote": "g:"}) == ("FAIL", "rclone is not installed")
+    assert cli._check_source({"type": "files"}) == ("ok", "configured")
+
+
+def test_cli_doctor_reports_installed_client_hooks(make_runtime, tmp_path, monkeypatch, capsys):
+    make_runtime()
+    claude_dir = tmp_path / "claude"
+    claude_dir.mkdir()
+    (claude_dir / "settings.json").write_text('{"hooks": {"SessionEnd": [{"hooks": [{"command": "/x/kos hook session-end"}]}]}}')
+    codex_dir = tmp_path / "codex"
+    codex_dir.mkdir()
+    (codex_dir / "config.toml").write_text("model = 'x'\n")
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(claude_dir))
+    monkeypatch.setenv("CODEX_HOME", str(codex_dir))
+    monkeypatch.setattr(cli, "make_embedder", lambda config: _hash_embedder())
+    assert cli.main(["doctor"]) == 0
+    out = capsys.readouterr().out
+    assert "ok   Claude Code hooks installed" in out
+    assert "warn Codex hooks not installed" in out
+
+
+def _hash_embedder():
+    from knowledge_os.embedding import HashEmbedder
+
+    return HashEmbedder(dimensions=64)
+
+
+def test_cli_capture_show_and_fact_actions(make_runtime, capsys):
+    make_runtime()
+    assert cli.main(["capture"]) == 0
+    assert cli.main(["show", "42"]) == 1
+    assert "does not exist" in capsys.readouterr().err
+    assert cli.main(["remember", "uses uv", "--candidate", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["fact"]["status"] == "candidate"
+    assert cli.main(["facts", "confirm"]) == 2
+    assert cli.main(["facts", "supersede", "1"]) == 2
+    assert cli.main(["facts", "confirm", "1"]) == 0
+    assert json.loads(capsys.readouterr().out)["status"] == "active"
+    assert cli.main(["facts", "supersede", "1", "uses uv and ruff"]) == 0
+    assert json.loads(capsys.readouterr().out)["superseded"]["status"] == "superseded"
+    assert cli.main(["facts", "retire", "2", "obsolete"]) == 0
+    assert json.loads(capsys.readouterr().out)["status"] == "retired"
+    assert cli.main(["recall", "uv", "--json"]) == 0
+    assert cli.main(["dream"]) == 0
+    assert cli.main(["status", "--json"]) == 0
+    capsys.readouterr()
+
+
+def test_cli_dispatch_closes_db_and_lists_commands(make_runtime, monkeypatch):
+    make_runtime()
+    closed = []
+    real_open = cli.open_runtime
+
+    def tracking_open():
+        runtime = real_open()
+        runtime["db"] = _ClosingDb(runtime["db"], closed)
+        return runtime
+
+    monkeypatch.setattr(cli, "open_runtime", tracking_open)
+    assert cli.main(["status"]) == 0
+    assert closed == [True]
+    commands = set(cli.build_parser()._subparsers._group_actions[0].choices)
+    assert commands == {"init", "doctor", "ingest", "capture", "status", "search", "show", "remember", "recall",
+                        "facts", "dream", "duplicates", "backup", "reindex", "mcp", "hook", "install", "uninstall"}
+
+
+# A connection wrapper that records close() and delegates everything else.
+class _ClosingDb:
+    def __init__(self, db, closed):
+        self._db = db
+        self._closed = closed
+
+    def close(self):
+        self._closed.append(True)
+        self._db.close()
+
+    def __getattr__(self, name):
+        return getattr(self._db, name)
+
+
+def test_maintenance_empty_hash_is_hash_of_empty_text():
+    from knowledge_os.text import content_hash
+
+    assert maintenance._EMPTY_HASH == content_hash("")

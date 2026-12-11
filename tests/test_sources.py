@@ -353,3 +353,25 @@ def test_gdrive_command_uses_ordered_filters(tmp_path):
     assert "- Archive/**" in filters and "- *.tmp" in filters
     assert filters[-2:] == ["+ *.{md,pdf}", "- *"]
     assert command[3] == str(tmp_path / "mirrors" / "drive")
+
+
+def test_session_scans_default_size_cap_and_uri_prefix(tmp_path):
+    transcript = tmp_path / "abc.jsonl"
+    transcript.write_text('{"type": "user"}\n')
+    for module, prefix in ((claude_code, "claude-code:"), (codex, "codex:")):
+        refs = module.scan({"paths": [str(tmp_path / "*.jsonl")]}, {})
+        assert [ref["uri"] for ref in refs] == [prefix + "abc"]
+        assert module.scan({"paths": [str(tmp_path / "*.jsonl")], "max_bytes": 5}, {}) == []
+
+
+def test_gdrive_scan_uses_remote_prefix(tmp_path):
+    from knowledge_os.sources import gdrive
+
+    mirror = tmp_path / "mirror"
+    (mirror / "Notes").mkdir(parents=True)
+    (mirror / "Notes" / "a.md").write_text("# A\n\ntext")
+    refs = gdrive.scan({"name": "d", "remote": "gdrive:Work", "mirror": str(mirror)}, {"data_dir": str(tmp_path)})
+    assert [ref["uri"] for ref in refs] == ["gdrive:Work/Notes/a.md"]
+    refs = gdrive.scan({"name": "d", "remote": "gdrive:", "mirror": str(mirror)}, {"data_dir": str(tmp_path)})
+    assert [ref["uri"] for ref in refs] == ["gdrive:Notes/a.md"]
+    assert gdrive.load({}, refs[0])["title"] == "A"
