@@ -16,10 +16,10 @@ import threading
 from mcp.server.mcpserver import MCPServer
 from mcp.types import ToolAnnotations
 
-from . import __version__, maintenance, memory
-from .runtime import open_runtime
-from .search import search as run_search
-from .store import documents, runs
+from .. import __version__, maintenance, memory
+from ..runtime import open_runtime
+from ..search import search as run_search
+from ..store import documents, runs
 
 INSTRUCTIONS = """\
 Knowledge OS is the user's personal, local knowledge base: past ChatGPT and Claude

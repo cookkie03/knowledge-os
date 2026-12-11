@@ -7,9 +7,10 @@ import tomllib
 
 import pytest
 
-from knowledge_os import cli, hooks, integrations, maintenance, memory
+from knowledge_os import cli, maintenance, memory
+from knowledge_os.agents import hooks, integrations
+from knowledge_os.agents.mcp_server import build_server
 from knowledge_os.ingest.pipeline import index_document
-from knowledge_os.mcp_server import build_server
 from knowledge_os.store import runs
 from knowledge_os.store.db import check_embedding_identity, get_meta
 
@@ -243,7 +244,7 @@ def test_duplicates_backup_and_reindex(runtime):
 
 
 def test_http_transport_refuses_non_loopback_hosts():
-    from knowledge_os import mcp_server
+    from knowledge_os.agents import mcp_server
 
     assert mcp_server.is_loopback("127.0.0.1") and mcp_server.is_loopback("::1")
     assert mcp_server.is_loopback("localhost")

@@ -6,7 +6,8 @@ import shutil
 import sys
 from pathlib import Path
 
-from . import __version__, hooks, integrations, maintenance, memory
+from . import __version__, maintenance, memory
+from .agents import hooks, integrations
 from .config import config_path, database_path, load_config
 from .embedding import EmbeddingError, make_embedder
 from .ingest import pipeline
@@ -353,7 +354,7 @@ def cmd_reindex(args, runtime):
 
 # Start the MCP server.
 def cmd_mcp(args):
-    from .mcp_server import serve
+    from .agents.mcp_server import serve
 
     serve(transport=args.transport, host=args.host, port=args.port, path=args.path)
     return 0
