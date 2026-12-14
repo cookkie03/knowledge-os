@@ -10,13 +10,13 @@ inference is stored as a *candidate* unless it states that the user confirmed
 it.
 """
 
-import ipaddress
 import threading
 
 from mcp.server.mcpserver import MCPServer
 from mcp.types import ToolAnnotations
 
 from .. import __version__, maintenance, memory
+from ..config import is_loopback
 from ..runtime import open_runtime
 from ..search import search as run_search
 from ..store import documents, runs
@@ -168,16 +168,6 @@ def build_server(runtime=None):
                                           threshold=float(threshold), limit=max(1, min(int(limit), 200)))
 
     return server
-
-
-# True for addresses only this machine can reach.
-def is_loopback(host):
-    if host == "localhost":
-        return True
-    try:
-        return ipaddress.ip_address(host).is_loopback
-    except ValueError:
-        return False
 
 
 # Entry point used by `kos mcp`.
