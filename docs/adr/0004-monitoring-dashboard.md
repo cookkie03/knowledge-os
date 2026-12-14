@@ -49,6 +49,11 @@ new dependencies without the owner's approval.
      its own), the knowledge graph (issue #37) and the consolidation review
      queue (issue #38).
 8. The layout is responsive: desktop first, readable on a phone.
+9. **Layout: the "cockpit"**: a sidebar of sections (overview, sources, facts,
+   duplicates, logs, jobs), a row of key numbers, and cards for sources, facts to
+   review, actions, timers and health. Chosen by the owner over a timeline, an
+   attention inbox and a pipeline map; the four variants are kept on the
+   `prototype/dashboard` branch.
 
 ## Consequences
 
