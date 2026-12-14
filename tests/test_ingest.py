@@ -297,3 +297,21 @@ def test_oversized_files_are_reported_and_their_copy_kept(make_runtime, tmp_path
     assert results["docs"]["deleted"] == 0
     assert results["docs"]["unreadable"] == 2
     assert sum(1 for line in logs if "too large" in line) == 2
+
+
+def test_large_document_announces_its_embedding_work(make_runtime, tmp_path, monkeypatch):
+    # A document with many new chunks kept the sync silent for hours, so it
+    # looked stuck. Its start is now logged with the source and chunk count only.
+    folder = tmp_path / "docs"
+    folder.mkdir()
+    paragraphs = []
+    for index in range(30):
+        paragraphs.append(f"Paragraph {index} about kettle number {index} and its boiling time.")
+    (folder / "big.md").write_text("\n\n".join(paragraphs))
+    (folder / "small.md").write_text("one short note")
+    rt = make_runtime(f'[[sources]]\nname = "docs"\ntype = "files"\npaths = ["{folder}"]\n')
+    monkeypatch.setattr(pipeline, "LARGE_DOCUMENT_CHUNKS", 5)
+    _results, logs = _run(rt)
+    announced = [line for line in logs if "new chunks for one document" in line]
+    assert len(announced) == 1
+    assert announced[0].startswith("docs: embedding ") and "big" not in announced[0]
