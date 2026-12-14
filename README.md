@@ -248,7 +248,8 @@ kos capture [TRANSCRIPT|URI...] [--source S] | kos hook EVENT
   interval; near-duplicate detection compares embeddings pairwise rather than
   with MinHash clusters.
 - The HTTP MCP transport has no authentication and only binds to loopback;
-  use stdio (the default) or an authenticating proxy.
+  use stdio (the default) or a proxy limited to your own devices, whose host
+  names go in `mcp.allowed_hosts`.
 - Session transcripts (Claude Code, Codex) and OpenCode rows that are not
   valid JSON are skipped without a report. The last line of a live transcript
   is often half-written and is read whole on the next capture; a line that

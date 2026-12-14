@@ -243,6 +243,19 @@ kos mcp --transport streamable-http       # http://127.0.0.1:8743/mcp, loopback 
 The HTTP transport has no authentication, so it refuses to bind to anything
 other than loopback.
 
+To reach it from another device, put a proxy on this machine in front of it,
+for example `tailscale serve`, and list the names clients will use:
+
+```toml
+[mcp]
+allowed_hosts = ["knowledge.example.ts.net"]
+```
+
+Requests whose Host or Origin header names anything else are refused with
+HTTP 421, which blocks DNS rebinding from web pages. Entries are plain host
+names: no scheme, port or wildcard. Anyone who can reach the proxy can read and
+write the index, so only use a proxy limited to your own devices.
+
 ### Removing an integration
 
 ```bash

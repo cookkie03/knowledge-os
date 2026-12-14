@@ -56,6 +56,9 @@ DEFAULTS = {
     "backup": {
         "keep": 7,
     },
+    "mcp": {
+        "allowed_hosts": [],
+    },
     "sources": [],
 }
 
@@ -114,6 +117,20 @@ def _validate_sources(sources):
         seen.add(name)
 
 
+# Validate mcp.allowed_hosts: plain host names only. A scheme, path, port or
+# wildcard would silently never match the Host header the server compares it to.
+def _validate_allowed_hosts(hosts):
+    if not isinstance(hosts, list):
+        raise ConfigError("mcp.allowed_hosts must be a list of host names")
+    for host in hosts:
+        if not isinstance(host, str) or not host:
+            raise ConfigError(f"mcp.allowed_hosts entry {host!r} must be a host name")
+        for char in "/:*@ ":
+            if char in host:
+                raise ConfigError(f"mcp.allowed_hosts entry {host!r} must be a plain host name, "
+                                  "without scheme, port or wildcard")
+
+
 # Load and validate the configuration. A missing file yields the defaults so
 # commands such as `kos doctor` and `kos init` work before setup is complete.
 def load_config(path=None):
@@ -127,6 +144,7 @@ def load_config(path=None):
             raise ConfigError(f"{path}: {error}") from error
     config = _merge(DEFAULTS, user)
     _validate_sources(config["sources"])
+    _validate_allowed_hosts(config["mcp"]["allowed_hosts"])
     data_dir = os.environ.get("KOS_DATA_DIR") or config["data_dir"]
     config["data_dir"] = str(expand_path(data_dir))
     config["config_path"] = str(path)
