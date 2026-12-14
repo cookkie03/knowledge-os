@@ -1,0 +1,451 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PROTOTYPE - Knowledge OS dashboard</title>
+<!--
+  PROTOTYPE, throwaway. Question: what should the Knowledge OS dashboard (ADR 4-6)
+  look like? Four structurally different variants of one page, switchable with
+  ?variant=A|B|C|D or the arrow keys. All data below is SYNTHETIC; actions only
+  change in-memory state and send nothing anywhere. Live updates (SSE in the real
+  thing) are simulated with timers.
+-->
+<style>
+:root {
+  --bg: #f6f7f9; --panel: #fff; --text: #1d2330; --muted: #667085; --line: #e3e6ec;
+  --ok: #1f9d55; --warn: #c27c0e; --bad: #d64545; --run: #2f6fdb; --accent: #5b4bdb;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --sans: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #12151b; --panel: #1a1e26; --text: #e6e9ef; --muted: #8b93a3; --line: #2a303b; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 var(--sans); padding-bottom: 80px; }
+button { font: inherit; cursor: pointer; border: 1px solid var(--line); background: var(--panel); color: var(--text); border-radius: 6px; padding: 4px 10px; }
+button:hover { border-color: var(--accent); }
+button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+button.danger { color: var(--bad); }
+button:disabled { opacity: .45; cursor: not-allowed; }
+.muted { color: var(--muted); }
+.mono { font-family: var(--mono); font-size: 12.5px; }
+.dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; vertical-align: middle; margin-right: 6px; }
+.s-success, .s-ok, .s-active { background: var(--ok); }
+.s-failed, .s-bad { background: var(--bad); }
+.s-warn, .s-candidate { background: var(--warn); }
+.s-running { background: var(--run); animation: pulse 1.2s infinite; }
+.s-superseded, .s-retired { background: var(--muted); }
+@keyframes pulse { 50% { opacity: .3; } }
+.pill { display: inline-block; padding: 1px 8px; border-radius: 99px; font-size: 12px; border: 1px solid var(--line); }
+.pill.ok { color: var(--ok); border-color: var(--ok); } .pill.bad { color: var(--bad); border-color: var(--bad); }
+.pill.warn { color: var(--warn); border-color: var(--warn); } .pill.run { color: var(--run); border-color: var(--run); }
+table { border-collapse: collapse; width: 100%; }
+th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-weight: 600; color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .03em; }
+.num { text-align: right; font-variant-numeric: tabular-nums; }
+.livebadge { font-size: 12px; color: var(--muted); }
+.livebadge .dot { background: var(--ok); animation: pulse 2s infinite; }
+
+/* modal and toast, shared */
+#modal { position: fixed; inset: 0; background: rgba(0,0,0,.45); display: none; align-items: center; justify-content: center; z-index: 50; }
+#modal.open { display: flex; }
+#modal .box { background: var(--panel); border-radius: 10px; padding: 20px; width: min(460px, 92vw); box-shadow: 0 10px 40px rgba(0,0,0,.3); }
+#modal textarea { width: 100%; min-height: 70px; font: inherit; margin-top: 8px; background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 6px; }
+#toast { position: fixed; top: 16px; right: 16px; background: var(--text); color: var(--bg); padding: 10px 14px; border-radius: 8px; opacity: 0; transition: opacity .3s; z-index: 60; max-width: 360px; }
+#toast.show { opacity: 1; }
+
+/* floating variant switcher (not part of the design) */
+#switcher { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); background: #111; color: #fff; border-radius: 99px; padding: 6px 8px; display: flex; gap: 8px; align-items: center; box-shadow: 0 6px 24px rgba(0,0,0,.35); z-index: 70; font-size: 13px; }
+#switcher button { background: #333; color: #fff; border: 0; border-radius: 99px; width: 30px; height: 30px; padding: 0; }
+#switcher span { min-width: 210px; text-align: center; }
+
+/* ---------- Variant A: cockpit ---------- */
+.A-wrap { display: grid; grid-template-columns: 210px 1fr; min-height: 100vh; }
+.A-side { background: var(--panel); border-right: 1px solid var(--line); padding: 16px 12px; }
+.A-side h1 { font-size: 15px; margin: 0 0 16px; }
+.A-side a { display: block; padding: 6px 8px; border-radius: 6px; color: var(--text); text-decoration: none; }
+.A-side a.on { background: var(--bg); font-weight: 600; }
+.A-main { padding: 18px 22px; }
+.A-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-bottom: 16px; }
+.A-kpi { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
+.A-kpi b { display: block; font-size: 22px; font-variant-numeric: tabular-nums; }
+.A-grid { display: grid; grid-template-columns: 2fr 1fr; gap: 14px; }
+.A-card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px; margin-bottom: 14px; overflow-x: auto; }
+.A-card h2 { font-size: 14px; margin: 0 0 10px; display: flex; justify-content: space-between; align-items: center; }
+.A-log { background: #0e1117; color: #cfd6e4; border-radius: 8px; padding: 10px; max-height: 220px; overflow: auto; white-space: pre; }
+@media (max-width: 820px) { .A-wrap { grid-template-columns: 1fr; } .A-side { display: flex; gap: 4px; overflow-x: auto; } .A-side h1 { display: none; } .A-grid { grid-template-columns: 1fr; } }
+
+/* ---------- Variant B: timeline ---------- */
+.B-head { position: sticky; top: 0; background: var(--panel); border-bottom: 1px solid var(--line); padding: 12px 18px; z-index: 5; }
+.B-head .row { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; }
+.B-status { font-size: 18px; font-weight: 600; }
+.B-chips { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 10px; }
+.B-chips button.on { background: var(--accent); color: #fff; border-color: var(--accent); }
+.B-feed { max-width: 760px; margin: 0 auto; padding: 18px; }
+.B-day { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .05em; margin: 18px 0 6px; }
+.B-ev { display: grid; grid-template-columns: 56px 18px 1fr; gap: 8px; padding: 8px 0; border-bottom: 1px dashed var(--line); }
+.B-ev .t { color: var(--muted); font-variant-numeric: tabular-nums; font-size: 12.5px; padding-top: 2px; }
+.B-ev .body b { font-weight: 600; }
+.B-ev .det { margin-top: 4px; }
+.B-ev .acts { margin-top: 6px; display: flex; gap: 6px; flex-wrap: wrap; }
+.B-fab { position: fixed; right: 18px; bottom: 76px; display: flex; flex-direction: column; gap: 6px; }
+
+/* ---------- Variant C: attention inbox ---------- */
+.C-wrap { max-width: 980px; margin: 0 auto; padding: 22px 18px; }
+.C-hero { display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; }
+.C-hero h1 { margin: 0; font-size: 26px; }
+.C-item { background: var(--panel); border: 1px solid var(--line); border-left: 4px solid var(--warn); border-radius: 8px; padding: 12px 14px; margin: 10px 0; display: flex; gap: 14px; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; }
+.C-item.bad { border-left-color: var(--bad); } .C-item.info { border-left-color: var(--run); }
+.C-item .k { font-size: 11px; text-transform: uppercase; color: var(--muted); letter-spacing: .05em; }
+.C-item .acts { display: flex; gap: 6px; flex-wrap: wrap; }
+.C-ok summary { cursor: pointer; padding: 10px 0; font-weight: 600; }
+.C-ok summary::marker { color: var(--ok); }
+.C-ok { border-top: 1px solid var(--line); }
+.C-ok .inner { padding: 0 0 14px 18px; overflow-x: auto; }
+.C-done { text-align: center; padding: 30px; color: var(--ok); font-size: 16px; }
+
+/* ---------- Variant D: pipeline map ---------- */
+.D-wrap { padding: 18px; }
+.D-top { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; }
+.D-map { display: grid; grid-template-columns: 1.2fr 40px 1fr 40px 1fr 40px 1fr; align-items: center; gap: 0; margin: 18px 0; overflow-x: auto; }
+.D-col { display: flex; flex-direction: column; gap: 8px; }
+.D-node { background: var(--panel); border: 2px solid var(--line); border-radius: 10px; padding: 8px 10px; cursor: pointer; min-width: 140px; }
+.D-node.sel { outline: 3px solid var(--accent); }
+.D-node.ok { border-color: var(--ok); } .D-node.bad { border-color: var(--bad); } .D-node.warn { border-color: var(--warn); } .D-node.run { border-color: var(--run); }
+.D-node small { display: block; color: var(--muted); }
+.D-arrow { text-align: center; color: var(--muted); font-size: 22px; }
+.D-detail { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px; }
+.D-detail h2 { margin: 0 0 8px; font-size: 16px; }
+@media (max-width: 900px) { .D-map { grid-template-columns: 1fr; } .D-arrow { transform: rotate(90deg); } }
+</style>
+</head>
+<body>
+<div id="app"></div>
+<div id="modal"><div class="box"><h3 id="m-title" style="margin-top:0"></h3><div id="m-body"></div>
+  <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px"><button id="m-cancel">Cancel</button><button class="primary" id="m-ok">Confirm</button></div></div></div>
+<div id="toast"></div>
+<div id="switcher"><button id="sw-prev" title="Previous variant">&#8592;</button><span id="sw-label"></span><button id="sw-next" title="Next variant">&#8594;</button></div>
+
+<script>
+// ---------------------------------------------------------------------------
+// SYNTHETIC fixture data. Shapes follow store/runs.py, memory.py and
+// maintenance.py; every name, title and log line is invented.
+// ---------------------------------------------------------------------------
+const NOW = new Date('2026-12-14T10:30:00Z');
+const S = {
+  host: 'kos.example.ts.net',
+  totals: { documents: 12873, chunks: 41210, chunk_links: 46655, live_facts: 58 },
+  health: {
+    db_size_mb: 412, wal_mb: 6, disk_free_gb: 38,
+    generation: 18342, snapshot_generation: 18342,
+    embedder: { ok: true, model: 'qwen3-embedding:0.6b', dimensions: 512, latency_ms: 140 },
+    mcp: { ok: true, since: '2026-12-12T08:01:00Z' },
+    hooks: [{ client: 'claude-code', installed: true, last_ok: '2026-12-14T10:24:00Z' }, { client: 'codex', installed: true, last_ok: '2026-12-13T18:02:00Z' }],
+    backup: { last: '2026-12-13T03:00:00Z', kept: 7, keep: 7, size_mb: 398 },
+  },
+  timers: [
+    { unit: 'kos-sync', last: '2026-12-14T10:00:00Z', result: 'success', next: '2026-12-14T11:00:00Z', duration_s: 312 },
+    { unit: 'kos-capture', last: '2026-12-14T10:25:00Z', result: 'running', next: '2026-12-14T10:40:00Z', duration_s: null },
+    { unit: 'kos-mcp', last: '2026-12-12T08:01:00Z', result: 'active', next: null, duration_s: null },
+  ],
+  sources: [
+    { name: 'chat-export', kind: 'archive', documents: 4210, chunks: 15880, last_ingested: '2026-12-14T10:04:00Z',
+      run: { status: 'success', started_at: '2026-12-14T10:00:05Z', finished_at: '2026-12-14T10:04:10Z', error: '',
+        stats: { scanned: 4210, changed: 3, skipped: 4207, deleted: 0, problems: 0, chunks_new: 41, chunks_reused: 2 } } },
+    { name: 'claude-code', kind: 'session', documents: 1630, chunks: 9120, last_ingested: '2026-12-14T10:24:00Z',
+      run: { status: 'running', started_at: '2026-12-14T10:25:02Z', finished_at: null, error: '', stats: {} } },
+    { name: 'codex', kind: 'session', documents: 388, chunks: 2011, last_ingested: '2026-12-13T18:05:00Z',
+      run: { status: 'success', started_at: '2026-12-14T10:25:02Z', finished_at: '2026-12-14T10:25:09Z', error: '',
+        stats: { scanned: 388, changed: 0, skipped: 388, deleted: 0, problems: 0, chunks_new: 0, chunks_reused: 0 } } },
+    { name: 'notes', kind: 'folder', documents: 2905, chunks: 6402, last_ingested: '2026-12-14T10:02:00Z',
+      run: { status: 'success', started_at: '2026-12-14T10:01:30Z', finished_at: '2026-12-14T10:02:20Z', error: '',
+        stats: { scanned: 2907, changed: 5, skipped: 2900, deleted: 2, problems: 0, chunks_new: 18, chunks_reused: 4 } } },
+    { name: 'drive-mirror', kind: 'drive', documents: 1544, chunks: 5230, last_ingested: '2026-12-14T10:03:00Z',
+      run: { status: 'success', started_at: '2026-12-14T10:02:20Z', finished_at: '2026-12-14T10:03:55Z', error: '',
+        stats: { scanned: 1546, changed: 1, skipped: 1543, deleted: 0, problems: 2, chunks_new: 7, chunks_reused: 0,
+          problem_entries: ['file over max_bytes: slides/quarterly-review.pptx', 'unparsable record: sheets/budget-draft.xlsx'] } } },
+    { name: 'notion', kind: 'notion', documents: 2196, chunks: 2567, last_ingested: '2026-12-13T22:00:00Z',
+      run: { status: 'failed', started_at: '2026-12-14T10:03:55Z', finished_at: '2026-12-14T10:05:12Z',
+        error: 'HTTP 502 from the Notion API after 3 retries (page list, cursor 14)', stats: { scanned: 0 } } },
+  ],
+  facts: [
+    { id: 41, status: 'candidate', category: 'preference', scope: 'global', evidence: 1, origin: 'extract', text: 'Prefers tabs over spaces in Go files.', created_at: '2026-12-14T09:10:00Z', similar: [] },
+    { id: 42, status: 'candidate', category: 'decision', scope: 'project:example-app', evidence: 1, origin: 'extract', text: 'The example-app API uses cursor pagination.', created_at: '2026-12-14T08:00:00Z', similar: [17] },
+    { id: 43, status: 'candidate', category: 'preference', scope: 'global', evidence: 2, origin: 'extract', text: 'Wants commit messages in English, imperative mood.', created_at: '2026-12-12T11:00:00Z', similar: [] },
+    { id: 17, status: 'active', category: 'decision', scope: 'project:example-app', evidence: 3, origin: 'user', text: 'The example-app API uses offset pagination.', created_at: '2026-11-20T10:00:00Z', similar: [42] },
+    { id: 12, status: 'active', category: 'general', scope: 'global', evidence: 4, origin: 'user', text: 'Runs local services as systemd user units.', created_at: '2026-11-10T10:00:00Z', similar: [] },
+    { id: 9, status: 'active', category: 'preference', scope: 'global', evidence: 2, origin: 'agent', text: 'Prefers plain Python over clever constructs.', created_at: '2026-11-02T10:00:00Z', similar: [] },
+    { id: 5, status: 'superseded', category: 'decision', scope: 'global', evidence: 1, origin: 'user', text: 'Uses a vector database server for search.', created_at: '2026-10-01T10:00:00Z', similar: [] },
+    { id: 3, status: 'retired', category: 'general', scope: 'global', evidence: 1, origin: 'agent', text: 'Uses an old laptop as the main server.', created_at: '2026-09-15T10:00:00Z', similar: [] },
+  ],
+  factEvents: [
+    { fact_id: 43, event: 'restated', detail: 'restated by extract', at: '2026-12-13T21:00:00Z' },
+    { fact_id: 41, event: 'created', detail: 'candidate by extract', at: '2026-12-14T09:10:00Z' },
+    { fact_id: 42, event: 'created', detail: 'candidate by extract', at: '2026-12-14T08:00:00Z' },
+    { fact_id: 5, event: 'superseded', detail: 'by fact 11', at: '2026-12-08T12:00:00Z' },
+    { fact_id: 3, event: 'retired', detail: 'no longer true, by user', at: '2026-12-01T12:00:00Z' },
+  ],
+  duplicates: [
+    { hash: '9f2c..a1', score: 1.0, entries: [{ source: 'notes', title: 'Sourdough starter log' }, { source: 'drive-mirror', title: 'Sourdough starter log (copy)' }] },
+    { hash: '41be..0c', score: 1.0, entries: [{ source: 'chat-export', title: 'Planning a bike trip' }, { source: 'notion', title: 'Bike trip plan' }, { source: 'notes', title: 'trip.md' }] },
+    { hash: 'near', score: 0.96, entries: [{ source: 'notes', title: 'Reading list 2026' }, { source: 'notion', title: 'Books to read' }] },
+  ],
+  jobs: [
+    { cmd: 'kos dream', started: '2026-12-14T03:30:00Z', status: 'success', summary: 'promoted 1, reported 2 similar pairs' },
+    { cmd: 'kos backup', started: '2026-12-13T03:00:00Z', status: 'success', summary: 'wrote backup, pruned 1 old copy' },
+  ],
+  logs: {
+    'journald kos-sync': [
+      '10:00:05 ingest started (6 sources)', '10:04:10 chat-export: 3 changed, 41 new chunks', '10:02:20 notes: 5 changed, 2 deleted',
+      '10:03:55 drive-mirror: 2 problem entries (see hooks of run)', '10:05:12 notion: FAILED HTTP 502 after 3 retries', '10:05:13 snapshot refreshed, generation 18342'],
+    'capture.log': ['10:25:02 capture started (session sources)', '10:25:09 codex: nothing new', '10:25:10 claude-code: loading 2 sessions'],
+    'hooks.log': ['10:24:00 session-end: spawned capture', '09:58:41 prompt: 2 items above min_score', '09:12:03 session-start: 3 facts injected'],
+    'dashboard-jobs.log': ['2026-12-14 03:30 kos dream -> exit 0 (promoted 1)', '2026-12-13 03:00 kos backup -> exit 0'],
+  },
+};
+
+// ---------------------------------------------------------------------------
+// Small helpers shared by all variants.
+// ---------------------------------------------------------------------------
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+function ago(iso) {
+  if (!iso) return '-';
+  const m = Math.round((NOW - new Date(iso)) / 60000);
+  if (m < 0) return 'in ' + (-m < 60 ? -m + ' min' : Math.round(-m / 60) + ' h');
+  if (m < 60) return m + ' min ago';
+  if (m < 1440) return Math.round(m / 60) + ' h ago';
+  return Math.round(m / 1440) + ' d ago';
+}
+const hhmm = iso => iso ? new Date(iso).toISOString().slice(11, 16) : '-';
+const fmt = n => Number(n).toLocaleString('en-US');
+const dur = r => r.finished_at ? Math.round((new Date(r.finished_at) - new Date(r.started_at)) / 1000) + ' s' : '...';
+const pillFor = st => ({ success: 'ok', active: 'ok', failed: 'bad', running: 'run', candidate: 'warn' }[st] || '');
+const fact = id => S.facts.find(f => f.id === id);
+function overall() {
+  const failed = S.sources.filter(s => s.run.status === 'failed').length;
+  const problems = S.sources.reduce((n, s) => n + (s.run.stats.problems || 0), 0);
+  const stale = S.health.snapshot_generation !== S.health.generation;
+  if (failed || !S.health.embedder.ok || !S.health.mcp.ok) return { level: 'bad', text: failed + ' source failing' };
+  if (problems || stale) return { level: 'warn', text: 'warnings' };
+  return { level: 'ok', text: 'all healthy' };
+}
+function toast(msg) { const t = document.getElementById('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('show'), 2600); }
+
+// Confirmation dialog for every action (ADR 6). Nothing leaves the page.
+function confirmAction(title, bodyHtml, onOk) {
+  const m = document.getElementById('modal');
+  document.getElementById('m-title').textContent = title;
+  document.getElementById('m-body').innerHTML = bodyHtml;
+  m.classList.add('open');
+  document.getElementById('m-cancel').onclick = () => m.classList.remove('open');
+  document.getElementById('m-ok').onclick = () => { m.classList.remove('open'); onOk(); render(); };
+}
+const ACT = {
+  confirm(id) { const f = fact(id); confirmAction('Promote fact #' + id, `<p>"${esc(f.text)}"</p><p class="muted">Status candidate &rarr; active. Recorded in fact_events with origin "dashboard".</p>`,
+    () => { f.status = 'active'; S.factEvents.unshift({ fact_id: id, event: 'confirmed', detail: 'by dashboard', at: NOW.toISOString() }); toast('PROTOTYPE: fact #' + id + ' promoted (in memory only)'); }); },
+  retire(id) { const f = fact(id); confirmAction('Retire fact #' + id, `<p>"${esc(f.text)}"</p><p class="muted">The fact stops being recalled; its history is kept.</p>`,
+    () => { f.status = 'retired'; S.factEvents.unshift({ fact_id: id, event: 'retired', detail: 'by dashboard', at: NOW.toISOString() }); toast('PROTOTYPE: fact #' + id + ' retired'); }); },
+  supersede(id) { const f = fact(id); confirmAction('Supersede fact #' + id, `<p class="muted">Old: "${esc(f.text)}"</p><label>New text<textarea id="m-text">${esc(f.text)}</textarea></label>`,
+    () => { const txt = document.getElementById('m-text').value; const nid = Math.max(...S.facts.map(x => x.id)) + 1;
+      f.status = 'superseded'; S.facts.unshift({ id: nid, status: 'active', category: f.category, scope: f.scope, evidence: 1, origin: 'dashboard', text: txt, created_at: NOW.toISOString(), similar: [] });
+      S.factEvents.unshift({ fact_id: id, event: 'superseded', detail: 'by fact ' + nid + ', dashboard', at: NOW.toISOString() }); toast('PROTOTYPE: superseded by #' + nid); }); },
+  job(kind) {
+    const info = { ingest: ['systemctl --user start kos-sync.service', 'Full ingest of all sources, takes the ingest lock. Usually 5 minutes.'],
+      capture: ['systemctl --user start kos-capture.service', 'Targeted run over session sources. No lock, no deletions.'],
+      dream: ['kos dream', 'Promotes candidates with enough evidence, reports similar facts. Logged to dashboard-jobs.log.'],
+      backup: ['kos backup', 'Writes a consistent copy of the database and prunes old copies (keep ' + S.health.backup.keep + ').'] }[kind];
+    if (S.jobs.some(j => j.status === 'running' && j.cmd.includes(kind))) { toast('Already running'); return; }
+    confirmAction('Start ' + kind + ' now', `<p class="mono">${esc(info[0])}</p><p class="muted">${esc(info[1])}</p>`, () => {
+      const j = { cmd: kind === 'ingest' || kind === 'capture' ? 'kos-' + (kind === 'ingest' ? 'sync' : 'capture') + '.service' : 'kos ' + kind, started: NOW.toISOString(), status: 'running', summary: '' };
+      S.jobs.unshift(j); toast('PROTOTYPE: ' + kind + ' started (simulated)');
+      setTimeout(() => { j.status = 'success'; j.summary = 'finished (simulated)'; render(); toast(kind + ' finished'); }, 6000);
+    });
+  },
+};
+
+// ---------------------------------------------------------------------------
+// Shared fragments (kept small on purpose: each variant owns its layout).
+// ---------------------------------------------------------------------------
+function sourcesTable(compact) {
+  return `<table><tr><th>Source</th><th>Last run</th>${compact ? '' : '<th class="num">Docs</th><th class="num">Chunks</th>'}<th class="num">Changed</th><th class="num">New chunks</th><th class="num">Problems</th><th>Duration</th></tr>` +
+    S.sources.map(s => `<tr><td><span class="dot s-${s.run.status}"></span><b>${esc(s.name)}</b> <span class="muted">${esc(s.kind)}</span>
+      ${s.run.error ? `<div class="mono" style="color:var(--bad)">${esc(s.run.error)}</div>` : ''}
+      ${(s.run.stats.problem_entries || []).map(p => `<div class="mono" style="color:var(--warn)">${esc(p)}</div>`).join('')}</td>
+      <td>${esc(s.run.status)} <span class="muted">${ago(s.run.started_at)}</span></td>
+      ${compact ? '' : `<td class="num">${fmt(s.documents)}</td><td class="num">${fmt(s.chunks)}</td>`}
+      <td class="num">${s.run.stats.changed ?? '-'}</td><td class="num">${s.run.stats.chunks_new ?? '-'}</td><td class="num">${s.run.stats.problems ?? '-'}</td><td>${dur(s.run)}</td></tr>`).join('') + '</table>';
+}
+function factActions(f) {
+  if (f.status === 'candidate') return `<button onclick="ACT.confirm(${f.id})">Promote</button><button onclick="ACT.supersede(${f.id})">Edit &amp; supersede</button><button class="danger" onclick="ACT.retire(${f.id})">Retire</button>`;
+  if (f.status === 'active') return `<button onclick="ACT.supersede(${f.id})">Supersede</button><button class="danger" onclick="ACT.retire(${f.id})">Retire</button>`;
+  return '';
+}
+const jobButtons = () => ['ingest', 'capture', 'dream', 'backup'].map(k => `<button onclick="ACT.job('${k}')">Run ${k}</button>`).join(' ');
+const live = () => `<span class="livebadge"><span class="dot"></span>live &middot; updated ${hhmm(NOW.toISOString())}</span>`;
+
+// ---------------------------------------------------------------------------
+// Variant A - Cockpit: sidebar sections, KPI row, cards. Classic ops console.
+// ---------------------------------------------------------------------------
+let A_section = 'overview';
+function VariantA() {
+  const o = overall(), h = S.health;
+  const nav = ['overview', 'sources', 'facts', 'duplicates', 'logs', 'jobs'].map(k => `<a href="#" class="${k === A_section ? 'on' : ''}" onclick="A_section='${k}';render();return false">${k[0].toUpperCase() + k.slice(1)}</a>`).join('');
+  const kpi = (label, val, sub) => `<div class="A-kpi"><span class="muted">${label}</span><b>${val}</b><span class="muted">${sub || ''}</span></div>`;
+  const kpis = `<div class="A-kpis">
+    ${kpi('Status', `<span class="dot s-${o.level}"></span>${o.text}`)}
+    ${kpi('Documents', fmt(S.totals.documents), fmt(S.totals.chunk_links) + ' links')}
+    ${kpi('Chunks', fmt(S.totals.chunks), 'gen ' + h.generation)}
+    ${kpi('Live facts', S.totals.live_facts, S.facts.filter(f => f.status === 'candidate').length + ' candidates')}
+    ${kpi('Database', h.db_size_mb + ' MB', h.disk_free_gb + ' GB free')}
+    ${kpi('Last backup', ago(h.backup.last), h.backup.kept + '/' + h.backup.keep + ' kept')}</div>`;
+  const timers = `<table><tr><th>Unit</th><th>Last</th><th>Result</th><th>Next</th></tr>${S.timers.map(t => `<tr><td class="mono">${t.unit}</td><td>${ago(t.last)}</td><td><span class="pill ${pillFor(t.result)}">${t.result}</span></td><td>${t.next ? ago(t.next) : '-'}</td></tr>`).join('')}</table>`;
+  const health = `<table>
+    <tr><td>Embedder</td><td><span class="dot s-${h.embedder.ok ? 'ok' : 'bad'}"></span>${h.embedder.model} &middot; ${h.embedder.dimensions}d &middot; ${h.embedder.latency_ms} ms</td></tr>
+    <tr><td>Snapshot</td><td><span class="dot s-${h.snapshot_generation === h.generation ? 'ok' : 'warn'}"></span>gen ${h.snapshot_generation} ${h.snapshot_generation === h.generation ? '(fresh)' : '(stale)'}</td></tr>
+    <tr><td>MCP server</td><td><span class="dot s-ok"></span>up ${ago(h.mcp.since)}</td></tr>
+    ${h.hooks.map(k => `<tr><td>Hooks ${k.client}</td><td><span class="dot s-ok"></span>last ok ${ago(k.last_ok)}</td></tr>`).join('')}</table>`;
+  const factsTable = (list) => `<table><tr><th>#</th><th>Fact</th><th>Status</th><th class="num">Evidence</th><th></th></tr>${list.map(f => `<tr><td>${f.id}</td><td>${esc(f.text)}<div class="muted">${f.category} &middot; ${esc(f.scope)} &middot; ${f.origin}${f.similar.length ? ' &middot; similar to #' + f.similar.join(', #') : ''}</div></td><td><span class="pill ${pillFor(f.status)}">${f.status}</span></td><td class="num">${f.evidence}</td><td style="white-space:nowrap">${factActions(f)}</td></tr>`).join('')}</table>`;
+  const logs = Object.entries(S.logs).map(([n, l]) => `<div class="A-card"><h2>${n}</h2><div class="A-log mono">${l.map(esc).join('\n')}</div></div>`).join('');
+  const dups = `<table><tr><th>Chunk</th><th>Score</th><th>Where</th></tr>${S.duplicates.map(d => `<tr><td class="mono">${d.hash}</td><td>${d.score}</td><td>${d.entries.map(e => `<div><span class="pill">${esc(e.source)}</span> ${esc(e.title)}</div>`).join('')}</td></tr>`).join('')}</table>`;
+  const jobs = `<table><tr><th>Job</th><th>Started</th><th>Status</th><th>Result</th></tr>${S.jobs.map(j => `<tr><td class="mono">${esc(j.cmd)}</td><td>${ago(j.started)}</td><td><span class="pill ${pillFor(j.status)}">${j.status}</span></td><td>${esc(j.summary)}</td></tr>`).join('')}</table>`;
+  let main;
+  if (A_section === 'overview') main = kpis + `<div class="A-grid"><div><div class="A-card"><h2>Sources ${live()}</h2>${sourcesTable(true)}</div>
+      <div class="A-card"><h2>Candidate facts to review</h2>${factsTable(S.facts.filter(f => f.status === 'candidate'))}</div></div>
+      <div><div class="A-card"><h2>Actions</h2>${jobButtons()}</div><div class="A-card"><h2>Timers</h2>${timers}</div><div class="A-card"><h2>Health</h2>${health}</div></div></div>`;
+  else if (A_section === 'sources') main = `<div class="A-card"><h2>Sources ${live()}</h2>${sourcesTable(false)}</div>`;
+  else if (A_section === 'facts') main = `<div class="A-card"><h2>Facts</h2>${factsTable(S.facts)}</div><div class="A-card"><h2>Recent fact events</h2><table>${S.factEvents.map(e => `<tr><td>${ago(e.at)}</td><td>#${e.fact_id}</td><td>${e.event}</td><td class="muted">${esc(e.detail)}</td></tr>`).join('')}</table></div>`;
+  else if (A_section === 'duplicates') main = `<div class="A-card"><h2>Duplicate report</h2>${dups}</div>`;
+  else if (A_section === 'logs') main = logs;
+  else main = `<div class="A-card"><h2>Jobs ${jobButtons()}</h2>${jobs}</div><div class="A-card"><h2>Timers</h2>${timers}</div>`;
+  return `<div class="A-wrap"><nav class="A-side"><h1>Knowledge OS</h1>${nav}<p class="muted" style="margin-top:24px;font-size:12px">${S.host}</p></nav><main class="A-main">${main}</main></div>`;
+}
+
+// ---------------------------------------------------------------------------
+// Variant B - Timeline: one chronological stream of everything that happened,
+// filter chips, sticky one-line status. Actions live on the events.
+// ---------------------------------------------------------------------------
+let B_filter = 'all';
+function events() {
+  const ev = [];
+  S.sources.forEach(s => {
+    const st = s.run.stats;
+    let det = s.run.status === 'running' ? 'in progress...' : `${st.changed ?? 0} changed &middot; ${st.chunks_new ?? 0} new chunks &middot; ${st.deleted ?? 0} deleted &middot; ${dur(s.run)}`;
+    if (s.run.error) det = `<span class="mono" style="color:var(--bad)">${esc(s.run.error)}</span>`;
+    ev.push({ at: s.run.started_at, type: 'runs', st: s.run.status, title: `<b>${esc(s.name)}</b> ${s.kind === 'session' ? 'capture' : 'ingest'} ${s.run.status}`, det,
+      acts: s.run.status === 'failed' ? `<button onclick="ACT.job('ingest')">Re-run ingest</button>` : '' });
+    (st.problem_entries || []).forEach(p => ev.push({ at: s.run.finished_at, type: 'problems', st: 'warn', title: `<b>${esc(s.name)}</b> problem entry`, det: `<span class="mono">${esc(p)}</span>` }));
+  });
+  S.factEvents.forEach(e => { const f = fact(e.fact_id); ev.push({ at: e.at, type: 'facts', st: f.status, title: `Fact #${e.fact_id} ${e.event}`, det: `"${esc(f.text)}" <span class="muted">${esc(e.detail)}</span>`, acts: factActions(f) }); });
+  S.jobs.forEach(j => ev.push({ at: j.started, type: 'jobs', st: j.status, title: `<span class="mono">${esc(j.cmd)}</span> ${j.status}`, det: esc(j.summary) }));
+  ev.push({ at: S.health.backup.last, type: 'jobs', st: 'success', title: 'Backup written', det: S.health.backup.size_mb + ' MB' });
+  S.duplicates.forEach(d => ev.push({ at: '2026-12-14T03:30:00Z', type: 'duplicates', st: 'warn', title: `Duplicate across ${d.entries.length} documents`, det: d.entries.map(e => esc(e.source) + ': ' + esc(e.title)).join(' &middot; ') }));
+  return ev.filter(e => e.at).sort((a, b) => new Date(b.at) - new Date(a.at));
+}
+function VariantB() {
+  const o = overall();
+  const chips = ['all', 'runs', 'problems', 'facts', 'jobs', 'duplicates'].map(c => `<button class="${c === B_filter ? 'on' : ''}" onclick="B_filter='${c}';render()">${c}</button>`).join('');
+  let lastDay = '', html = '';
+  events().filter(e => B_filter === 'all' || e.type === B_filter).forEach(e => {
+    const day = e.at.slice(0, 10); if (day !== lastDay) { html += `<div class="B-day">${day === '2026-12-14' ? 'Today' : day}</div>`; lastDay = day; }
+    html += `<div class="B-ev"><div class="t">${hhmm(e.at)}</div><div><span class="dot s-${e.st}"></span></div><div class="body">${e.title}<div class="det muted">${e.det}</div>${e.acts ? `<div class="acts">${e.acts}</div>` : ''}</div></div>`;
+  });
+  const t = S.timers;
+  return `<header class="B-head"><div class="row"><span class="B-status"><span class="dot s-${o.level}"></span>Knowledge OS: ${o.text}</span>
+      <span class="muted">${fmt(S.totals.documents)} docs &middot; ${fmt(S.totals.chunks)} chunks &middot; ${S.totals.live_facts} facts &middot; next sync ${ago(t[0].next)} &middot; next capture ${ago(t[1].next)}</span>${live()}</div>
+      <div class="B-chips">${chips}</div></header>
+    <div class="B-feed">${html}</div>
+    <div class="B-fab">${['ingest', 'capture', 'dream', 'backup'].map(k => `<button class="primary" onclick="ACT.job('${k}')">&#9654; ${k}</button>`).join('')}</div>`;
+}
+
+// ---------------------------------------------------------------------------
+// Variant C - Attention inbox: only what needs the owner, as a triage queue.
+// Everything healthy collapses into "all good" sections below.
+// ---------------------------------------------------------------------------
+function VariantC() {
+  const items = [];
+  S.sources.filter(s => s.run.status === 'failed').forEach(s => items.push({ cls: 'bad', k: 'Source failing', t: `<b>${esc(s.name)}</b> failed ${ago(s.run.finished_at)}`, d: `<div class="mono">${esc(s.run.error)}</div><div class="muted">Last good data ${ago(s.last_ingested)}; documents are kept.</div>`, a: `<button class="primary" onclick="ACT.job('ingest')">Re-run ingest</button>` }));
+  S.sources.filter(s => s.run.stats.problems).forEach(s => items.push({ cls: '', k: 'Problem entries', t: `<b>${esc(s.name)}</b>: ${s.run.stats.problems} items could not be read`, d: (s.run.stats.problem_entries || []).map(p => `<div class="mono">${esc(p)}</div>`).join(''), a: '' }));
+  S.facts.filter(f => f.status === 'candidate').forEach(f => items.push({ cls: 'info', k: 'Candidate fact &middot; evidence ' + f.evidence, t: esc(f.text),
+    d: `<span class="muted">${f.category} &middot; ${esc(f.scope)} &middot; ${f.origin}</span>${f.similar.map(id => `<div style="color:var(--warn)">Similar to active #${id}: "${esc(fact(id).text)}"</div>`).join('')}`, a: factActions(f) }));
+  S.duplicates.forEach(d => items.push({ cls: 'info', k: 'Duplicate' + (d.score < 1 ? ' (near, ' + d.score + ')' : ''), t: d.entries.map(e => esc(e.title)).join(' = '), d: `<span class="muted">${d.entries.map(e => esc(e.source)).join(', ')}</span>`, a: '' }));
+  const running = S.timers.filter(t => t.result === 'running').concat(S.jobs.filter(j => j.status === 'running').map(j => ({ unit: j.cmd })));
+  const o = overall(), h = S.health;
+  const section = (title, body) => `<details class="C-ok"><summary>${title}</summary><div class="inner">${body}</div></details>`;
+  return `<div class="C-wrap"><div class="C-hero"><h1>${items.length ? items.length + ' things need you' : 'Nothing needs you'}</h1>${live()}</div>
+    <p class="muted">${running.length ? 'Running now: ' + running.map(r => `<span class="pill run">${esc(r.unit)}</span>`).join(' ') : 'Nothing running.'} &middot; next sync ${ago(S.timers[0].next)}</p>
+    ${items.length ? items.map(i => `<div class="C-item ${i.cls}"><div style="flex:1;min-width:240px"><div class="k">${i.k}</div><div>${i.t}</div><div>${i.d}</div></div><div class="acts">${i.a}</div></div>`).join('') : '<div class="C-done">&#10003; All clear</div>'}
+    <h3 style="margin-top:30px">Everything else</h3>
+    ${section(`Sources &middot; ${S.sources.filter(s => s.run.status === 'success').length}/${S.sources.length} healthy`, sourcesTable(false))}
+    ${section(`Store &middot; ${fmt(S.totals.documents)} documents, ${fmt(S.totals.chunks)} chunks, ${h.db_size_mb} MB`, `<p>Generation ${h.generation}, snapshot ${h.snapshot_generation === h.generation ? 'fresh' : 'stale'} &middot; ${h.embedder.model} ${h.embedder.dimensions}d &middot; ${h.disk_free_gb} GB free</p>`)}
+    ${section(`Facts &middot; ${S.totals.live_facts} live`, `<table>${S.facts.map(f => `<tr><td>#${f.id}</td><td>${esc(f.text)}</td><td><span class="pill ${pillFor(f.status)}">${f.status}</span></td></tr>`).join('')}</table>`)}
+    ${section(`Services &middot; MCP up, hooks ok, backup ${ago(h.backup.last)}`, `<table>${S.timers.map(t => `<tr><td class="mono">${t.unit}</td><td>${t.result}</td><td>last ${ago(t.last)}</td><td>next ${t.next ? ago(t.next) : '-'}</td></tr>`).join('')}</table>`)}
+    ${section('Jobs and actions', `<p>${jobButtons()}</p><table>${S.jobs.map(j => `<tr><td class="mono">${esc(j.cmd)}</td><td>${ago(j.started)}</td><td>${j.status}</td><td>${esc(j.summary)}</td></tr>`).join('')}</table>`)}
+    ${section('Logs', Object.entries(S.logs).map(([n, l]) => `<h4>${n}</h4><pre class="mono">${l.map(esc).join('\n')}</pre>`).join(''))}
+  </div>`;
+}
+
+// ---------------------------------------------------------------------------
+// Variant D - Pipeline map: the system drawn as its data flow
+// (sources -> ingest/capture -> store -> consumers). Click a node to drill down.
+// Leaves room for the knowledge graph view later.
+// ---------------------------------------------------------------------------
+let D_sel = 'notion';
+function VariantD() {
+  const h = S.health, cls = st => ({ success: 'ok', failed: 'bad', running: 'run', active: 'ok' }[st] || 'warn');
+  const node = (id, c, title, sub) => `<div class="D-node ${c} ${D_sel === id ? 'sel' : ''}" onclick="D_sel='${id}';render()"><b>${title}</b><small>${sub}</small></div>`;
+  const srcs = S.sources.map(s => node(s.name, s.run.stats.problems && s.run.status === 'success' ? 'warn' : cls(s.run.status), esc(s.name), `${fmt(s.documents)} docs &middot; ${s.run.status} ${ago(s.run.started_at)}`)).join('');
+  const procs = node('kos-sync', cls(S.timers[0].result), 'Ingest (kos-sync)', `last ${ago(S.timers[0].last)} &middot; next ${ago(S.timers[0].next)}`) + node('kos-capture', cls(S.timers[1].result), 'Capture', `${S.timers[1].result} &middot; next ${ago(S.timers[1].next)}`) + node('dream', 'ok', 'Dreaming', `last ${ago(S.jobs.find(j => j.cmd === 'kos dream').started)}`);
+  const store = node('store', 'ok', 'SQLite store', `${fmt(S.totals.chunks)} chunks &middot; ${h.db_size_mb} MB`) + node('snapshot', h.snapshot_generation === h.generation ? 'ok' : 'warn', 'Vector snapshot', 'gen ' + h.snapshot_generation) + node('facts', S.facts.some(f => f.status === 'candidate') ? 'warn' : 'ok', 'Facts', `${S.totals.live_facts} live &middot; ${S.facts.filter(f => f.status === 'candidate').length} to review`) + node('backup', 'ok', 'Backups', `last ${ago(h.backup.last)}`);
+  const out = node('mcp', 'ok', 'MCP server', 'up ' + ago(h.mcp.since)) + h.hooks.map(k => node('hook-' + k.client, 'ok', 'Hooks: ' + k.client, 'last ok ' + ago(k.last_ok))).join('') + node('embedder', h.embedder.ok ? 'ok' : 'bad', 'Embedder', `${h.embedder.model} &middot; ${h.embedder.latency_ms} ms`);
+  let detail;
+  const src = S.sources.find(s => s.name === D_sel);
+  if (src) detail = `<h2><span class="dot s-${src.run.status}"></span>${esc(src.name)} <span class="muted">${src.kind}</span></h2>
+      ${src.run.error ? `<p class="mono" style="color:var(--bad)">${esc(src.run.error)}</p>` : ''}
+      <table>${Object.entries(src.run.stats).filter(([k]) => k !== 'problem_entries').map(([k, v]) => `<tr><td>${k}</td><td class="num">${v}</td></tr>`).join('')}<tr><td>documents</td><td class="num">${fmt(src.documents)}</td></tr><tr><td>duration</td><td class="num">${dur(src.run)}</td></tr></table>
+      ${(src.run.stats.problem_entries || []).map(p => `<div class="mono" style="color:var(--warn)">${esc(p)}</div>`).join('')}
+      <p><button onclick="ACT.job('${src.kind === 'session' ? 'capture' : 'ingest'}')">Run ${src.kind === 'session' ? 'capture' : 'ingest'} now</button></p>`;
+  else if (D_sel === 'facts') detail = `<h2>Facts</h2><table>${S.facts.map(f => `<tr><td>#${f.id}</td><td>${esc(f.text)}</td><td><span class="pill ${pillFor(f.status)}">${f.status}</span></td><td style="white-space:nowrap">${factActions(f)}</td></tr>`).join('')}</table>`;
+  else if (D_sel === 'kos-sync' || D_sel === 'kos-capture') detail = `<h2>${D_sel}</h2><pre class="mono">${S.logs[D_sel === 'kos-sync' ? 'journald kos-sync' : 'capture.log'].map(esc).join('\n')}</pre><button onclick="ACT.job('${D_sel === 'kos-sync' ? 'ingest' : 'capture'}')">Start now</button>`;
+  else if (D_sel === 'store') detail = `<h2>SQLite store</h2><p>${fmt(S.totals.documents)} documents &middot; ${fmt(S.totals.chunks)} chunks &middot; ${fmt(S.totals.chunk_links)} provenance links &middot; generation ${h.generation} &middot; WAL ${h.wal_mb} MB &middot; ${h.disk_free_gb} GB free</p><h3>Duplicate report</h3>${S.duplicates.map(d => `<div>${d.entries.map(e => esc(e.source) + ': ' + esc(e.title)).join(' = ')} <span class="muted">(${d.score})</span></div>`).join('')}`;
+  else if (D_sel === 'dream' || D_sel === 'backup') detail = `<h2>${D_sel}</h2><pre class="mono">${S.logs['dashboard-jobs.log'].map(esc).join('\n')}</pre><button onclick="ACT.job('${D_sel}')">Run ${D_sel} now</button>`;
+  else detail = `<h2>${esc(D_sel)}</h2><pre class="mono">${S.logs['hooks.log'].map(esc).join('\n')}</pre>`;
+  return `<div class="D-wrap"><div class="D-top"><h1 style="margin:0;font-size:20px">Knowledge OS &middot; data flow</h1>${live()}</div>
+    <div class="D-map"><div class="D-col">${srcs}</div><div class="D-arrow">&#8594;</div><div class="D-col">${procs}</div><div class="D-arrow">&#8594;</div><div class="D-col">${store}</div><div class="D-arrow">&#8594;</div><div class="D-col">${out}</div></div>
+    <div class="D-detail">${detail}</div></div>`;
+}
+
+// ---------------------------------------------------------------------------
+// Switcher and simulated live updates.
+// ---------------------------------------------------------------------------
+const VARIANTS = { A: ['Cockpit', VariantA], B: ['Timeline', VariantB], C: ['Attention inbox', VariantC], D: ['Pipeline map', VariantD] };
+const KEYS = Object.keys(VARIANTS);
+let current = new URLSearchParams(location.search).get('variant');
+if (!VARIANTS[current]) current = 'A';
+function render() {
+  document.getElementById('app').innerHTML = VARIANTS[current][1]();
+  document.getElementById('sw-label').textContent = `PROTOTYPE ${current} (${VARIANTS[current][0]})`;
+}
+function go(step) {
+  current = KEYS[(KEYS.indexOf(current) + step + KEYS.length) % KEYS.length];
+  const u = new URL(location.href); u.searchParams.set('variant', current); history.replaceState(null, '', u);
+  window.scrollTo(0, 0); render();
+}
+document.getElementById('sw-prev').onclick = () => go(-1);
+document.getElementById('sw-next').onclick = () => go(1);
+document.addEventListener('keydown', e => {
+  if (e.target.closest('input, textarea, [contenteditable]') || document.getElementById('modal').classList.contains('open')) return;
+  if (e.key === 'ArrowLeft') go(-1); if (e.key === 'ArrowRight') go(1);
+});
+// Simulated SSE: the running capture finishes 12 s after load.
+setTimeout(() => {
+  const s = S.sources.find(x => x.name === 'claude-code');
+  s.run = { status: 'success', started_at: '2026-12-14T10:25:02Z', finished_at: '2026-12-14T10:25:40Z', error: '', stats: { scanned: 1632, changed: 2, skipped: 1630, deleted: 0, problems: 0, chunks_new: 23, chunks_reused: 5 } };
+  s.documents += 2; S.totals.documents += 2; S.totals.chunks += 23; S.health.generation += 1; S.health.snapshot_generation += 1;
+  S.timers[1].result = 'success'; S.logs['capture.log'].push('10:25:40 claude-code: 2 changed, 23 new chunks');
+  render(); toast('live: claude-code capture finished');
+}, 12000);
+render();
+</script>
+</body>
+</html>
