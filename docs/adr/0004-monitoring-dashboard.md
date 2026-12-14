@@ -54,6 +54,7 @@ new dependencies without the owner's approval.
    review, actions, timers and health. Chosen by the owner over a timeline, an
    attention inbox and a pipeline map; the four variants are kept on the
    `prototype/dashboard` branch.
+10. Interface text is in English, like the CLI and the documentation.
 
 ## Consequences
 
