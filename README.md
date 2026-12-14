@@ -249,6 +249,11 @@ kos capture [TRANSCRIPT|URI...] [--source S] | kos hook EVENT
   with MinHash clusters.
 - The HTTP MCP transport has no authentication and only binds to loopback;
   use stdio (the default) or an authenticating proxy.
+- Session transcripts (Claude Code, Codex) and OpenCode rows that are not
+  valid JSON are skipped without a report. The last line of a live transcript
+  is often half-written and is read whole on the next capture; a line that
+  stays broken (a client crash) holds no recoverable text, and the indexed
+  copy of a damaged session is kept.
 - Compressed Codex archives (`~/.codex/archived_sessions/*.jsonl.zst`) are not
   read; sessions are captured before Codex archives them.
 - Google Drive through rclone's shared client ID is heavily rate-limited;
