@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="kos-csrf" content="{{CSRF_TOKEN}}">
+<title>Knowledge OS</title>
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<div class="layout">
+  <nav class="side" id="nav">
+    <h1>Knowledge OS</h1>
+    <a href="#/overview" data-section="overview">Overview</a>
+    <a href="#/sources" data-section="sources">Sources</a>
+    <a href="#/facts" data-section="facts">Facts</a>
+    <a href="#/duplicates" data-section="duplicates">Duplicates</a>
+    <a href="#/logs" data-section="logs">Logs</a>
+    <a href="#/jobs" data-section="jobs">Jobs</a>
+    <p class="live" id="live"><span class="dot"></span><span id="live-text">connecting</span></p>
+  </nav>
+  <main class="main" id="main"><p class="muted">Loading...</p></main>
+</div>
+
+<dialog id="confirm">
+  <form method="dialog">
+    <h3 id="confirm-title"></h3>
+    <div id="confirm-body"></div>
+    <div class="dialog-buttons">
+      <button value="cancel" type="submit">Cancel</button>
+      <button value="ok" type="submit" class="primary" id="confirm-ok">Confirm</button>
+    </div>
+  </form>
+</dialog>
+<div id="toast" role="status"></div>
+
+<script src="/static/util.js"></script>
+<script src="/static/sections.js"></script>
+<script src="/static/app.js"></script>
+</body>
+</html>

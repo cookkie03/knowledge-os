@@ -1,0 +1,12 @@
+[Unit]
+Description=Knowledge OS dashboard (HTTP on localhost; tailnet access through tailscale serve)
+After=network-online.target
+
+[Service]
+Type=simple
+ExecStart=@KOS@ dashboard
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

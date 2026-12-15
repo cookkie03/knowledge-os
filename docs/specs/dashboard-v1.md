@@ -1,6 +1,6 @@
 # Dashboard v1: specification
 
-Status: Draft for implementation. Issue #36. Decisions: ADR 4 (process, stack,
+Status: Implemented on branch claude/monitoring-ui-b72442; awaiting the owner check of section 11. Issue #36. Decisions: ADR 4 (process, stack,
 versions, layout), ADR 5 (network boundary), ADR 6 (actions). Terms:
 [GLOSSARY](../GLOSSARY.md). Layout reference: variant A ("cockpit") on the
 `prototype/dashboard` branch.
@@ -44,7 +44,9 @@ ADR 3 package list are updated.
 |---|---|
 | `dashboard/server.py` | `ThreadingHTTPServer`, routing, the request checks of section 6, JSON and static responses, `serve(config, host, port)` |
 | `dashboard/views.py` | Read model: builds the JSON of every GET endpoint from a read-only connection; no HTML |
-| `dashboard/actions.py` | POST handlers: validate input, call `memory` or start jobs, write `dashboard-jobs.log` |
+| `dashboard/security.py` | The request checks of section 6 |
+| `dashboard/actions.py` | POST handlers: validate input, call `memory` or start jobs |
+| `dashboard/jobs.py` | Dashboard jobs (dream, backup), their in-memory table and `dashboard-jobs.log` |
 | `dashboard/system.py` | Thin wrappers around `systemctl --user` and `journalctl --user` (argument lists, timeouts, "unavailable" when missing) |
 | `dashboard/events.py` | The change watcher thread and the SSE client registry |
 | `dashboard/static/index.html`, `app.js`, `app.css` | The page; served from the package |
@@ -85,7 +87,7 @@ error.
 ## 5. CLI, service and install
 
 - `kos dashboard [--host HOST] [--port PORT]`: the flags override the
-  configuration. A non-loopback host exits with status 2 and a message naming
+  configuration. A non-loopback host exits with status 1 and a message naming
   ADR 5. The command prints the local URL and the `tailscale serve` command of
   ADR 5 with the configured port, but never runs it.
 - `deploy/systemd/kos-dashboard.service`, modelled on `kos-mcp.service`:

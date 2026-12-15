@@ -45,3 +45,6 @@ src = ["src", "tests"]
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP"]
 ignore = ["E501"]
+
+[tool.setuptools.package-data]
+"knowledge_os.dashboard" = ["static/*"]

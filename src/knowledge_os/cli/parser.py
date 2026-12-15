@@ -102,6 +102,11 @@ def build_parser():
     sub.add_argument("--path", default="/mcp")
     sub.set_defaults(func=commands.cmd_mcp)
 
+    sub = subcommands.add_parser("dashboard", help="run the browser dashboard on a loopback address (ADR 4 and 5)")
+    sub.add_argument("--host", default=None, help="loopback address to bind (default from [dashboard] host)")
+    sub.add_argument("--port", type=int, default=None, help="port (default from [dashboard] port, 8744)")
+    sub.set_defaults(func=commands.cmd_dashboard)
+
     sub = subcommands.add_parser("hook", help="handle a Claude Code or Codex hook event (reads JSON on stdin)")
     sub.add_argument("event", choices=["session-start", "prompt", "session-end"])
     sub.set_defaults(func=commands.cmd_hook)

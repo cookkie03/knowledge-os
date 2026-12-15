@@ -10,6 +10,7 @@ Terms are defined in [docs/GLOSSARY.md](docs/GLOSSARY.md); decisions are in
 |---|---|
 | `cli/` | The `kos` command: `parser.py` (subcommands), `commands.py` (runtime commands), `setup_commands.py` (`init`, `doctor`), `output.py`, `__init__.py` (`main`, dispatch) |
 | `agents/` | What agent clients talk to: `mcp_server.py` (MCP tools), `hooks.py` (session-start, prompt and session-end hooks), `integrations.py` (register the server and hooks with Claude Code and Codex) |
+| `dashboard/` | The optional browser dashboard (`kos dashboard`, ADR 4-6): `server.py` (HTTP server, routing), `security.py` (request checks), `views.py` (read model), `actions.py` (fact and job actions), `jobs.py` (dream/backup jobs and their log), `events.py` (live updates), `system.py` (`systemctl`/`journalctl`), `static/` (the page) |
 | `ingest/` | Sources to indexed documents: `pipeline.py` (scan, load, scrub, chunk, embed, write, deletion guard, lock), `chunking.py`, `convert.py` (files to text) |
 | `ingest/sources/` | One adapter per source type (`scan`, `load`, optional `prepare`); `conversations.py` holds rendering, JSON Lines reading and session scanning shared by the conversation sources |
 | `search.py` | Dense retrieval over the vector snapshot, identifier boost, same-document context |
@@ -19,13 +20,14 @@ Terms are defined in [docs/GLOSSARY.md](docs/GLOSSARY.md); decisions are in
 | `embedding.py` | Ollama embedder and the deterministic offline embedder |
 | `scrub.py` | Secret scrubber applied before anything is stored or embedded |
 | `config.py`, `runtime.py`, `text.py` | Configuration, wiring of config + database + embedder, text hashing and timestamps |
+| `logfiles.py` | Rotation and tail reading of the plain-text logs in the data directory |
 
 ## Dependency direction
 
 Imports point from the outside in, never back:
 
 ```text
-cli  ->  agents  ->  search, memory, maintenance, ingest  ->  store  ->  text, config
+cli  ->  agents, dashboard  ->  search, memory, maintenance, ingest  ->  store  ->  text, config
                                          \-> embedding, scrub
 ```
 
