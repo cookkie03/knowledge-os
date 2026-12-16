@@ -92,12 +92,41 @@ def _embedder_info(config):
         return info
 
 
-# Time of the last line in hooks.log (lines start with an ISO timestamp).
-def _last_hook_time(config):
-    lines = tail(Path(config["data_dir"]) / "hooks.log", 1)
-    if not lines:
-        return None
-    return lines[-1].split(" ", 1)[0]
+# Hook failures from hooks.log. The hooks only write there when something
+# goes wrong (a timeout, an unreadable payload), so this is an error count,
+# not an activity signal. Entries start with an ISO timestamp; traceback
+# lines in between do not, and are skipped.
+def _hook_errors(config):
+    lines = tail(Path(config["data_dir"]) / "hooks.log", 5000)
+    since = _now() - timedelta(hours=24)
+    last = None
+    recent = 0
+    for line in lines:
+        stamp = line.split(" ", 1)[0]
+        if len(stamp) < 19 or not stamp[:4].isdigit() or "failed" not in line:
+            continue
+        try:
+            moment = datetime.fromisoformat(stamp)
+        except ValueError:
+            continue
+        last = stamp
+        if moment >= since:
+            recent += 1
+    return {"last_error": last, "errors_24h": recent}
+
+
+# The most recently ingested documents (title and source only, no content),
+# so the overview shows what actually came in.
+def recent_documents(db, limit=15):
+    rows = db.execute(
+        "SELECT id, source, title, kind, ingested_at FROM documents ORDER BY ingested_at DESC, id DESC LIMIT ?",
+        (int(limit),),
+    )
+    result = []
+    for row in rows:
+        result.append({"id": row["id"], "source": row["source"], "title": row["title"], "kind": row["kind"],
+                       "ingested_at": row["ingested_at"]})
+    return result
 
 
 # Store, snapshot, embedder, disk and backup state.
@@ -114,7 +143,7 @@ def health(config, db):
         "index_model": get_meta(db, "embedding_model"),
         "embedder": _embedder_info(config),
         "backup": _backup_info(config),
-        "last_hook": _last_hook_time(config),
+        "hooks": _hook_errors(config),
     }
 
 
@@ -131,8 +160,10 @@ def _status(sources, health_info, units):
     if health_info["embedder"]["reachable"] is False:
         bad.append("embedder unreachable")
     mcp = (units.get("mcp") or {}).get("service")
-    if mcp and mcp["installed"] and mcp["active_state"] not in ("active", "activating", "reloading"):
-        bad.append("MCP server is not running")
+    if mcp and mcp.get("enabled") and mcp["active_state"] not in ("active", "activating", "reloading"):
+        bad.append("MCP server is enabled but not running")
+    if health_info["hooks"]["errors_24h"]:
+        warn.append(f"{health_info['hooks']['errors_24h']} hook errors in the last 24 h (see Logs > hooks)")
     if health_info["published_generation"] != health_info["generation"]:
         warn.append("vector snapshot is stale")
     last_backup = health_info["backup"]["last"]
@@ -172,6 +203,7 @@ def overview(config, db):
         "status": _status(source_info, health_info, units),
         "totals": runs.totals(db),
         "candidates": candidates,
+        "recent_documents": recent_documents(db),
         "sources": source_info,
         "health": health_info,
         "units": units,

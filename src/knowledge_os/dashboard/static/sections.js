@@ -71,13 +71,13 @@ function sourcesTable(sources, full) {
       h("td", { class: "nowrap" }, run.status || "never", " ", run.started_at ? ago(run.started_at) : ""),
       full ? h("td", { class: "num" }, number(s.documents)) : null,
       full ? h("td", { class: "num" }, number(s.chunks)) : null,
-      h("td", { class: "num" }, run.status ? number(changed) : "-"),
+      h("td", { class: "num" }, run.status ? h("span", { title: number(stats.unchanged) + " unchanged" }, number(changed) + " / " + number(stats.scanned)) : "-"),
       full ? h("td", { class: "num" }, number(stats.deleted)) : null,
       h("td", { class: "num" }, number(stats.embedded_chunks)),
       h("td", { class: "num" }, stats.seconds !== undefined ? stats.seconds + " s" : "-"));
   });
-  const headers = full ? ["Source", "Last run", "#Docs", "#Chunks", "#Changed", "#Deleted", "#Embedded", "#Duration"]
-                       : ["Source", "Last run", "#Changed", "#Embedded", "#Duration"];
+  const headers = full ? ["Source", "Last run", "#Docs", "#Chunks", "#Changed / scanned", "#Deleted", "#Embedded", "#Duration"]
+                       : ["Source", "Last run", "#Changed / scanned", "#Embedded", "#Duration"];
   return rows.length ? table(headers, rows) : h("p", { class: "muted" }, "No sources configured yet.");
 }
 
@@ -121,7 +121,15 @@ function healthTable(health) {
     row("Database", "ok", bytes(health.database_bytes) + " + WAL " + bytes(health.wal_bytes)),
     row("Disk", health.disk_free_bytes / health.disk_total_bytes < 0.05 ? "warn" : "ok", bytes(health.disk_free_bytes) + " free"),
     row("Backup", health.backup.last ? "ok" : "warn", health.backup.last ? ago(health.backup.last) : "none", " · " + health.backup.count + " kept (keep " + health.backup.keep + ")"),
-    row("Hooks", health.last_hook ? "ok" : "", "last activity ", ago(health.last_hook)));
+    row("Hook errors", health.hooks.errors_24h ? "warn" : "ok", health.hooks.errors_24h + " in the last 24 h",
+      health.hooks.last_error ? h("span", { class: "muted" }, " \u00B7 last ", ago(health.hooks.last_error)) : null));
+}
+
+// The latest documents written to the store: titles and sources only.
+function recentTable(documents) {
+  if (!documents.length) return h("p", { class: "muted" }, "Nothing indexed yet.");
+  return table(["When", "Source", "Title"], documents.map((d) => h("tr", {},
+    h("td", { class: "nowrap" }, ago(d.ingested_at)), h("td", {}, pill(d.source, "")), h("td", {}, d.title || "(untitled)", " ", h("span", { class: "muted" }, d.kind)))));
 }
 
 function overviewSection(o, candidates) {
@@ -136,7 +144,8 @@ function overviewSection(o, candidates) {
       kpi("Database", bytes(o.health.database_bytes), h("span", { class: "muted" }, bytes(o.health.disk_free_bytes) + " free")),
       kpi("Last backup", o.health.backup.last ? ago(o.health.backup.last) : "none", h("span", { class: "muted" }, o.health.backup.count + " kept"))),
     h("div", { class: "grid" },
-      h("div", {}, card("Sources", sourcesTable(o.sources, false)), card("Candidate facts to review", factsTable(candidates))),
+      h("div", {}, card("Sources", sourcesTable(o.sources, false)), card("Recently indexed", recentTable(o.recent_documents)),
+        card("Candidate facts to review", factsTable(candidates))),
       h("div", {}, card("Actions", jobButtons(o)), card("Timers", unitsTable(o.units)), card("Health", healthTable(o.health)))),
   ];
 }

@@ -50,11 +50,12 @@ def _iso_from_usec(value):
     return datetime.fromtimestamp(int(value) / 1_000_000, tz=UTC).isoformat(timespec="seconds")
 
 
-# Properties of one service: ActiveState, Result, LoadState, ExecMainStatus.
+# Properties of one service: ActiveState, Result, LoadState, UnitFileState,
+# ExecMainStatus.
 # Returns None when systemd is unavailable.
 def service_state(service):
     result = _run(["systemctl", "--user", "show", service,
-                   "-p", "ActiveState", "-p", "Result", "-p", "LoadState", "-p", "ExecMainStatus"])
+                   "-p", "ActiveState", "-p", "Result", "-p", "LoadState", "-p", "UnitFileState", "-p", "ExecMainStatus"])
     if result is None or result.returncode != 0:
         return None
     state = {}
@@ -65,6 +66,7 @@ def service_state(service):
         "active_state": state.get("ActiveState", ""),
         "result": state.get("Result", ""),
         "installed": state.get("LoadState", "") == "loaded",
+        "enabled": state.get("UnitFileState", "") in ("enabled", "enabled-runtime", "linked", "alias"),
         "exit_status": state.get("ExecMainStatus", ""),
     }
 

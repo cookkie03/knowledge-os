@@ -4,8 +4,8 @@
 "use strict";
 
 const SECTIONS = ["overview", "sources", "facts", "duplicates", "logs", "jobs"];
-const LOG_NAMES = ["journal-sync", "journal-capture", "hooks", "capture", "dashboard-jobs", "journal-mcp", "journal-dashboard"];
-const view = { section: "overview", factStatus: "candidate", logName: "journal-sync", near: false };
+const LOG_NAMES = ["journal-capture", "journal-sync", "hooks", "capture", "dashboard-jobs", "journal-mcp", "journal-dashboard"];
+const view = { section: "overview", factStatus: "candidate", logName: "journal-capture", near: false };
 
 function currentSection() {
   const name = (location.hash || "").replace(/^#\/?/, "");
@@ -62,7 +62,7 @@ const AFFECTS = {
   facts: ["overview", "facts"],
   logs: ["logs", "jobs"],
   jobs: ["overview", "jobs"],
-  units: ["overview", "sources", "jobs"],
+  units: ["overview", "sources", "jobs", "logs"],
 };
 
 let pending = null;

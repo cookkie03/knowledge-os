@@ -31,7 +31,7 @@ class FakeSystem:
 
     def service_state(self, service):
         return {"active_state": self.states.get(service, "inactive"), "result": "success",
-                "installed": True, "exit_status": "0"}
+                "installed": True, "enabled": True, "exit_status": "0"}
 
     def timer_times(self, timers):
         return {name: {"last": None, "next": None} for name in timers}
@@ -359,3 +359,25 @@ def test_doctor_reports_dashboard_state(dashboard, runtime):
     config["dashboard"]["port"] = probe.getsockname()[1]
     probe.close()
     assert setup_commands._check_dashboard(config)[0] == "info"
+
+
+def test_hook_errors_and_disabled_mcp_in_status(dashboard, runtime, tmp_path, fake_system, monkeypatch):
+    recent = views._now().isoformat(timespec="seconds")
+    (tmp_path / "data" / "hooks.log").write_text(
+        f"2020-01-01T00:00:00+00:00 hook prompt failed after 8.0s:\nTraceback (most recent call last):\n"
+        f"{recent} hook prompt failed after 0.0s:\n  some traceback line\n\n", encoding="utf-8")
+    original = fake_system.service_state
+
+    def mcp_disabled(service):
+        state = original(service)
+        if service == "kos-mcp.service":
+            state.update(active_state="inactive", enabled=False)
+        return state
+
+    monkeypatch.setattr(system, "service_state", mcp_disabled)
+    status, overview = dashboard.get("/api/overview")
+    assert status == 200
+    assert overview["health"]["hooks"] == {"last_error": recent, "errors_24h": 1}
+    assert overview["status"]["level"] == "warn"
+    assert not any("MCP" in reason for reason in overview["status"]["reasons"])
+    assert overview["recent_documents"] == []
