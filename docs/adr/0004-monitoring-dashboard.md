@@ -36,7 +36,9 @@ new dependencies without the owner's approval.
    journald (`journalctl --user -u kos-sync`, `kos-capture`).
 6. **What is shown**: titles, URIs, fact texts and log lines are shown, because
    the page is reachable only by the owner (ADR 5). Chunk text is not shown in
-   the first version. Tests and prototypes use synthetic data only.
+   the first version; from v2 search hits and document pages show it
+   (amended 2026-12-16 with the owner, see `docs/specs/dashboard-v2.md`).
+   Tests and prototypes use synthetic data only.
 7. **Delivered in versions, each followed by a short check by the owner**:
    - v1: monitoring (sources and last runs, totals, facts and their history,
      duplicate report, log tails, timer state, system health: database size,

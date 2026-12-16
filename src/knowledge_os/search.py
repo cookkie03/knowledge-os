@@ -43,7 +43,7 @@ def extract_identifiers(query):
 
 # Refuse a `since` filter that is not an ISO date or date-time. Dates are
 # compared as strings in SQL, so any other text would filter silently wrong.
-def _check_since(since):
+def check_since(since):
     if not since:
         return
     try:
@@ -129,7 +129,7 @@ def search(db, embedder, config, query, k=None, sources=None, kinds=None, since=
     query = (query or "").strip()
     if not query or k <= 0:
         return []
-    _check_since(since)
+    check_since(since)
     allowed = documents.filtered_chunk_ids(db, sources=sources, kinds=kinds, since=since)
     if allowed is not None and not allowed:
         return []

@@ -129,7 +129,7 @@ function healthTable(health) {
 function recentTable(documents) {
   if (!documents.length) return h("p", { class: "muted" }, "Nothing indexed yet.");
   return table(["When", "Source", "Title"], documents.map((d) => h("tr", {},
-    h("td", { class: "nowrap" }, ago(d.ingested_at)), h("td", {}, pill(d.source, "")), h("td", {}, d.title || "(untitled)", " ", h("span", { class: "muted" }, d.kind)))));
+    h("td", { class: "nowrap" }, ago(d.ingested_at)), h("td", {}, pill(d.source, "")), h("td", {}, h("a", { href: "#/documents/" + d.id }, d.title || "(untitled)"), " ", h("span", { class: "muted" }, d.kind)))));
 }
 
 function overviewSection(o, candidates) {

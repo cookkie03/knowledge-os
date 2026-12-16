@@ -220,8 +220,10 @@ def recall(db, embedder, query, k=5, scope=None, include_candidates=True, min_sc
     return result
 
 
-# List facts, newest first, optionally filtered by status and category.
-def list_facts(db, status=None, category=None, limit=100):
+# List facts, newest first, optionally filtered by status, category and a
+# piece of text. The text filter uses instr() rather than LIKE, so "%" and "_"
+# in it are matched literally; SQLite's lower() folds ASCII letters only.
+def list_facts(db, status=None, category=None, limit=100, text=None):
     query = "SELECT * FROM facts WHERE 1 = 1"
     params = []
     if status:
@@ -230,6 +232,9 @@ def list_facts(db, status=None, category=None, limit=100):
     if category:
         query += " AND category = ?"
         params.append(category)
+    if text:
+        query += " AND instr(lower(text), lower(?)) > 0"
+        params.append(text)
     query += " ORDER BY updated_at DESC, id DESC LIMIT ?"
     params.append(int(limit))
     result = []

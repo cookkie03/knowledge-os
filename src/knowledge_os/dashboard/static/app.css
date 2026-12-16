@@ -56,6 +56,18 @@ th { font-weight: 600; color: var(--muted); font-size: 12px; text-transform: upp
 .num { text-align: right; font-variant-numeric: tabular-nums; }
 .nowrap { white-space: nowrap; }
 .log { background: #0e1117; color: #cfd6e4; border-radius: 8px; padding: 10px; max-height: 60vh; overflow: auto; white-space: pre-wrap; word-break: break-word; margin: 0; }
+.grow { flex: 1 1 260px; min-width: 0; }
+.notice { border-color: var(--warn); color: var(--warn); }
+.hit { padding: 10px 0; border-bottom: 1px solid var(--line); }
+.hit:last-child { border-bottom: 0; }
+.hit-head { display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; }
+.hit-head .score { margin-left: auto; font-variant-numeric: tabular-nums; }
+.hit-text { white-space: pre-wrap; word-break: break-word; margin-top: 6px; }
+.hit-text mark { background: none; color: var(--text); }
+.hit-text .context { color: var(--muted); }
+.doc-text { white-space: pre-wrap; word-break: break-word; font: inherit; margin: 0; }
+a { color: var(--accent); }
+.side a { color: var(--text); }
 .history { margin: 6px 0 0; padding-left: 16px; font-size: 12.5px; }
 
 dialog { border: 0; border-radius: 10px; padding: 20px; width: min(480px, 92vw); background: var(--panel); color: var(--text); box-shadow: 0 10px 40px rgba(0,0,0,.3); }

@@ -28,6 +28,7 @@ JOURNAL_LOGS = {"journal-sync": "sync", "journal-capture": "capture", "journal-m
                 "journal-dashboard": "dashboard"}
 MAX_LOG_LINES = 1000
 MAX_FACTS = 500
+MAX_FACT_TEXT_FILTER = 200
 FACT_STATUSES = ("candidate", "active", "superseded", "retired")
 
 BACKUP_WARN_HOURS = 48
@@ -213,12 +214,16 @@ def overview(config, db):
     }
 
 
-# Facts filtered by status and category, newest change first.
-def facts(db, status=None, category=None, limit=100):
+# Facts filtered by status, category and a piece of their text, newest
+# change first.
+def facts(db, status=None, category=None, limit=100, text=None):
     if status and status not in FACT_STATUSES:
         raise ValueError(f"unknown status {status!r}")
+    if text and len(text) > MAX_FACT_TEXT_FILTER:
+        raise ValueError(f"the text filter is longer than {MAX_FACT_TEXT_FILTER} characters")
     limit = max(1, min(int(limit), MAX_FACTS))
-    rows = memory.list_facts(db, status=status or None, category=category or None, limit=limit)
+    rows = memory.list_facts(db, status=status or None, category=category or None, limit=limit,
+                             text=text or None)
     counts = {}
     for row in db.execute("SELECT status, COUNT(*) AS n FROM facts GROUP BY status"):
         counts[row["status"]] = row["n"]

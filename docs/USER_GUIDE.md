@@ -368,6 +368,14 @@ report, timers, health and logs. It updates by itself while open. It can also
 promote, retire or supersede a fact and start an ingest, a capture, `dream` or
 `backup`; every action asks for confirmation and is recorded.
 
+**Search and documents.** The Search section runs the same search as
+`kos search` and the MCP server, semantic by default or by keyword, with
+filters by source and kind; each hit shows its text and links to its
+document. If the embedder does not answer, the search falls back to keywords
+and says so. Documents lists everything indexed, with filters and sorting; a
+document page shows its text and the other documents that share passages
+with it. Queries are not stored, and the dashboard log leaves them out.
+
 It is optional: stopping it changes nothing for the CLI, the MCP server, the
 hooks or the timers. `install.sh` installs its unit without enabling it:
 

@@ -22,8 +22,9 @@ from pathlib import Path
 
 from .. import memory
 from ..config import database_path, is_loopback
+from ..embedding import make_embedder
 from ..store.db import StoreError, open_store_readonly
-from . import actions, events, security, views
+from . import actions, browse, events, security, views
 
 STATIC_DIR = Path(__file__).parent / "static"
 CONTENT_TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
@@ -33,6 +34,7 @@ TOKEN_PLACEHOLDER = "{{CSRF_TOKEN}}"
 FACT_HISTORY = re.compile(r"^/api/facts/(\d{1,12})/history$")
 FACT_ACTION = re.compile(r"^/api/facts/(\d{1,12})/([a-z]+)$")
 JOB_ACTION = re.compile(r"^/api/jobs/([a-z]+)$")
+DOCUMENT_PATH = re.compile(r"^/api/documents/(\d{1,12})$")
 LOG_PATH = re.compile(r"^/api/logs/([a-z-]+)$")
 
 
@@ -63,9 +65,23 @@ class DashboardHandler(BaseHTTPRequestHandler):
     sys_version = ""
     protocol_version = "HTTP/1.1"
 
-    # Access log lines go to stderr (journald) without query strings.
+    # Access log lines go to stderr (journald).
     def log_message(self, format, *args):
         sys.stderr.write(f"dashboard: {self.address_string()} {format % args}\n")
+
+    # Errors raised while parsing a request (send_error) carry the raw request
+    # line in their message, query string included; log only the status code.
+    def log_error(self, format, *args):
+        code = args[0] if args else "-"
+        self.log_message("request refused with status %s", code)
+
+    # The access log line without the query string: a search query is the
+    # owner's own words and must not end up in the journal. command and path
+    # may be unset when the request line itself was malformed.
+    def log_request(self, code="-", size="-"):
+        path = urllib.parse.urlsplit(getattr(self, "path", "") or "").path
+        line = f"{self.command or '-'} {path} {self.request_version}"
+        self.log_message('"%s" %s %s', line, getattr(code, "value", code), size)
 
     # Write a complete response with the security headers.
     def _send(self, status, body, content_type="application/json; charset=utf-8"):
@@ -136,7 +152,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
             status = _param(query, "status")
             category = _param(query, "category")
             limit = _param(query, "limit", "100")
-            self._json(200, self._read(lambda db: views.facts(db, status, category, int(limit))))
+            self._json(200, self._read(lambda db: views.facts(db, status, category, int(limit), _param(query, "text"))))
         elif FACT_HISTORY.match(path):
             fact_id = int(FACT_HISTORY.match(path).group(1))
             self._json(200, self._read(lambda db: views.fact_history(db, fact_id)))
@@ -146,6 +162,22 @@ class DashboardHandler(BaseHTTPRequestHandler):
         elif LOG_PATH.match(path):
             name = LOG_PATH.match(path).group(1)
             self._json(200, views.logs(config, name, int(_param(query, "lines", "200"))))
+        elif path == "/api/search":
+            self._json(200, self._read(lambda db: browse.search_view(
+                config, db, self.server.embedder, _param(query, "q"), mode=_param(query, "mode"),
+                k=_param(query, "k"), sources=query.get("source"), kinds=query.get("kind"),
+                since=_param(query, "since"))))
+        elif path == "/api/documents":
+            self._json(200, self._read(lambda db: browse.document_list(
+                db, sources=query.get("source"), kinds=query.get("kind"), title=_param(query, "title"),
+                since=_param(query, "since"), sort=_param(query, "sort"), offset=_param(query, "offset"),
+                limit=_param(query, "limit"))))
+        elif path == "/api/documents/facets":
+            self._json(200, self._read(browse.document_facets))
+        elif DOCUMENT_PATH.match(path):
+            document_id = int(DOCUMENT_PATH.match(path).group(1))
+            self._json(200, self._read(lambda db: browse.document_view(
+                db, document_id, _param(query, "offset"), _param(query, "max_chars"))))
         elif path == "/api/events":
             self._stream_events()
         else:
@@ -258,7 +290,17 @@ class DashboardServer(ThreadingHTTPServer):
         self.static = load_static(self.token)
         self.broadcaster = events.Broadcaster()
         self.stopping = threading.Event()
+        self._embedder = None
+        self._embedder_lock = threading.Lock()
         super().__init__(address, DashboardHandler)
+
+    # The embedder for semantic search, built on first use and then shared:
+    # keyword searches and every other page never need one.
+    def embedder(self):
+        with self._embedder_lock:
+            if self._embedder is None:
+                self._embedder = make_embedder(self.config)
+            return self._embedder
 
 
 # Build the server after refusing any non-loopback address (ADR 5).
