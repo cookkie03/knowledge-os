@@ -383,10 +383,15 @@ These settings only matter if you installed the context hooks with
 | `min_score` | `0.6` | similarity needed to inject an item; raise it if you see noise |
 | `max_items` | `3` | at most this many facts and this many passages |
 | `snippet_chars` | `320` | length of each injected snippet |
-| `timeout` | `8` | seconds to wait for Ollama before adding nothing |
+| `timeout` | `8` | seconds to wait for Ollama before falling back to keyword matches |
 
 Prompts shorter than 15 characters, and slash commands, are never sent to the
 index.
+
+When Ollama does not answer within `timeout` (typically while an ingest keeps
+it busy), the prompt hook does not wait: it adds exact keyword matches for the
+identifiers in the prompt (paths, file names, error codes), or nothing when
+the prompt has none, and notes the fallback in `hooks.log`.
 
 ## 10. Troubleshooting
 
