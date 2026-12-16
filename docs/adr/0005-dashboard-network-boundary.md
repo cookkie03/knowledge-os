@@ -16,11 +16,22 @@ the tailnet with `tailscale serve`.
    other `--host`, as `kos mcp` does. It never listens on a LAN or public
    interface.
 2. **Tailnet access goes through `tailscale serve`, never `tailscale funnel`.**
-   The owner runs once
-   `tailscale serve --bg --https=8744 http://127.0.0.1:8744`; the setting
-   survives reboots. `kos` never runs `tailscale` itself: no hidden network
-   side effects. The user guide documents the command and `kos doctor` checks
-   that the dashboard answers.
+   The whole of Knowledge OS is published under one tailnet name, a Tailscale
+   Service (for example `knowledge.<tailnet>.ts.net`), with one path per
+   process: `/` for the dashboard and `/mcp` for the MCP server. The owner
+   sets it up once (the setting survives reboots):
+
+   ```text
+   tailscale serve --service=svc:knowledge --bg --set-path=/    http://127.0.0.1:8744
+   tailscale serve --service=svc:knowledge --bg --set-path=/mcp http://127.0.0.1:8743/mcp
+   ```
+
+   The two processes stay separate (ADR 4): one address outside, isolation
+   inside. A single process serving both on one port was considered and
+   rejected by the owner on 2026-12-16, because a problem in the dashboard
+   would then also stop the MCP server. `kos` never runs `tailscale` itself:
+   no hidden network side effects. The user guide documents the commands and
+   `kos doctor` checks that the dashboard answers.
 3. **Requests forwarded by Funnel are refused**: any request carrying the
    `Tailscale-Funnel-Request` header gets 403, so a later Funnel mistake does
    not publish the page.

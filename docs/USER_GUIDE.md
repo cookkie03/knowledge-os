@@ -378,19 +378,23 @@ systemctl --user enable --now kos-dashboard.service
 Then open <http://127.0.0.1:8744/>. The dashboard only listens on a loopback
 address; `kos dashboard --host 0.0.0.0` is refused.
 
-**From your other devices (Tailscale).** Publish it to your tailnet once; the
-setting survives reboots:
+**From your other devices (Tailscale).** Publish Knowledge OS once under one
+tailnet name, with the dashboard at `/` and the MCP server at `/mcp`. Create a
+Service named `knowledge` in the Tailscale admin console first, then:
 
 ```bash
-tailscale serve --bg --https=8744 http://127.0.0.1:8744
+tailscale serve --service=svc:knowledge --bg --set-path=/ http://127.0.0.1:8744
+tailscale serve --service=svc:knowledge --bg --set-path=/mcp http://127.0.0.1:8743/mcp
 ```
 
-Then add the machine's tailnet name to the configuration, otherwise the
-dashboard refuses the request (a protection against DNS rebinding):
+The dashboard is then at `https://knowledge.<your-tailnet>.ts.net/` and MCP
+clients use `https://knowledge.<your-tailnet>.ts.net/mcp`. Add that name to
+the configuration, otherwise the dashboard refuses the request (a protection
+against DNS rebinding):
 
 ```toml
 [dashboard]
-allowed_hosts = ["my-machine.my-tailnet.ts.net"]
+allowed_hosts = ["knowledge.my-tailnet.ts.net"]
 # allowed_logins = ["me@example.com"]   # optional: only these Tailscale users
 ```
 

@@ -278,7 +278,8 @@ def serve(config, host=None, port=None, announce=print):
     bound_host, bound_port = server.server_address[:2]
     shown = f"[{bound_host}]" if ":" in bound_host else bound_host
     announce(f"Knowledge OS dashboard on http://{shown}:{bound_port}/")
-    announce(f"Tailnet access (run once): tailscale serve --bg --https={bound_port} http://127.0.0.1:{bound_port}")
+    announce("Tailnet access (run once, see the user guide): "
+             f"tailscale serve --service=svc:knowledge --bg --set-path=/ http://127.0.0.1:{bound_port}")
     try:
         server.serve_forever()
     except KeyboardInterrupt:

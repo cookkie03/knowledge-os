@@ -300,8 +300,8 @@ so no real `systemctl` runs.
 1. `kos dashboard` starts; `http://127.0.0.1:8744` shows the overview with real
    numbers.
 2. `kos dashboard --host 0.0.0.0` is refused.
-3. After the one-time `tailscale serve` command, the page opens from a phone on
-   the tailnet.
+3. After the one-time `tailscale serve` commands of ADR 5, the page opens from a
+   phone at `https://knowledge.<tailnet>.ts.net/`.
 4. Starting a capture from the page shows it running, then finished, without
    reloading.
 5. Promoting or retiring a candidate fact asks for confirmation and appears in
