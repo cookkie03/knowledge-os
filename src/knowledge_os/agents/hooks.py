@@ -29,10 +29,11 @@ from pathlib import Path
 
 from .. import memory
 from ..config import DEFAULTS, expand_path, load_config
+from ..embedding import EmbeddingError
 from ..ingest.sources import SESSION_TYPES
 from ..logfiles import rotate
 from ..runtime import open_runtime, stored_sources
-from ..search import search
+from ..search import extract_identifiers, search
 from ..text import now_iso, preview
 
 # Prompts shorter than this ("ok", "go on") carry too little meaning to search for.
@@ -106,16 +107,29 @@ def prompt_context(runtime, payload):
     limit = int(settings["max_items"])
     snippet = int(settings["snippet_chars"])
     query = prompt[:2000]
-    facts = memory.recall(db, embedder, query, k=limit, scope=payload.get("cwd"), min_score=min_score)
-    hits = []
-    for hit in search(db, embedder, config, query, k=limit * 2):
-        if hit["score"] >= min_score:
-            hits.append(hit)
-        if len(hits) >= limit:
-            break
+    try:
+        facts = memory.recall(db, embedder, query, k=limit, scope=payload.get("cwd"), min_score=min_score)
+        hits = []
+        for hit in search(db, embedder, config, query, k=limit * 2):
+            if hit["score"] >= min_score:
+                hits.append(hit)
+            if len(hits) >= limit:
+                break
+        heading = "Possibly relevant items from the user's knowledge base (verify before relying on them):"
+    except EmbeddingError as error:
+        # Ollama did not answer in time, usually because an ingest keeps it
+        # busy. Fall back to exact keyword matches of the identifiers in the
+        # prompt (paths, file names, error codes): precise enough to be
+        # useful, while a keyword search over every word would mostly add
+        # noise. Facts need embeddings, so they are skipped this time.
+        _log(config, f"hook prompt: embedder unavailable ({error}); used keyword fallback")
+        facts = []
+        hits = _keyword_fallback(db, config, query, limit)
+        heading = ("Keyword matches from the user's knowledge base (the embedder was busy, so these are exact "
+                   "matches only; verify before relying on them):")
     if not facts and not hits:
         return ""
-    lines = ["<knowledge-os>", "Possibly relevant items from the user's knowledge base (verify before relying on them):"]
+    lines = ["<knowledge-os>", heading]
     for fact in facts:
         status = "" if fact["status"] == "active" else " (unconfirmed)"
         lines.append(f"- fact{status}: {preview(fact['text'], snippet)}")
@@ -127,6 +141,16 @@ def prompt_context(runtime, payload):
     lines.append("Use the knowledge-os `search` or `get_document` tools for more.")
     lines.append("</knowledge-os>")
     return "\n".join(lines)
+
+
+# Exact keyword matches for the identifiers of a prompt (used when the
+# embedder is unavailable). Returns [] when the prompt has no identifier.
+def _keyword_fallback(db, config, query, limit):
+    identifiers = extract_identifiers(query)
+    if not identifiers:
+        return []
+    phrase = " ".join(identifiers[:5])
+    return search(db, None, config, phrase, k=limit, mode="keyword")
 
 
 # Whether any session source is configured (captures need one).
@@ -165,8 +189,17 @@ def run_hook(event, stdin=None):
     runtime = None
     try:
         raw = (stdin or sys.stdin).read()
-        payload = json.loads(raw) if raw.strip() else {}
+        # Load the configuration first, so every later problem (including a
+        # malformed payload) is logged in the configured data directory.
         config = load_config()
+        try:
+            payload = json.loads(raw) if raw.strip() else {}
+        except json.JSONDecodeError:
+            payload = None
+        if not isinstance(payload, dict):
+            # Never log the payload itself: it may hold a private prompt.
+            _log(config, f"hook {event}: input is not a JSON object ({len(raw)} characters); ignored")
+            return 0
         if event == "session-end":
             config["sources"] = stored_sources(config)
             session_end(config, payload)

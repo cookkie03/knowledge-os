@@ -11,6 +11,7 @@ from knowledge_os import cli, logfiles, maintenance, memory
 from knowledge_os.agents import hooks, integrations
 from knowledge_os.agents.mcp_server import build_server
 from knowledge_os.cli import setup_commands
+from knowledge_os.embedding import EmbeddingError
 from knowledge_os.ingest.pipeline import index_document
 from knowledge_os.store import runs
 from knowledge_os.store.db import check_embedding_identity, get_meta
@@ -135,7 +136,34 @@ def test_hooks_fail_open(runtime, capsys, monkeypatch):
     assert capsys.readouterr().out == ""
     log = (runtime["config"]["data_dir"] + "/hooks.log")
     assert "boom" in open(log).read()
-    assert hooks.run_hook("prompt", io.StringIO("not json")) == 0
+    # A malformed payload is logged in the configured data directory (never
+    # the user's real one) without its content.
+    assert hooks.run_hook("prompt", io.StringIO("not json, secret words")) == 0
+    assert hooks.run_hook("prompt", io.StringIO("[1, 2]")) == 0
+    text = open(log).read()
+    assert text.count("input is not a JSON object") == 2
+    assert "secret words" not in text and "Traceback" not in text.split("boom")[-1]
+
+
+def test_prompt_hook_falls_back_to_keywords_when_embedder_is_busy(runtime, capsys, monkeypatch):
+    _seed(runtime)
+    doc = {"uri": "server", "title": "Server notes", "kind": "note",
+           "text": "The nightly job is configured in backup_job.toml next to the backups.", "meta": {}}
+    index_document(runtime["db"], runtime["embedder"], runtime["config"], "notes", doc, "g")
+
+    def busy(*args, **kwargs):
+        raise EmbeddingError("cannot reach Ollama: timed out")
+
+    monkeypatch.setattr(hooks.memory, "recall", busy)
+    with_identifier = json.dumps({"prompt": "what do my notes say about backup_job.toml and backups?", "cwd": "/tmp"})
+    assert hooks.run_hook("prompt", io.StringIO(with_identifier)) == 0
+    context = json.loads(capsys.readouterr().out)["hookSpecificOutput"]["additionalContext"]
+    assert "Keyword matches" in context and "Server notes" in context
+    without_identifier = json.dumps({"prompt": "how much sun do my tomatoes need on the balcony?", "cwd": "/tmp"})
+    assert hooks.run_hook("prompt", io.StringIO(without_identifier)) == 0
+    assert capsys.readouterr().out == ""
+    log = open(runtime["config"]["data_dir"] + "/hooks.log").read()
+    assert "used keyword fallback" in log
 
 
 def test_session_end_spawns_detached_capture(make_runtime, monkeypatch):
