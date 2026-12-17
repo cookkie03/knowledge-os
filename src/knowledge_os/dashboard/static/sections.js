@@ -111,12 +111,23 @@ function unitsTable(units) {
   }));
 }
 
+// The latest real query embeddings (hooks, MCP, dashboard searches).
+function queriesRow(q, row) {
+  if (!q || q.state === "unknown") return row("Query embeddings", "", h("span", { class: "muted" }, "none recorded yet"));
+  if (q.state === "failing") {
+    return row("Query embeddings", "bad", q.failures_in_row + " failed in a row, last ", ago(q.last_error_at), " · searches use keywords only",
+      q.last_error ? h("div", { class: "err" }, q.last_error) : null);
+  }
+  return row("Query embeddings", q.stale ? "" : "ok", "working, last ", ago(q.last_ok_at), q.last_ok_seconds != null ? " in " + q.last_ok_seconds + " s" : "");
+}
+
 function healthTable(health) {
   const e = health.embedder;
   const fresh = health.published_generation === health.generation;
   const row = (label, status, ...value) => h("tr", {}, h("td", {}, label), h("td", {}, dot(status), ...value));
   return h("table", {},
     row("Embedder", e.reachable === false ? "bad" : "ok", e.model + " · " + e.dimensions + "d", e.reachable === null ? " (no remote service)" : "", e.error ? h("div", { class: "err" }, e.error) : null),
+    queriesRow(e.queries, row),
     row("Snapshot", fresh ? "ok" : "warn", "generation " + (health.published_generation ?? "none") + (fresh ? " (fresh)" : " (store at " + health.generation + ")")),
     row("Database", "ok", bytes(health.database_bytes) + " + WAL " + bytes(health.wal_bytes)),
     row("Disk", health.disk_free_bytes / health.disk_total_bytes < 0.05 ? "warn" : "ok", bytes(health.disk_free_bytes) + " free"),

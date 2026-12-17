@@ -162,6 +162,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
         elif LOG_PATH.match(path):
             name = LOG_PATH.match(path).group(1)
             self._json(200, views.logs(config, name, int(_param(query, "lines", "200"))))
+        elif path == "/api/embedding":
+            self._json(200, views.embedding_state(config))
         elif path == "/api/search":
             self._json(200, self._read(lambda db: browse.search_view(
                 config, db, self.server.embedder, _param(query, "q"), mode=_param(query, "mode"),
@@ -211,6 +213,11 @@ class DashboardHandler(BaseHTTPRequestHandler):
         config = self.server.config
         fact = FACT_ACTION.match(path)
         job = JOB_ACTION.match(path)
+        if path == "/api/embedding/test":
+            # Not an action on the data: it only embeds one short query.
+            self._json(200, views.test_embedding(config, self.server.embedder))
+            self.server.broadcaster.publish(["embedding"])
+            return
         if fact:
             result = actions.fact_action(config, int(fact.group(1)), fact.group(2), body)
         elif job:

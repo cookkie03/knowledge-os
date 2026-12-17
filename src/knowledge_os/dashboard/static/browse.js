@@ -84,13 +84,18 @@ async function searchSection(view) {
     facetSelect(facets.sources, state.source, "sources", (value) => { state.source = value; if (state.q.trim()) run(); }),
     facetSelect(facets.kinds, state.kind, "kinds", (value) => { state.kind = value; if (state.q.trim()) run(); }));
   const nodes = [h("div", { class: "card" }, h("h2", {}, "Search"), form)];
+  const embedding = view.embedding;
+  if (state.mode === "semantic" && embedding && embedding.level !== "ok" && embedding.level !== "unknown" && !state.result) {
+    nodes.push(h("div", { class: "card notice" }, embedding.message + ". A semantic search will fall back to keywords."));
+  }
   if (state.loading) nodes.push(h("p", { class: "muted" }, "Searching..."));
   if (state.error) nodes.push(h("div", { class: "card" }, h("p", { class: "err" }, state.error)));
   const result = state.result;
   if (result) {
-    if (result.notice) nodes.push(h("div", { class: "card notice" }, result.notice));
+    if (result.notice) nodes.push(h("div", { class: "card notice" + (result.fallback ? " banner" : "") }, (result.fallback ? "\u26A0 " : "") + result.notice));
     if (result.facts.length) nodes.push(card("Facts that mention it", factsTable(result.facts)));
-    nodes.push(h("div", { class: "card" }, h("h2", {}, result.hits.length + (result.hits.length === 1 ? " passage · " : " passages · ") + result.mode),
+    nodes.push(h("div", { class: "card" }, h("h2", {}, result.hits.length + (result.hits.length === 1 ? " passage · " : " passages · ") + result.mode,
+      result.fallback ? pill("fallback: no embeddings", "warn") : null),
       result.hits.length ? result.hits.map(hitCard) : h("p", { class: "muted" }, "Nothing found.")));
   }
   return nodes;

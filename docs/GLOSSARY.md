@@ -65,6 +65,11 @@ a configured share of a source's documents.
 state of sources, runs, facts, duplicates, logs and system health, and offers a
 few confirmed actions. Everything keeps working when it is stopped.
 
+**Embedding status**: the outcome of the latest query embeddings (when one last
+worked, when one last failed and why), recorded by every process that embeds a
+query in `embedding_status.json` in the data directory. It is a hint for
+people, shown by the dashboard; it never changes ranking.
+
 **Dashboard action**: a change started from the dashboard (a fact transition or
 starting a job), always confirmed by the user and carried out by the same code
 the CLI and MCP use.

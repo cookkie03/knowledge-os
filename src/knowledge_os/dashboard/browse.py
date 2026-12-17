@@ -11,6 +11,7 @@ import threading
 
 from .. import memory
 from ..embedding import EmbeddingError
+from ..scrub import scrub
 from ..search import check_since, search
 from ..store import documents
 from .views import BusyError, NotFound
@@ -71,7 +72,8 @@ def _matching_facts(db, query):
 
 # Search the knowledge base. `get_embedder` is a callable returning the embedder,
 # so keyword searches never build one. A failing embedder turns a semantic
-# search into a keyword search with a notice instead of an error.
+# search into a keyword search with a notice instead of an error, and sets
+# `fallback` so the page can show plainly that embeddings were not used.
 def search_view(config, db, get_embedder, query, mode=None, k=None, sources=None, kinds=None, since=None):
     query, mode, k = _search_arguments(query, mode, k, config["search"]["default_k"])
     filters = {"sources": sources or None, "kinds": kinds or None, "since": since or None}
@@ -79,16 +81,19 @@ def search_view(config, db, get_embedder, query, mode=None, k=None, sources=None
         raise BusyError("two searches are already running; try again in a moment")
     try:
         notice = ""
+        fallback = False
         hits = None
         if mode == "semantic":
             try:
                 hits = search(db, get_embedder(), config, query, k=k, mode="semantic", context=1, **filters)
             except EmbeddingError as error:
                 mode = "keyword"
-                notice = f"Semantic search is unavailable ({error}); showing keyword results."
+                fallback = True
+                notice = (f"Embeddings unavailable ({scrub(str(error))}): these are keyword matches, "
+                          "not semantic results.")
         if hits is None:
             hits = search(db, None, config, query, k=k, mode="keyword", context=1, **filters)
-        return {"query": query, "mode": mode, "notice": notice, "hits": hits,
+        return {"query": query, "mode": mode, "fallback": fallback, "notice": notice, "hits": hits,
                 "facts": _matching_facts(db, query)}
     finally:
         _search_slots.release()
