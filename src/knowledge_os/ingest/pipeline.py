@@ -35,6 +35,11 @@ from ..text import content_hash
 from . import chunking
 from .sources import adapter_for, keeps_missing
 
+# A document needing at least this many new embeddings is announced in the
+# log before the work starts: on a CPU it can take hours, and the periodic
+# progress line only comes every 25 documents.
+LARGE_DOCUMENT_CHUNKS = 200
+
 
 class IngestError(RuntimeError):
     """Raised when an ingest cannot start or a source must be aborted."""
@@ -91,22 +96,26 @@ def prepare_chunks(text, config):
 # collection can delete a chunk between our "already stored?" check and our
 # write. The write then refuses the document; checking again and embedding
 # what is now missing makes the second attempt succeed.
-def index_document(db, embedder, config, source_name, doc, fingerprint):
+def index_document(db, embedder, config, source_name, doc, fingerprint, log=None):
     digest, chunks = prepare_chunks(doc["text"], config)
     try:
-        return _embed_and_write(db, embedder, source_name, doc, fingerprint, digest, chunks)
+        return _embed_and_write(db, embedder, source_name, doc, fingerprint, digest, chunks, log)
     except MissingVectorError:
-        return _embed_and_write(db, embedder, source_name, doc, fingerprint, digest, chunks)
+        return _embed_and_write(db, embedder, source_name, doc, fingerprint, digest, chunks, log)
 
 
 # One attempt of index_document: embed the chunks not stored yet, then write.
-def _embed_and_write(db, embedder, source_name, doc, fingerprint, digest, chunks):
+# The announcement names only the source and the count: titles and paths can
+# be private and journald keeps the line.
+def _embed_and_write(db, embedder, source_name, doc, fingerprint, digest, chunks, log):
     known = documents.existing_chunk_hashes(db, [chunk["hash"] for chunk in chunks])
     pending = {}
     for chunk in chunks:
         if chunk["hash"] not in known and chunk["hash"] not in pending:
             pending[chunk["hash"]] = chunk["text"]
     new_vectors = {}
+    if log is not None and len(pending) >= LARGE_DOCUMENT_CHUNKS:
+        log(f"{source_name}: embedding {len(pending)} new chunks for one document; this may take a while")
     if pending:
         hashes = list(pending)
         matrix = embedder.embed_documents([pending[value] for value in hashes])
@@ -227,7 +236,7 @@ def ingest_source(db, embedder, config, source, log, force=False, allow_mass_del
                 doc = {"uri": uri, "title": (doc or {}).get("title", ""), "kind": (doc or {}).get("kind", "empty"),
                        "text": "", "meta": {"empty": True}}
                 stats["empty"] += 1
-            embedded = index_document(db, embedder, config, name, doc, ref["fingerprint"])
+            embedded = index_document(db, embedder, config, name, doc, ref["fingerprint"], log=log)
             stats["embedded_chunks"] += embedded
             if previous is None:
                 stats["added"] += 1

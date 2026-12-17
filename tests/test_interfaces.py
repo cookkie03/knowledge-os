@@ -467,3 +467,38 @@ def test_install_reports_the_outcome_of_removing_the_old_registration(monkeypatc
     monkeypatch.setattr(integrations, "_run", lambda command: replies.pop(0))
     result = integrations.register_mcp("claude-code")
     assert result["removed"] == {"code": 1, "output": "No MCP server found with name: knowledge-os"}
+
+
+def _http_status(server, security, host):
+    # Send one MCP initialize request through the real HTTP app with a given Host header.
+    from starlette.testclient import TestClient
+
+    app = server.streamable_http_app(transport_security=security)
+    body = {"jsonrpc": "2.0", "id": 1, "method": "initialize",
+            "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "0"}}}
+    with TestClient(app, base_url=f"http://{host}") as client:
+        reply = client.post("/mcp", json=body, headers={"Accept": "application/json, text/event-stream"})
+    return reply.status_code
+
+
+def test_http_transport_accepts_only_loopback_and_allowed_host_names(runtime):
+    # A proxy such as `tailscale serve` forwards the client's Host header, which the
+    # loopback-only check rejected with 421. Names listed in mcp.allowed_hosts now pass.
+    from knowledge_os.agents import mcp_server
+
+    runtime["config"]["mcp"] = {"allowed_hosts": ["knowledge.example.ts.net"]}
+    server = build_server(runtime)
+    security = mcp_server.transport_security(runtime["config"])
+    assert _http_status(server, security, "127.0.0.1:8743") == 200
+    assert _http_status(server, security, "knowledge.example.ts.net") == 200
+    assert _http_status(server, security, "evil.example.com") == 421
+
+
+def test_allowed_hosts_must_be_plain_host_names(tmp_path):
+    from knowledge_os.config import ConfigError, load_config
+
+    for bad in ['"https://knowledge.example.ts.net"', '"*.example.ts.net"', '"host:443"', '42']:
+        path = tmp_path / "config.toml"
+        path.write_text(f"[mcp]\nallowed_hosts = [{bad}]\n")
+        with pytest.raises(ConfigError):
+            load_config(path)

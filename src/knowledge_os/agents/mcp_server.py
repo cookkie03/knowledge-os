@@ -1,7 +1,7 @@
 """MCP server exposing search, documents and memory to agents.
 
 Runs over stdio (what Claude Code and Codex launch) or streamable HTTP bound
-to localhost. Tools are thin: each validates its arguments and calls the same
+to localhost, optionally reached through a proxy named in mcp.allowed_hosts. Tools are thin: each validates its arguments and calls the same
 functions the CLI uses, so behaviour is identical everywhere.
 
 Write tools are deliberately narrow. Agents can add facts and change their
@@ -13,6 +13,7 @@ it.
 import threading
 
 from mcp.server.mcpserver import MCPServer
+from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import ToolAnnotations
 
 from .. import __version__, maintenance, memory
@@ -170,6 +171,26 @@ def build_server(runtime=None):
     return server
 
 
+# Host names that always reach the HTTP transport: this machine's loopback.
+LOOPBACK_NAMES = ["127.0.0.1", "localhost", "[::1]"]
+
+
+# Header checks for the HTTP transport. The MCP library refuses a request whose
+# Host or Origin header names another site, which stops a web page from reaching
+# the server through DNS rebinding. Loopback names always pass; mcp.allowed_hosts
+# adds the names of a proxy in front (such as `tailscale serve`), which forwards
+# the client's Host header unchanged. Any port is accepted for each name.
+def transport_security(config):
+    hosts = []
+    origins = []
+    for name in LOOPBACK_NAMES + config["mcp"]["allowed_hosts"]:
+        hosts.extend([name, name + ":*"])
+        for scheme in ("http://", "https://"):
+            origins.extend([scheme + name, scheme + name + ":*"])
+    return TransportSecuritySettings(enable_dns_rebinding_protection=True,
+                                     allowed_hosts=hosts, allowed_origins=origins)
+
+
 # Entry point used by `kos mcp`.
 def serve(transport="stdio", host="127.0.0.1", port=8743, path="/mcp", config_path=None):
     if transport == "streamable-http" and not is_loopback(host):
@@ -177,10 +198,12 @@ def serve(transport="stdio", host="127.0.0.1", port=8743, path="/mcp", config_pa
             f"refusing to serve on {host}: the HTTP transport has no authentication and exposes write tools; "
             "bind to a loopback address and put an authenticating proxy in front for remote access"
         )
-    server = build_server(open_runtime(config_path))
+    runtime = open_runtime(config_path)
+    server = build_server(runtime)
     if transport == "stdio":
         server.run("stdio")
     elif transport == "streamable-http":
-        server.run("streamable-http", host=host, port=int(port), streamable_http_path=path)
+        server.run("streamable-http", host=host, port=int(port), streamable_http_path=path,
+                   transport_security=transport_security(runtime["config"]))
     else:
         raise ValueError("transport must be stdio or streamable-http")
