@@ -14,7 +14,7 @@ import pytest
 from knowledge_os import memory
 from knowledge_os.cli import setup_commands
 from knowledge_os.config import ConfigError, load_config
-from knowledge_os.dashboard import actions, events, jobs, server, system, views
+from knowledge_os.dashboard import events, jobs, server, system, views
 from knowledge_os.store import runs
 from knowledge_os.store.db import open_store_readonly
 
@@ -28,6 +28,7 @@ class FakeSystem:
     def __init__(self):
         self.states = {"kos-sync.service": "inactive", "kos-capture.service": "inactive", "kos-mcp.service": "active"}
         self.started = []
+        self.stopped = []
 
     def service_state(self, service):
         return {"active_state": self.states.get(service, "inactive"), "result": "success",
@@ -40,6 +41,10 @@ class FakeSystem:
         self.started.append(service)
         return True, f"started {service}"
 
+    def stop(self, service):
+        self.stopped.append(service)
+        return True, f"stopped {service}"
+
     def journal(self, unit_key, lines):
         return [f"2026-01-01T00:00:00 synthetic {unit_key} line"]
 
@@ -50,6 +55,7 @@ def fake_system(monkeypatch):
     monkeypatch.setattr(system, "service_state", fake.service_state)
     monkeypatch.setattr(system, "timer_times", fake.timer_times)
     monkeypatch.setattr(system, "start", fake.start)
+    monkeypatch.setattr(system, "stop", fake.stop)
     monkeypatch.setattr(system, "journal", fake.journal)
     monkeypatch.setattr(system, "available", lambda: True)
     return fake
@@ -257,7 +263,6 @@ def test_ingest_and_capture_start_their_units_once(dashboard, fake_system):
     fake_system.states["kos-sync.service"] = "activating"
     status, body = dashboard.post("/api/jobs/ingest")
     assert status == 409 and "already running" in body["error"]
-    assert dashboard.post("/api/jobs/reindex")[0] == 404
     assert fake_system.started == ["kos-sync.service", "kos-capture.service"]
 
 
@@ -266,40 +271,9 @@ def test_system_start_refuses_unknown_services():
     assert not ok and "may start" in message
 
 
-class FakeProcess:
-    """A `kos dream` stand-in whose end is controlled by the test."""
-
-    release = None
-
-    def __init__(self, command, **kwargs):
-        self.command = command
-        self.returncode = None
-
-    def communicate(self):
-        FakeProcess.release.wait(5)
-        self.returncode = 0
-        return b'{"promoted": []}', None
-
-
-def test_dream_runs_once_and_is_logged(dashboard, monkeypatch, runtime, tmp_path):
-    FakeProcess.release = threading.Event()
-    monkeypatch.setattr(jobs.subprocess, "Popen", FakeProcess)
-    assert dashboard.post("/api/jobs/dream")[0] == 200
-    assert jobs.is_running("dream")
-    assert dashboard.post("/api/jobs/dream")[0] == 409
-    FakeProcess.release.set()
-    for _ in range(100):
-        if not jobs.is_running("dream"):
-            break
-        threading.Event().wait(0.05)
-    assert not jobs.is_running("dream")
-    line = (tmp_path / "data" / "dashboard-jobs.log").read_text(encoding="utf-8").splitlines()[-1]
-    assert "kos dream -> exit 0" in line
-
-
 def test_action_errors_carry_status():
-    with pytest.raises(actions.ActionError) as error:
-        actions.job_action({"data_dir": "/nonexistent"}, "format-disk")
+    with pytest.raises(jobs.JobError) as error:
+        jobs.start({"data_dir": "/nonexistent"}, "format-disk", {})
     assert error.value.status == 404
 
 

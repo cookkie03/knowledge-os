@@ -121,6 +121,21 @@ def start(service):
     return True, f"started {service}"
 
 
+# Stop a Knowledge OS service (cancelling the job it runs). Same rules and
+# return value as start().
+def stop(service):
+    if service not in STARTABLE.values():
+        return False, f"{service} is not a service the dashboard may stop"
+    if not available():
+        return False, "systemd is not available on this machine"
+    result = _run(["systemctl", "--user", "stop", "--no-block", service])
+    if result is None:
+        return False, "systemctl did not answer"
+    if result.returncode != 0:
+        return False, (result.stderr or result.stdout).strip() or f"systemctl exited with {result.returncode}"
+    return True, f"stopping {service}"
+
+
 # The last `lines` journal lines of one of the known units, oldest first.
 # Returns an empty list when journald is not available.
 def journal(unit_key, lines):

@@ -213,7 +213,7 @@ def overview(config, db):
         "health": health_info,
         "units": units,
         "systemd": system.available(),
-        "jobs": jobs.snapshot(),
+        "jobs": jobs.snapshot(db),
         "generated_at": _now().isoformat(timespec="seconds"),
     }
 
@@ -300,7 +300,7 @@ def fingerprint(config, db):
         "sources": tuple(run_rows),
         "facts": (last_event, fact_count),
         "logs": tuple(log_state),
-        "jobs": jobs.fingerprint(),
+        "jobs": jobs.fingerprint(db),
         "units": tuple(units),
     }
 

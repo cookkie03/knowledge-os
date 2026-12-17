@@ -20,11 +20,11 @@ from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from .. import memory
+from .. import memory, restore
 from ..config import database_path, is_loopback
 from ..embedding import make_embedder
 from ..store.db import StoreError, open_store_readonly
-from . import actions, browse, events, security, views
+from . import actions, browse, events, jobs, security, views
 
 STATIC_DIR = Path(__file__).parent / "static"
 CONTENT_TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
@@ -34,6 +34,8 @@ TOKEN_PLACEHOLDER = "{{CSRF_TOKEN}}"
 FACT_HISTORY = re.compile(r"^/api/facts/(\d{1,12})/history$")
 FACT_ACTION = re.compile(r"^/api/facts/(\d{1,12})/([a-z]+)$")
 JOB_ACTION = re.compile(r"^/api/jobs/([a-z]+)$")
+JOB_CONTROL = re.compile(r"^/api/jobs/(\d{1,12})/(cancel|retry)$")
+BACKUP_PATH = re.compile(r"^/api/backups/([A-Za-z0-9._-]{1,130})$")
 DOCUMENT_PATH = re.compile(r"^/api/documents/(\d{1,12})$")
 LOG_PATH = re.compile(r"^/api/logs/([a-z-]+)$")
 
@@ -178,6 +180,13 @@ class DashboardHandler(BaseHTTPRequestHandler):
             document_id = int(DOCUMENT_PATH.match(path).group(1))
             self._json(200, self._read(lambda db: browse.document_view(
                 db, document_id, _param(query, "offset"), _param(query, "max_chars"))))
+        elif path == "/api/jobs":
+            self._json(200, self._read(lambda db: jobs.list_jobs(
+                db, status=_param(query, "status"), kind=_param(query, "kind"), limit=_param(query, "limit"))))
+        elif path == "/api/backups":
+            self._json(200, {"backups": restore.list_backups(config)})
+        elif BACKUP_PATH.match(path):
+            self._json(200, restore.backup_details(config, BACKUP_PATH.match(path).group(1)))
         elif path == "/api/events":
             self._stream_events()
         else:
@@ -211,10 +220,18 @@ class DashboardHandler(BaseHTTPRequestHandler):
         config = self.server.config
         fact = FACT_ACTION.match(path)
         job = JOB_ACTION.match(path)
+        control = JOB_CONTROL.match(path)
+        if not isinstance(body, dict):
+            self._error(400, "the request body must be a JSON object")
+            return
         if fact:
             result = actions.fact_action(config, int(fact.group(1)), fact.group(2), body)
         elif job:
-            result = actions.job_action(config, job.group(1))
+            result = jobs.start(config, job.group(1), body)
+        elif control and control.group(2) == "cancel":
+            result = jobs.cancel(config, int(control.group(1)))
+        elif control:
+            result = jobs.retry(config, int(control.group(1)))
         else:
             self._error(404, "not found")
             return
@@ -224,9 +241,11 @@ class DashboardHandler(BaseHTTPRequestHandler):
 
     # Map exceptions to responses; unexpected ones are logged, never sent.
     def _handle_error(self, error):
-        if isinstance(error, actions.ActionError):
-            sys.stderr.write(f"dashboard: action {self.path} refused: {error.message}\n")
+        if isinstance(error, (actions.ActionError, jobs.JobError)):
+            sys.stderr.write(f"dashboard: action {urllib.parse.urlsplit(self.path).path} refused: {error.message}\n")
             self._error(error.status, error.message)
+        elif isinstance(error, restore.RestoreError):
+            self._error(404, str(error))
         elif isinstance(error, memory.FactError):
             self._error(404, str(error))
         elif isinstance(error, views.NotFound):

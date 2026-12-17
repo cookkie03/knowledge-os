@@ -1,38 +1,59 @@
-"""Jobs started from the dashboard (ADR 6) and their audit log.
+"""Jobs from the dashboard (ADR 7): start, cancel and retry, plus the audit log.
 
-`kos dream` and `kos backup` run as separate processes so the dashboard does no
-heavy work itself. At most one job of each kind runs at a time. When a job
-ends, one line is appended to ``<data_dir>/dashboard-jobs.log`` with the time,
-command, exit status and the end of its output (scrubbed). Starting ingest or
-capture through systemd is recorded in the same log.
+The dashboard never does heavy work itself. It starts `kos <kind> ...` as a
+separate process in its own session with KOS_JOB_ORIGIN=dashboard; that
+process records itself in the jobs table (jobrun.tracked), so progress,
+outcome and errors are read from the table like any other job, and a job
+outlives a dashboard restart. Ingest and capture without arguments still go
+through their systemd units when installed, so the nightly timer and a manual
+run share one lock and one log.
 
-The running-job table lives in memory: if the dashboard restarts while a job
-runs, the job still finishes but its result line is not written. The v3
-``jobs`` table will replace this (see the v1 specification).
+Every start, cancel and retry is also appended to
+``<data_dir>/dashboard-jobs.log``, the dashboard's audit log, together with
+the output of the processes it started.
 """
 
+import os
+import signal
 import subprocess
 import sys
 import threading
+from contextlib import closing
 from pathlib import Path
 
+from .. import restore
+from ..config import database_path
 from ..logfiles import rotate
 from ..scrub import scrub
+from ..store import jobs as stored
+from ..store import sources as source_rows
+from ..store.db import open_store_readonly
 from ..text import now_iso
+from . import system
 
-KINDS = ("dream", "backup")
 LOG_NAME = "dashboard-jobs.log"
-OUTPUT_CHARS = 2000
+STARTABLE_KINDS = ("ingest", "capture", "reindex", "dream", "backup", "restore")
+# Kinds that take the ingest lock: only one of them can run at a time.
+LOCK_KINDS = ("ingest", "reindex", "restore", "purge")
 RECENT_LIMIT = 10
+MAX_LIST_LIMIT = 200
 
-_lock = threading.Lock()
-_running = {}
-_recent = []
+# Serializes starts (check, then spawn) and audit log writes. Reentrant
+# because a start writes the audit log while holding it.
+_lock = threading.RLock()
+
+
+class JobError(Exception):
+    """A job request refused with an HTTP status and a message."""
+
+    def __init__(self, status, message):
+        super().__init__(message)
+        self.status = status
+        self.message = message
 
 
 # Append one line to dashboard-jobs.log. Newlines inside the message are
-# flattened so one event is always one line. Only the dashboard writes this
-# file, and _lock serializes its writers.
+# flattened so one event is always one line.
 def record(config, message):
     path = Path(config["data_dir"]) / LOG_NAME
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -43,70 +64,196 @@ def record(config, message):
             handle.write(f"{now_iso()} {line}\n")
 
 
-# Start `kos <kind>` in its own session and return (True, message), or
-# (False, reason) when the kind is unknown or already running. `popen` is
-# injectable for tests.
-def start(config, kind, popen=None):
-    if kind not in KINDS:
-        return False, f"unknown job {kind!r}"
-    with _lock:
-        if kind in _running:
-            return False, f"kos {kind} is already running"
-        command = [sys.executable, "-m", "knowledge_os", kind]
-        process = (popen or subprocess.Popen)(
+# Run `work(db)` on a read-only connection to the live database.
+def _read(config, work):
+    with closing(open_store_readonly(database_path(config))) as db:
+        return work(db)
+
+
+# Refuse a start while a job of the same kind, or another job that takes the
+# ingest lock, is running.
+def _check_not_running(db, kind):
+    blocking = [kind]
+    if kind in LOCK_KINDS:
+        blocking = list(LOCK_KINDS)
+    for other in blocking:
+        job = stored.running(db, other)
+        if job is not None:
+            raise JobError(409, f"kos {other} is already running (job {job['id']})")
+
+
+# Start `kos <kind> <args>` as a dashboard job. Output goes to the audit log;
+# a thread waits for the process so it never lingers as a zombie.
+def _spawn(config, kind, args):
+    command = [sys.executable, "-m", "knowledge_os", kind] + list(args)
+    log_path = Path(config["data_dir"]) / LOG_NAME
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    record(config, f"kos {kind} {' '.join(args)} started by dashboard")
+    with open(log_path, "a", encoding="utf-8") as log_file:
+        process = subprocess.Popen(
             command,
             stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
+            stdout=log_file,
+            stderr=log_file,
             start_new_session=True,
             close_fds=True,
+            env=dict(os.environ, KOS_JOB_ORIGIN="dashboard"),
         )
-        entry = {"kind": kind, "command": f"kos {kind}", "started_at": now_iso()}
-        _running[kind] = entry
-    waiter = threading.Thread(target=_wait, args=(config, kind, process, entry), daemon=True)
-    waiter.start()
-    return True, f"started kos {kind}"
+    threading.Thread(target=process.wait, daemon=True).start()
+    return {"started": kind, "message": f"started kos {kind}"}
 
 
-# Wait for a job, then log its outcome and move it to the recent list.
-def _wait(config, kind, process, entry):
+# Start ingest or capture through its systemd unit (v1 behaviour).
+def _start_unit(config, kind):
+    service = system.STARTABLE[kind]
+    state = system.service_state(service)
+    if state is None:
+        raise JobError(409, "systemd is not available on this machine")
+    if not state["installed"]:
+        raise JobError(409, f"{service} is not installed (run ./install.sh)")
+    if state["active_state"] in ("active", "activating", "reloading"):
+        raise JobError(409, f"{service} is already running")
+    ok, message = system.start(service)
+    if not ok:
+        raise JobError(409, message)
+    record(config, f"systemctl --user start {service} by dashboard")
+    return {"started": kind, "message": message}
+
+
+# The command-line arguments of a start request, checked against the
+# configuration. Raises JobError(400) for anything unexpected.
+def _arguments(config, kind, body):
+    if kind == "ingest":
+        names = body.get("sources", [])
+        if not isinstance(names, list):
+            raise JobError(400, "sources must be a list of source names")
+        known = set()
+        for source in _read(config, lambda db: source_rows.current(db, config["sources"])):
+            known.add(source["name"])
+        for name in names:
+            if not isinstance(name, str) or name not in known:
+                raise JobError(400, f"unknown source {name!r}")
+        return list(names)
+    if kind == "restore":
+        name = body.get("backup")
+        try:
+            restore.resolve_backup(config, name)
+        except restore.RestoreError as error:
+            raise JobError(400, str(error)) from error
+        return [name, "--yes"]
+    return []
+
+
+# Start a job of `kind` (POST /api/jobs/<kind>).
+def start(config, kind, body):
+    if kind not in STARTABLE_KINDS:
+        raise JobError(404, f"unknown job {kind!r}")
+    args = _arguments(config, kind, body or {})
+    if kind in system.STARTABLE and not args:
+        state = system.service_state(system.STARTABLE[kind])
+        if state is not None and state["installed"]:
+            return _start_unit(config, kind)
+    with _lock:
+        _read(config, lambda db: _check_not_running(db, kind))
+        return _spawn(config, kind, args)
+
+
+# Look up a job or answer 404.
+def _job(config, job_id):
+    job = _read(config, lambda db: stored.get(db, job_id))
+    if job is None:
+        raise JobError(404, f"no job {job_id}")
+    return job
+
+
+# True when `pid` runs Knowledge OS. Guards against signalling an unrelated
+# process that reused the pid of a job. Where /proc does not exist (macOS)
+# the check is skipped, because the job row was written by that same pid.
+def _is_kos_process(pid):
+    cmdline = Path("/proc") / str(pid) / "cmdline"
+    if not Path("/proc/self").exists():
+        return True
     try:
-        output, _ = process.communicate()
-        if isinstance(output, bytes):
-            output = output.decode("utf-8", errors="replace")
-        status = process.returncode
-    except Exception as error:  # noqa: BLE001 - the job table must always be cleaned up
-        output = f"waiting failed: {error}"
-        status = -1
-    summary = scrub((output or "").strip()[-OUTPUT_CHARS:])
-    finished = dict(entry, finished_at=now_iso(), exit_status=status, summary=summary)
+        arguments = cmdline.read_bytes().decode("utf-8", errors="replace").split("\0")
+    except OSError:
+        return False
+    for argument in arguments:
+        if "knowledge_os" in argument or Path(argument).name == "kos":
+            return True
+    return False
+
+
+# Cancel a running job (POST /api/jobs/<id>/cancel). A job run by a unit is
+# cancelled by stopping the unit; any other job gets SIGTERM, which tracked()
+# turns into a clean interruption (rollback, row marked cancelled). A
+# dashboard job is signalled as a process group, so its children stop too.
+def cancel(config, job_id):
+    job = _job(config, job_id)
+    if job["status"] != "running":
+        raise JobError(409, f"job {job_id} is {job['status']}, not running")
+    if job["origin"] == "systemd":
+        service = system.STARTABLE["capture"] if job["kind"] == "capture" else system.STARTABLE["ingest"]
+        ok, message = system.stop(service)
+        if not ok:
+            raise JobError(409, message)
+        record(config, f"systemctl --user stop {service} by dashboard (job {job_id})")
+        return {"cancelled": job_id, "message": message}
+    pid = int(job["pid"])
+    if not _is_kos_process(pid):
+        raise JobError(409, f"process {pid} of job {job_id} is no longer Knowledge OS")
+    try:
+        if job["origin"] == "dashboard":
+            os.killpg(pid, signal.SIGTERM)
+        else:
+            os.kill(pid, signal.SIGTERM)
+    except ProcessLookupError as error:
+        raise JobError(409, f"job {job_id} already ended") from error
+    except PermissionError as error:
+        raise JobError(409, f"not allowed to stop process {pid}") from error
+    record(config, f"cancel job {job_id} (kos {job['kind']}) by dashboard")
+    return {"cancelled": job_id, "message": f"asked kos {job['kind']} to stop"}
+
+
+# Start a failed, cancelled or lost job again with the same arguments
+# (POST /api/jobs/<id>/retry).
+def retry(config, job_id):
+    job = _job(config, job_id)
+    if job["status"] not in ("failed", "cancelled", "lost"):
+        raise JobError(409, f"job {job_id} is {job['status']}; only failed, cancelled or lost jobs can be retried")
+    if job["kind"] not in STARTABLE_KINDS:
+        raise JobError(409, f"kos {job['kind']} cannot be started from the dashboard")
+    args = []
+    for item in job["args"]:
+        args.append(str(item))
     with _lock:
-        _running.pop(kind, None)
-        _recent.insert(0, finished)
-        del _recent[RECENT_LIMIT:]
-    record(config, f"{entry['command']} -> exit {status}: {summary}")
+        _read(config, lambda db: _check_not_running(db, job["kind"]))
+        return _spawn(config, job["kind"], args)
 
 
-# Running and recently finished jobs, for the overview.
-def snapshot():
-    with _lock:
-        running = []
-        for entry in _running.values():
-            running.append(dict(entry))
-        recent = []
-        for entry in _recent:
-            recent.append(dict(entry))
-    return {"running": running, "recent": recent}
+# Jobs for GET /api/jobs.
+def list_jobs(db, status=None, kind=None, limit=None):
+    count = 50
+    if limit not in (None, ""):
+        try:
+            count = int(limit)
+        except ValueError as error:
+            raise ValueError("limit must be a whole number") from error
+    count = max(1, min(count, MAX_LIST_LIMIT))
+    return {"jobs": stored.list_jobs(db, status=status or None, kind=kind or None, limit=count)}
 
 
-# Cheap value that changes whenever a job starts or ends (for live updates).
-def fingerprint():
-    with _lock:
-        last = _recent[0]["finished_at"] if _recent else ""
-        return (tuple(sorted(_running)), len(_recent), last)
+# Running and recent jobs, for the overview.
+def snapshot(db):
+    return {"running": stored.list_jobs(db, status="running"), "recent": stored.list_jobs(db, limit=RECENT_LIMIT)}
 
 
-# True while a job of this kind runs (used to disable its button).
-def is_running(kind):
-    with _lock:
-        return kind in _running
+# Cheap value that changes when a job starts, makes progress or ends (for
+# live updates).
+def fingerprint(db):
+    row = db.execute(
+        "SELECT COALESCE(MAX(id), 0), "
+        "(SELECT COALESCE(SUM(done), 0) FROM jobs WHERE status = 'running'), "
+        "(SELECT COUNT(*) FROM jobs WHERE status = 'running'), "
+        "(SELECT COALESCE(MAX(finished_at), '') FROM jobs) FROM jobs"
+    ).fetchone()
+    return tuple(row)
