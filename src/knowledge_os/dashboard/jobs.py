@@ -85,7 +85,11 @@ def _check_not_running(db, kind):
 # Start `kos <kind> <args>` as a dashboard job. Output goes to the audit log;
 # a thread waits for the process so it never lingers as a zombie.
 def _spawn(config, kind, args):
-    command = [sys.executable, "-m", "knowledge_os", kind] + list(args)
+    if kind == "purge":
+        # The purge is a module entry, not a `kos` command (see purge.py).
+        command = [sys.executable, "-m", "knowledge_os.purge"] + list(args)
+    else:
+        command = [sys.executable, "-m", "knowledge_os", kind] + list(args)
     log_path = Path(config["data_dir"]) / LOG_NAME
     log_path.parent.mkdir(parents=True, exist_ok=True)
     record(config, f"kos {kind} {' '.join(args)} started by dashboard")
@@ -220,7 +224,7 @@ def retry(config, job_id):
     job = _job(config, job_id)
     if job["status"] not in ("failed", "cancelled", "lost"):
         raise JobError(409, f"job {job_id} is {job['status']}; only failed, cancelled or lost jobs can be retried")
-    if job["kind"] not in STARTABLE_KINDS:
+    if job["kind"] not in STARTABLE_KINDS and job["kind"] != "purge":
         raise JobError(409, f"kos {job['kind']} cannot be started from the dashboard")
     args = []
     for item in job["args"]:
@@ -228,6 +232,13 @@ def retry(config, job_id):
     with _lock:
         _read(config, lambda db: _check_not_running(db, job["kind"]))
         return _spawn(config, job["kind"], args)
+
+
+# Start a purge of a removed source's documents (ADR 9.8).
+def start_purge(config, name):
+    with _lock:
+        _read(config, lambda db: _check_not_running(db, "purge"))
+        return _spawn(config, "purge", [name])
 
 
 # Jobs for GET /api/jobs.

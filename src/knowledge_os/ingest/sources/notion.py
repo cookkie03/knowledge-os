@@ -150,6 +150,13 @@ def page_title(page):
     return "Untitled"
 
 
+# Check the token with one API call (the dashboard's "Test connection").
+# Returns the integration's name; raises NotionError.
+def check(source):
+    me = _call(_token(source), "GET", "/users/me")
+    return me.get("name") or "the Notion integration"
+
+
 # Scan Notion pages.
 def scan(source, config):
     token = _token(source)

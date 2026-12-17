@@ -63,6 +63,8 @@ DEFAULTS = {
         "allowed_hosts": [],
         "allowed_logins": [],
         "watch_seconds": 3,
+        "max_upload_mb": 2048,
+        "browse_roots": ["~"],
     },
     "mcp": {
         "allowed_hosts": [],
@@ -147,7 +149,7 @@ def _validate_dashboard(section):
     port = section.get("port")
     if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
         raise ConfigError(f"dashboard.port {port!r} must be an integer between 1 and 65535")
-    for key in ("allowed_hosts", "allowed_logins"):
+    for key in ("allowed_hosts", "allowed_logins", "browse_roots"):
         value = section.get(key)
         if not isinstance(value, list):
             raise ConfigError(f"dashboard.{key} must be a list of strings")
@@ -157,6 +159,9 @@ def _validate_dashboard(section):
     seconds = section.get("watch_seconds")
     if isinstance(seconds, bool) or not isinstance(seconds, (int, float)) or not 1 <= seconds <= 60:
         raise ConfigError(f"dashboard.watch_seconds {seconds!r} must be a number between 1 and 60")
+    upload = section.get("max_upload_mb")
+    if isinstance(upload, bool) or not isinstance(upload, int) or upload < 0:
+        raise ConfigError(f"dashboard.max_upload_mb {upload!r} must be a whole number of megabytes")
 
 
 # Validate mcp.allowed_hosts: plain host names only. A scheme, path, port or

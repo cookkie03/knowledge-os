@@ -22,6 +22,7 @@ from ..store import runs, vectors
 from ..store import sources as stored
 from ..store.db import generation, get_meta
 from . import jobs, system
+from .sources import masked_settings
 
 # Log names a client may ask for, and where each one is read from.
 FILE_LOGS = {"hooks": "hooks.log", "capture": "capture.log", "dashboard-jobs": "dashboard-jobs.log"}
@@ -193,6 +194,7 @@ def sources(config, db):
         )
         entry["type"] = source["type"]
         entry["enabled"] = source.get("enabled", True)
+        entry["settings"] = masked_settings(source)
     for entry in summary.values():
         entry.setdefault("type", "removed")
     return summary

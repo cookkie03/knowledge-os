@@ -9,7 +9,6 @@ the dashboard can never change the store except through an action.
 
 import json
 import queue
-import re
 import secrets
 import socket
 import sys
@@ -24,21 +23,12 @@ from .. import memory, restore
 from ..config import database_path, is_loopback
 from ..embedding import make_embedder
 from ..store.db import StoreError, open_store_readonly
-from . import actions, browse, events, jobs, security, views
+from . import actions, events, jobs, routes, security, sources, views
 
 STATIC_DIR = Path(__file__).parent / "static"
 CONTENT_TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
                  ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml"}
 TOKEN_PLACEHOLDER = "{{CSRF_TOKEN}}"
-
-FACT_HISTORY = re.compile(r"^/api/facts/(\d{1,12})/history$")
-FACT_ACTION = re.compile(r"^/api/facts/(\d{1,12})/([a-z]+)$")
-JOB_ACTION = re.compile(r"^/api/jobs/([a-z]+)$")
-JOB_CONTROL = re.compile(r"^/api/jobs/(\d{1,12})/(cancel|retry)$")
-BACKUP_PATH = re.compile(r"^/api/backups/([A-Za-z0-9._-]{1,130})$")
-DOCUMENT_PATH = re.compile(r"^/api/documents/(\d{1,12})$")
-LOG_PATH = re.compile(r"^/api/logs/([a-z-]+)$")
-
 
 # Load the static files once. Only files present in static/ at start can be
 # served, and they are looked up by exact name: no path from a request is ever
@@ -52,12 +42,6 @@ def load_static(token):
                 data = data.replace(TOKEN_PLACEHOLDER.encode(), token.encode())
             files[entry.name] = (data, CONTENT_TYPES[entry.suffix])
     return files
-
-
-# First value of a query parameter, or the default.
-def _param(query, name, default=None):
-    values = query.get(name)
-    return values[0] if values else default
 
 
 class DashboardHandler(BaseHTTPRequestHandler):
@@ -136,7 +120,6 @@ class DashboardHandler(BaseHTTPRequestHandler):
             self._handle_error(error)
 
     def _route_get(self, path, query):
-        config = self.server.config
         if path == "/":
             data, content_type = self.server.static["index.html"]
             self._send(200, data, content_type)
@@ -146,51 +129,10 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 self._error(404, "not found")
             else:
                 self._send(200, entry[0], entry[1])
-        elif path == "/api/overview":
-            self._json(200, self._read(lambda db: views.overview(config, db)))
-        elif path == "/api/sources":
-            self._json(200, self._read(lambda db: views.sources(config, db)))
-        elif path == "/api/facts":
-            status = _param(query, "status")
-            category = _param(query, "category")
-            limit = _param(query, "limit", "100")
-            self._json(200, self._read(lambda db: views.facts(db, status, category, int(limit), _param(query, "text"))))
-        elif FACT_HISTORY.match(path):
-            fact_id = int(FACT_HISTORY.match(path).group(1))
-            self._json(200, self._read(lambda db: views.fact_history(db, fact_id)))
-        elif path == "/api/duplicates":
-            near = _param(query, "near", "0") == "1"
-            self._json(200, self._read(lambda db: views.duplicates(config, db, near)))
-        elif LOG_PATH.match(path):
-            name = LOG_PATH.match(path).group(1)
-            self._json(200, views.logs(config, name, int(_param(query, "lines", "200"))))
-        elif path == "/api/search":
-            self._json(200, self._read(lambda db: browse.search_view(
-                config, db, self.server.embedder, _param(query, "q"), mode=_param(query, "mode"),
-                k=_param(query, "k"), sources=query.get("source"), kinds=query.get("kind"),
-                since=_param(query, "since"))))
-        elif path == "/api/documents":
-            self._json(200, self._read(lambda db: browse.document_list(
-                db, sources=query.get("source"), kinds=query.get("kind"), title=_param(query, "title"),
-                since=_param(query, "since"), sort=_param(query, "sort"), offset=_param(query, "offset"),
-                limit=_param(query, "limit"))))
-        elif path == "/api/documents/facets":
-            self._json(200, self._read(browse.document_facets))
-        elif DOCUMENT_PATH.match(path):
-            document_id = int(DOCUMENT_PATH.match(path).group(1))
-            self._json(200, self._read(lambda db: browse.document_view(
-                db, document_id, _param(query, "offset"), _param(query, "max_chars"))))
-        elif path == "/api/jobs":
-            self._json(200, self._read(lambda db: jobs.list_jobs(
-                db, status=_param(query, "status"), kind=_param(query, "kind"), limit=_param(query, "limit"))))
-        elif path == "/api/backups":
-            self._json(200, {"backups": restore.list_backups(config)})
-        elif BACKUP_PATH.match(path):
-            self._json(200, restore.backup_details(config, BACKUP_PATH.match(path).group(1)))
         elif path == "/api/events":
             self._stream_events()
         else:
-            self._error(404, "not found")
+            self._json(200, routes.api_get(self.server, path, query, self._read))
 
     def do_POST(self):
         url = urllib.parse.urlsplit(self.path)
@@ -216,27 +158,43 @@ class DashboardHandler(BaseHTTPRequestHandler):
         except Exception as error:  # noqa: BLE001 - one place turns errors into responses
             self._handle_error(error)
 
+    # Upload of an export file (ADR 9.6): the v1 checks with a binary body and
+    # the upload size limit instead of the 16 KiB JSON limit.
+    def do_PUT(self):
+        url = urllib.parse.urlsplit(self.path)
+        if not self._allowed():
+            return
+        try:
+            length = int(self.headers.get("Content-Length", "-1"))
+        except ValueError:
+            length = -1
+        limit = int(self.server.config["dashboard"]["max_upload_mb"]) * 1024 * 1024
+        refusal = security.check_post(self.headers, self.server.hosts, self.server.token, length,
+                                      content="application/octet-stream", max_bytes=limit)
+        match = routes.UPLOAD_PATH.match(url.path)
+        if refusal is None and match is None:
+            refusal = (404, "not found")
+        if refusal:
+            self.close_connection = True
+            self._error(*refusal)
+            return
+        try:
+            filename = routes.param(urllib.parse.parse_qs(url.query), "filename")
+            result = sources.upload(self.server.config, match.group(1), filename, self.rfile, length)
+        except Exception as error:  # noqa: BLE001 - one place turns errors into responses
+            self.close_connection = True
+            self._handle_error(error)
+            return
+        self.server.broadcaster.publish(["sources"])
+        self._json(200, result)
+
     def _route_post(self, path, body):
-        config = self.server.config
-        fact = FACT_ACTION.match(path)
-        job = JOB_ACTION.match(path)
-        control = JOB_CONTROL.match(path)
         if not isinstance(body, dict):
             self._error(400, "the request body must be a JSON object")
             return
-        if fact:
-            result = actions.fact_action(config, int(fact.group(1)), fact.group(2), body)
-        elif job:
-            result = jobs.start(config, job.group(1), body)
-        elif control and control.group(2) == "cancel":
-            result = jobs.cancel(config, int(control.group(1)))
-        elif control:
-            result = jobs.retry(config, int(control.group(1)))
-        else:
-            self._error(404, "not found")
-            return
+        result = routes.api_post(self.server.config, path, body)
         sys.stderr.write(f"dashboard: action {path} ok\n")
-        self.server.broadcaster.publish(["facts", "jobs"])
+        self.server.broadcaster.publish(["facts", "jobs", "sources"])
         self._json(200, result)
 
     # Map exceptions to responses; unexpected ones are logged, never sent.
@@ -244,6 +202,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
         if isinstance(error, (actions.ActionError, jobs.JobError)):
             sys.stderr.write(f"dashboard: action {urllib.parse.urlsplit(self.path).path} refused: {error.message}\n")
             self._error(error.status, error.message)
+        elif isinstance(error, sources.SourceError):
+            self._json(error.status, {"error": error.message, "fields": error.fields})
         elif isinstance(error, restore.RestoreError):
             self._error(404, str(error))
         elif isinstance(error, memory.FactError):

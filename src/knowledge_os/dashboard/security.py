@@ -63,7 +63,7 @@ def check_common(headers, config, hosts, check_login=True):
 
 
 # Check 4, for POST requests. `length` is the declared body size.
-def check_post(headers, hosts, token, length):
+def check_post(headers, hosts, token, length, content="application/json", max_bytes=None):
     origin = headers.get("Origin")
     if not origin:
         return 403, "missing Origin header"
@@ -71,11 +71,11 @@ def check_post(headers, hosts, token, length):
     if parts.scheme not in ("http", "https") or (parts.hostname or "") not in hosts:
         return 403, "unexpected Origin"
     content_type = (headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
-    if content_type != "application/json":
-        return 403, "Content-Type must be application/json"
+    if content_type != content:
+        return 403, f"Content-Type must be {content}"
     if length is None or length < 0:
         return 403, "missing Content-Length"
-    if length > MAX_BODY_BYTES:
+    if length > (MAX_BODY_BYTES if max_bytes is None else max_bytes):
         return 413, "request body too large"
     sent = headers.get(CSRF_HEADER, "")
     if not hmac.compare_digest(sent.encode("utf-8"), token.encode("utf-8")):

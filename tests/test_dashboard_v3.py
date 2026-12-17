@@ -2,6 +2,7 @@
 and source management through the HTTP API. A real server runs on an
 ephemeral loopback port; systemd and subprocesses are fakes. Synthetic data."""
 
+import json
 import os
 import signal
 import subprocess
@@ -121,3 +122,94 @@ def test_job_list_endpoint(dashboard, runtime):
     assert dashboard.get("/api/jobs?status=sleeping")[0] == 400
     status, overview = dashboard.get("/api/overview")
     assert overview["jobs"]["recent"][0]["kind"] == "backup"
+
+
+# --- sources ---------------------------------------------------------------------
+
+def test_source_types_endpoint_describes_the_forms(dashboard):
+    status, body = dashboard.get("/api/source-types")
+    names = [entry["type"] for entry in body["types"]]
+    assert status == 200 and "files" in names and "notion" in names
+
+
+def test_create_edit_disable_a_source(dashboard, runtime, tmp_path):
+    folder = tmp_path / "papers"
+    folder.mkdir()
+    status, body = dashboard.post("/api/sources", {"name": "papers", "type": "files",
+                                                    "settings": {"paths": [str(folder)], "max_bytes": 1000}})
+    assert status == 200, body
+    assert sources.get(runtime["db"], "papers")["max_bytes"] == 1000
+    status, body = dashboard.post("/api/sources", {"name": "papers", "type": "files",
+                                                    "settings": {"paths": [str(folder)]}})
+    assert status == 409
+    status, body = dashboard.post("/api/sources", {"name": "x", "type": "files", "settings": {"colour": 1}})
+    assert status == 400 and set(body["fields"]) == {"colour", "paths"}
+    assert dashboard.post("/api/sources", {"name": "Bad Name", "type": "files",
+                                           "settings": {"paths": ["/tmp"]}})[0] == 400
+    assert dashboard.post("/api/sources/papers", {"settings": {"paths": [str(folder)], "extensions": ["md"]}})[0] == 200
+    assert dashboard.post("/api/sources/papers", {"enabled": False})[0] == 200
+    row = sources.get(runtime["db"], "papers")
+    assert row["extensions"] == ["md"] and row["enabled"] is False and "max_bytes" not in row
+    status, listed = dashboard.get("/api/sources")
+    assert listed["papers"]["enabled"] is False and listed["papers"]["settings"]["extensions"] == ["md"]
+    assert dashboard.post("/api/sources/nope", {"enabled": True})[0] == 404
+
+
+def test_secret_is_written_privately_and_never_returned(dashboard, runtime):
+    status, _ = dashboard.post("/api/sources", {"name": "wiki", "type": "notion", "settings": {}})
+    assert status == 200
+    token = "secret_" + "Q" * 43
+    status, body = dashboard.post("/api/sources/wiki/secret", {"field": "token_file", "value": token})
+    assert status == 200 and token not in str(body)
+    path = sources.get(runtime["db"], "wiki")["token_file"]
+    assert open(path, encoding="utf-8").read() == token
+    assert os.stat(path).st_mode & 0o777 == 0o600
+    status, listed = dashboard.get("/api/sources")
+    assert listed["wiki"]["settings"]["token_file"] == {"present": True}
+    assert token not in json.dumps(listed)
+    assert dashboard.post("/api/sources/wiki/secret", {"field": "token_env", "value": "x"})[0] == 400
+    status, body = dashboard.post("/api/sources/wiki", {"settings": {"token_file": "/etc/passwd"}})
+    assert status == 400
+
+
+def test_remove_needs_the_name_and_can_purge(dashboard, runtime, fake_popen):
+    db = runtime["db"]
+    sources.create(db, {"name": "old", "type": "files", "paths": ["/tmp/x"]})
+    sources.create(db, {"name": "older", "type": "files", "paths": ["/tmp/x"]})
+    assert dashboard.post("/api/sources/old/remove", {"confirm": "nope"})[0] == 400
+    assert dashboard.post("/api/sources/old/remove", {"confirm": "old"})[0] == 200
+    assert sources.get(db, "old") is None and fake_popen.started == []
+    assert dashboard.post("/api/sources/older/remove", {"confirm": "older", "purge": True})[0] == 200
+    command = fake_popen.started[0][0]
+    assert command[1:] == ["-m", "knowledge_os.purge", "older"]
+
+
+def test_upload_replaces_the_export_file(dashboard, runtime, tmp_path):
+    dashboard.post("/api/sources", {"name": "chats", "type": "chatgpt-export",
+                                    "settings": {"path": str(tmp_path / "none.zip")}})
+    headers = {"Origin": dashboard.origin, "X-KOS-CSRF": dashboard.token,
+               "Content-Type": "application/octet-stream"}
+    status, body, _ = dashboard.request("PUT", "/api/uploads/chats?filename=export.zip", b"PK synthetic", headers)
+    assert status == 200, body
+    path = sources.get(runtime["db"], "chats")["path"]
+    assert path.endswith("chats.zip") and open(path, "rb").read() == b"PK synthetic"
+    assert dashboard.request("PUT", "/api/uploads/chats?filename=export.zip", b"x",
+                             dict(headers, **{"X-KOS-CSRF": "wrong"}))[0] == 403
+    assert dashboard.request("PUT", "/api/uploads/chats?filename=run.sh", b"x", headers)[0] == 400
+    runtime["config"]["dashboard"]["max_upload_mb"] = 0
+    assert dashboard.request("PUT", "/api/uploads/chats?filename=export.zip", b"x", headers)[0] == 413
+    assert open(path, "rb").read() == b"PK synthetic"
+
+
+def test_folder_browser_stays_inside_its_roots(dashboard, runtime, tmp_path):
+    root = tmp_path / "root"
+    (root / "notes" / "deep").mkdir(parents=True)
+    (root / "file.txt").write_text("x", encoding="utf-8")
+    os.symlink(tmp_path, root / "escape")
+    runtime["config"]["dashboard"]["browse_roots"] = [str(root)]
+    status, body = dashboard.get("/api/folders")
+    assert status == 200 and [entry["path"] for entry in body["folders"]] == [str(root)]
+    status, body = dashboard.get(f"/api/folders?path={root}")
+    assert [entry["name"] for entry in body["folders"]] == ["notes"]
+    assert dashboard.get(f"/api/folders?path={root}/escape")[0] == 400
+    assert dashboard.get(f"/api/folders?path={tmp_path}")[0] == 400
