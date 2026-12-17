@@ -362,6 +362,7 @@ journalctl --user -u kos-capture.service -n 20
 | `~/.local/share/knowledge-os/mirrors/` | Google Drive mirror |
 | `~/.local/share/knowledge-os/hooks.log` | hook errors (hooks never fail the agent); rotated to `hooks.log.1` past 1 MB |
 | `~/.local/share/knowledge-os/capture.log` | session-end captures; rotated to `capture.log.1` past 1 MB |
+| `~/.local/share/knowledge-os/dashboard-jobs.log` | actions taken from the dashboard and the results of its jobs; rotated past 1 MB |
 
 You can move the data with `KOS_DATA_DIR` or `data_dir` in the configuration.
 
@@ -371,6 +372,58 @@ You can move the data with `KOS_DATA_DIR` or `data_dir` in the configuration.
 **Changing the embedding model.** Edit `[embedding] model` and `dimensions`.
 `kos ingest` then refuses to mix vectors from two models. Run `kos reindex`
 to embed everything again.
+
+### Dashboard
+
+`kos dashboard` serves a browser page with the state of Knowledge OS:
+sources and their last runs, totals, facts and their history, the duplicate
+report, timers, health and logs. It updates by itself while open. It can also
+promote, retire or supersede a fact and start an ingest, a capture, `dream` or
+`backup`; every action asks for confirmation and is recorded.
+
+**Search and documents.** The Search section runs the same search as
+`kos search` and the MCP server, semantic by default or by keyword, with
+filters by source and kind; each hit shows its text and links to its
+document. If the embedder does not answer, the search falls back to keywords
+and says so. Documents lists everything indexed, with filters and sorting; a
+document page shows its text and the other documents that share passages
+with it. Queries are not stored, and the dashboard log leaves them out.
+
+It is optional: stopping it changes nothing for the CLI, the MCP server, the
+hooks or the timers. `install.sh` installs its unit without enabling it:
+
+```bash
+systemctl --user enable --now kos-dashboard.service
+```
+
+Then open <http://127.0.0.1:8744/>. The dashboard only listens on a loopback
+address; `kos dashboard --host 0.0.0.0` is refused.
+
+**From your other devices (Tailscale).** Publish Knowledge OS once under one
+tailnet name, with the dashboard at `/` and the MCP server at `/mcp`. Create a
+Service named `knowledge` in the Tailscale admin console first, then:
+
+```bash
+tailscale serve --service=svc:knowledge --bg --set-path=/ http://127.0.0.1:8744
+tailscale serve --service=svc:knowledge --bg --set-path=/mcp http://127.0.0.1:8743/mcp
+```
+
+The dashboard is then at `https://knowledge.<your-tailnet>.ts.net/` and MCP
+clients use `https://knowledge.<your-tailnet>.ts.net/mcp`. Add that name to
+the configuration, otherwise the dashboard refuses the request (a protection
+against DNS rebinding):
+
+```toml
+[dashboard]
+allowed_hosts = ["knowledge.my-tailnet.ts.net"]
+# allowed_logins = ["me@example.com"]   # optional: only these Tailscale users
+```
+
+Use `tailscale serve`, never `tailscale funnel`: Funnel would publish the page
+to the internet, and the dashboard refuses requests that come through it.
+Anyone on your tailnet who can reach the machine can use the dashboard; restrict
+it with your tailnet access rules or `allowed_logins`. `kos doctor` reports
+whether the dashboard answers. Details: ADR 4, 5 and 6 in `docs/adr/`.
 
 ### Tuning the context hooks
 

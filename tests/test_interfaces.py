@@ -7,7 +7,7 @@ import tomllib
 
 import pytest
 
-from knowledge_os import cli, maintenance, memory
+from knowledge_os import cli, logfiles, maintenance, memory
 from knowledge_os.agents import hooks, integrations
 from knowledge_os.agents.mcp_server import build_server
 from knowledge_os.cli import setup_commands
@@ -341,7 +341,7 @@ def test_cli_dispatch_closes_db_and_lists_commands(make_runtime, monkeypatch):
     assert closed == [True]
     commands = set(cli.build_parser()._subparsers._group_actions[0].choices)
     assert commands == {"init", "doctor", "ingest", "capture", "status", "search", "show", "remember", "recall",
-                        "facts", "dream", "duplicates", "backup", "reindex", "mcp", "hook", "install", "uninstall"}
+                        "facts", "dream", "duplicates", "backup", "reindex", "mcp", "dashboard", "hook", "install", "uninstall"}
 
 
 # A connection wrapper that records close() and delegates everything else.
@@ -426,7 +426,7 @@ def test_hook_logs_rotate_instead_of_growing_forever(make_runtime, tmp_path, mon
     # D14: hooks.log and capture.log grew without bound.
     rt = make_runtime('[[sources]]\nname = "cc"\ntype = "claude-code"\n')
     data_dir = tmp_path / "data"
-    big = "x" * (hooks.LOG_MAX_BYTES + 10)
+    big = "x" * (logfiles.LOG_MAX_BYTES + 10)
     (data_dir / "hooks.log").write_text(big)
     (data_dir / "capture.log").write_text(big)
     hooks._log(rt["config"], "fresh line")

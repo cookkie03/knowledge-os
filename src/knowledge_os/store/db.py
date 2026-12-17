@@ -21,6 +21,7 @@ Invariants:
 """
 
 import sqlite3
+import urllib.parse
 from pathlib import Path
 
 SCHEMA_VERSION = 1
@@ -128,6 +129,22 @@ def open_store(path):
         run_in_transaction(db, set_meta, "schema_version", str(SCHEMA_VERSION))
     elif int(version) > SCHEMA_VERSION:
         raise StoreError(f"database schema {version} is newer than this program ({SCHEMA_VERSION})")
+    return db
+
+
+# Open an existing database for reading only (the dashboard, ADR 4). Unlike
+# open_store it never creates the file, never runs the schema script and
+# refuses every write (mode=ro plus query_only), so a reader can never change
+# the store by accident. WAL readers still see the latest committed data.
+def open_store_readonly(path):
+    path = Path(path).expanduser().resolve()
+    if not path.is_file():
+        raise StoreError(f"database {path} does not exist yet: run `kos init` or `kos ingest` first")
+    uri = "file:" + urllib.parse.quote(str(path)) + "?mode=ro"
+    db = sqlite3.connect(uri, uri=True, timeout=30, isolation_level=None, check_same_thread=False)
+    db.row_factory = sqlite3.Row
+    db.execute("PRAGMA query_only = ON")
+    db.execute("PRAGMA busy_timeout = 30000")
     return db
 
 

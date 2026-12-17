@@ -223,6 +223,16 @@ def cmd_mcp(args):
     return 0
 
 
+# Run the browser dashboard until interrupted. It loads its own configuration
+# and opens read-only connections per request, so it gets no shared runtime.
+def cmd_dashboard(args):
+    from ..config import load_config
+    from ..dashboard.server import serve
+
+    serve(load_config(), host=args.host, port=args.port)
+    return 0
+
+
 # Run a lifecycle hook event.
 def cmd_hook(args):
     return hooks.run_hook(args.event)

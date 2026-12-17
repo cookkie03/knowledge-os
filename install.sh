@@ -50,7 +50,7 @@ fi
 if [ "$WITH_SYSTEMD" = 1 ] && command -v systemctl >/dev/null 2>&1; then
   echo "==> systemd user units"
   mkdir -p "$UNIT_DIR"
-  for unit in kos-sync.service kos-sync.timer kos-capture.service kos-capture.timer kos-mcp.service; do
+  for unit in kos-sync.service kos-sync.timer kos-capture.service kos-capture.timer kos-mcp.service kos-dashboard.service; do
     sed -e "s|@KOS@|$KOS|g" -e "s|@PATH@|$HOME/.local/bin:$PATH|g" "$ROOT/deploy/systemd/$unit" > "$UNIT_DIR/$unit"
   done
   systemctl --user daemon-reload

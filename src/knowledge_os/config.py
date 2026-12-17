@@ -7,6 +7,7 @@ empty file is a valid configuration with no sources.
 """
 
 import copy
+import ipaddress
 import os
 import tomllib
 from pathlib import Path
@@ -55,6 +56,13 @@ DEFAULTS = {
     },
     "backup": {
         "keep": 7,
+    },
+    "dashboard": {
+        "host": "127.0.0.1",
+        "port": 8744,
+        "allowed_hosts": [],
+        "allowed_logins": [],
+        "watch_seconds": 3,
     },
     "mcp": {
         "allowed_hosts": [],
@@ -117,6 +125,40 @@ def _validate_sources(sources):
         seen.add(name)
 
 
+# True for addresses only this machine can reach. Used by `kos mcp` and
+# `kos dashboard`, which must never listen on a LAN or public interface.
+def is_loopback(host):
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+# Validate the [dashboard] table (ADR 5): a loopback host, a valid port, lists
+# of strings for the allowlists and a sensible watch interval.
+def _validate_dashboard(section):
+    if not isinstance(section, dict):
+        raise ConfigError("[dashboard] must be a table")
+    host = section.get("host")
+    if not isinstance(host, str) or not is_loopback(host):
+        raise ConfigError(f"dashboard.host {host!r} must be a loopback address such as 127.0.0.1 (see ADR 5)")
+    port = section.get("port")
+    if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
+        raise ConfigError(f"dashboard.port {port!r} must be an integer between 1 and 65535")
+    for key in ("allowed_hosts", "allowed_logins"):
+        value = section.get(key)
+        if not isinstance(value, list):
+            raise ConfigError(f"dashboard.{key} must be a list of strings")
+        for item in value:
+            if not isinstance(item, str) or not item.strip():
+                raise ConfigError(f"dashboard.{key} must be a list of non-empty strings")
+    seconds = section.get("watch_seconds")
+    if isinstance(seconds, bool) or not isinstance(seconds, (int, float)) or not 1 <= seconds <= 60:
+        raise ConfigError(f"dashboard.watch_seconds {seconds!r} must be a number between 1 and 60")
+
+
 # Validate mcp.allowed_hosts: plain host names only. A scheme, path, port or
 # wildcard would silently never match the Host header the server compares it to.
 def _validate_allowed_hosts(hosts):
@@ -144,6 +186,7 @@ def load_config(path=None):
             raise ConfigError(f"{path}: {error}") from error
     config = _merge(DEFAULTS, user)
     _validate_sources(config["sources"])
+    _validate_dashboard(config["dashboard"])
     _validate_allowed_hosts(config["mcp"]["allowed_hosts"])
     data_dir = os.environ.get("KOS_DATA_DIR") or config["data_dir"]
     config["data_dir"] = str(expand_path(data_dir))

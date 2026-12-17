@@ -229,3 +229,16 @@ def test_since_must_be_an_iso_date(runtime):
     assert search(runtime["db"], runtime["embedder"], runtime["config"], "kettles", since="2026-02-01")
     assert search(runtime["db"], runtime["embedder"], runtime["config"], "kettles", since="2026-02-01T00:00:00Z")
     assert not search(runtime["db"], runtime["embedder"], runtime["config"], "kettles", since="2026-04-01")
+
+
+def test_list_facts_filters_by_text_ignoring_case(runtime):
+    db, embedder, config = runtime["db"], runtime["embedder"], runtime["config"]
+    memory.remember(db, embedder, config, "Prefers Green tea in the morning.", status="active")
+    memory.remember(db, embedder, config, "Uses metric units.", status="active")
+    memory.remember(db, embedder, config, "Green is the favourite colour.", status="candidate")
+    found = memory.list_facts(db, text="green")
+    assert sorted(fact["text"] for fact in found) == ["Green is the favourite colour.",
+                                                      "Prefers Green tea in the morning."]
+    assert [fact["text"] for fact in memory.list_facts(db, status="active", text="GREEN")] == [
+        "Prefers Green tea in the morning."]
+    assert memory.list_facts(db, text="100%") == []

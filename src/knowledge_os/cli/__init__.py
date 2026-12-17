@@ -14,9 +14,9 @@ from .setup_commands import cmd_doctor, cmd_init
 
 # Commands that manage their own setup instead of receiving the shared runtime:
 # init and doctor must work before a configuration exists, the MCP server and
-# hooks open their own, and install/uninstall never touch the database.
-STANDALONE = {cmd_init, cmd_doctor, commands.cmd_mcp, commands.cmd_hook, commands.cmd_install,
-              commands.cmd_uninstall}
+# hooks and the dashboard open their own, and install/uninstall never touch the database.
+STANDALONE = {cmd_init, cmd_doctor, commands.cmd_mcp, commands.cmd_dashboard, commands.cmd_hook,
+              commands.cmd_install, commands.cmd_uninstall}
 
 
 # Run one command. Every other command gets an open runtime, and its database

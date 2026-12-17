@@ -1,6 +1,8 @@
 """Setup commands: `kos init` writes the configuration, `kos doctor` checks the installation."""
 
 import shutil
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 from ..agents import integrations
@@ -112,11 +114,28 @@ def cmd_doctor(args):
     installed = integrations.codex_hooks_installed()
     if installed is not None:
         checks.append(("ok" if installed else "warn", "Codex hooks " + ("installed" if installed else "not installed: run `kos install codex`")))
+    checks.append(_check_dashboard(config))
     for status, message in checks:
         if status == "FAIL":
             problems += 1
         print(f"{status:4} {message}")
     return 1 if problems else 0
+
+
+# Whether the dashboard answers on its configured address. A dashboard that
+# is not running is information, not a failure: it is optional (ADR 4).
+def _check_dashboard(config):
+    host = config["dashboard"]["host"]
+    port = config["dashboard"]["port"]
+    shown = f"[{host}]" if ":" in host else host
+    url = f"http://{shown}:{port}/healthz"
+    try:
+        with urllib.request.urlopen(url, timeout=2) as response:
+            if response.status == 200:
+                return "ok", f"dashboard answers on {url[:-len('/healthz')]}"
+    except (urllib.error.URLError, TimeoutError, ConnectionError, OSError):
+        pass
+    return "info", "dashboard not running (optional: systemctl --user enable --now kos-dashboard.service)"
 
 
 # Lightweight per-source checks (paths exist, tools present, token readable).

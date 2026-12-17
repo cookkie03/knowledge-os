@@ -51,6 +51,13 @@ def _published_generation(index_dir):
         return None
 
 
+# Generation number of the published snapshot of a data directory, or None.
+# Cheap (reads one small file), so status views can tell whether the snapshot
+# is stale without loading it.
+def published_generation(data_dir):
+    return _published_generation(_index_dir(data_dir))
+
+
 # Export every chunk vector into a new generation directory and publish it.
 # The export reads inside one read transaction, so ids and vectors come from a
 # single consistent database state even while an ingest keeps writing.

@@ -60,3 +60,19 @@ its document, and deletes nothing in a run with a problem of unknown identity.
 
 **Mass-deletion guard**: the rule that refuses a run which would delete more than
 a configured share of a source's documents.
+
+**Dashboard**: the optional browser UI started by `kos dashboard`. It shows the
+state of sources, runs, facts, duplicates, logs and system health, and offers a
+few confirmed actions. Everything keeps working when it is stopped.
+
+**Dashboard action**: a change started from the dashboard (a fact transition or
+starting a job), always confirmed by the user and carried out by the same code
+the CLI and MCP use.
+
+**Dashboard job**: a `kos dream` or `kos backup` subprocess started by the
+dashboard and recorded in `dashboard-jobs.log`. Ingest and capture started from
+the dashboard run as their systemd units instead.
+
+**Accepted host**: a host name the dashboard answers to: `localhost`,
+`127.0.0.1` or one listed in `[dashboard] allowed_hosts`. Requests for any other
+`Host` are refused, against DNS rebinding.
