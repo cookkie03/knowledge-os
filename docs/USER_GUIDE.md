@@ -267,6 +267,21 @@ HTTP 421, which blocks DNS rebinding from web pages. Entries are plain host
 names: no scheme, port or wildcard. Anyone who can reach the proxy can read and
 write the index, so only use a proxy limited to your own devices.
 
+### Agents on another machine
+
+Knowledge OS runs on one machine. Agents on your other computers reach it
+over Tailscale once the `knowledge` Service publishes `/mcp` (see
+[Dashboard](#dashboard)). On the other computer, with no `kos` installed:
+
+```bash
+claude mcp add --transport http --scope user knowledge-os https://knowledge.<your-tailnet>.ts.net/mcp
+codex mcp add knowledge-os --url https://knowledge.<your-tailnet>.ts.net/mcp
+```
+
+These agents can search and remember. The hooks (per-prompt context, session
+capture) run only on the machine that holds the index, so sessions on the
+other computer are not saved.
+
 ### Removing an integration
 
 ```bash
