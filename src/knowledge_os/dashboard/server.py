@@ -205,7 +205,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
         elif isinstance(error, sources.SourceError):
             self._json(error.status, {"error": error.message, "fields": error.fields})
         elif isinstance(error, restore.RestoreError):
-            self._error(404, str(error))
+            self._error(error.status, str(error))
         elif isinstance(error, memory.FactError):
             self._error(404, str(error))
         elif isinstance(error, views.NotFound):

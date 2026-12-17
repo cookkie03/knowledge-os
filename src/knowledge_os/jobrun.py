@@ -17,6 +17,11 @@ from contextlib import contextmanager
 from .store import jobs
 
 PROGRESS_SECONDS = 1.0
+# The first stage of each kind, shown until the command reports its own
+# (ingest and reindex report theirs; the others keep this one).
+FIRST_STAGE = {"ingest": "starting", "capture": "looking for new sessions", "reindex": "starting",
+               "dream": "consolidating facts", "backup": "writing the backup", "restore": "restoring the backup",
+               "purge": "deleting documents"}
 
 
 class Job:
@@ -47,6 +52,7 @@ class Job:
         if self._pending is not None and not self.db.in_transaction:
             self._write(*self._pending, time.monotonic())
 
+    # Write one progress value and remember when, for the throttle.
     def _write(self, stage, done, total, now):
         jobs.progress(self.db, self.id, stage, done, total)
         self._last_write = now
@@ -73,6 +79,7 @@ def _interrupt(signum, frame):
 @contextmanager
 def tracked(db, kind, args):
     job = Job(db, jobs.start(db, kind, args, origin(), os.getpid()))
+    job.progress(FIRST_STAGE.get(kind, "running"))
     previous = None
     in_main = threading.current_thread() is threading.main_thread()
     if in_main:
@@ -93,9 +100,17 @@ def tracked(db, kind, args):
 
 
 # Close the row. A transaction left open by the interrupted body is rolled
-# back first, otherwise the closing write could not start its own.
+# back first, otherwise the closing write could not start its own. A second
+# SIGTERM (an impatient "Cancel" pressed twice) is ignored meanwhile, so it
+# cannot interrupt the closing write and leave the job looking lost.
 def _close(db, job, status, error):
-    if db.in_transaction:
-        db.execute("ROLLBACK")
-    job.flush()
-    jobs.finish(db, job.id, status, summary=job.summary, error=error)
+    in_main = threading.current_thread() is threading.main_thread()
+    previous = signal.signal(signal.SIGTERM, signal.SIG_IGN) if in_main else None
+    try:
+        if db.in_transaction:
+            db.execute("ROLLBACK")
+        job.flush()
+        jobs.finish(db, job.id, status, summary=job.summary, error=error)
+    finally:
+        if in_main:
+            signal.signal(signal.SIGTERM, previous)

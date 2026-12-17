@@ -10,9 +10,14 @@ const UPLOAD_TYPES = ["chatgpt-export", "claude-export", "jsonl"];
 // While it is open, live updates do not redraw this section (app.js).
 let sourceForm = null;
 let sourceTypes = null;
+let uploadFolder = "";
 
 async function loadTypes() {
-  if (!sourceTypes) sourceTypes = (await getJSON("/api/source-types")).types;
+  if (!sourceTypes) {
+    const data = await getJSON("/api/source-types");
+    sourceTypes = data.types;
+    uploadFolder = data.upload_folder;
+  }
   return sourceTypes;
 }
 
@@ -35,6 +40,10 @@ function fieldWidget(field, value, state) {
   const wrap = (input, read) => ({ read, node: h("div", { class: "field" },
     h("label", {}, field.label + (field.required ? " *" : "")), input, help, error ? h("div", { class: "err small" }, error) : null) });
 
+  if (field.locked) {
+    // Set in config.toml only (the server refuses it from a form): shown, not editable.
+    return wrap(h("div", { class: "mono muted" }, value === undefined ? "(not set)" : asText(field, value)), () => undefined);
+  }
   if (field.kind === "secret") {
     const present = value && value.present;
     const input = h("input", { type: "password", autocomplete: "off", placeholder: present ? "saved · paste a new one to replace it" : "paste it here" });
@@ -143,15 +152,20 @@ async function saveSource(state, widgets, nameInput) {
     else settings[name] = value;
   }
   const file = state.file && state.file.files[0];
-  if (file && !settings.path) settings.path = "upload pending: " + file.name;
   const name = state.mode === "add" ? nameInput.value.trim() : state.name;
+  // A new source with an export to upload is created disabled, pointing into
+  // the uploads folder, and enabled only once the upload has arrived: a
+  // failed upload never leaves the nightly ingest a source without its file.
+  const waitForUpload = Boolean(file) && state.mode === "add";
+  if (waitForUpload) settings.path = uploadFolder + "/" + name;
   try {
-    if (state.mode === "add") await postJSON("/api/sources", { name, type: state.type, settings });
+    if (state.mode === "add") await postJSON("/api/sources", { name, type: state.type, settings, enabled: !waitForUpload });
     else await postJSON("/api/sources/" + name, { settings });
     state.mode = "edit";
     state.name = name;
     for (const [field, value] of Object.entries(secrets)) await postJSON("/api/sources/" + name + "/secret", { field, value });
     if (file) await uploadExport(name, file);
+    if (waitForUpload) await postJSON("/api/sources/" + name, { enabled: true });
     toast("Source " + name + " saved");
     sourceForm = null;
   } catch (error) {
@@ -217,7 +231,9 @@ function sourceRows(sources, overview) {
     const s = sources[name];
     const run = s.last_run || {};
     const removed = s.type === "removed";
-    const busy = jobBlocked("ingest", overview);
+    // A run of one source is a `kos ingest NAME` process: it needs no unit,
+    // only that no job holding the ingest lock is running.
+    const busy = lockBusy(overview);
     return h("tr", {},
       h("td", {}, dot(run.status || ""), h("b", {}, name), " ", h("span", { class: "muted" }, removed ? "removed (documents kept)" : typeInfo(s.type).label),
         s.enabled === false ? [" ", pill("disabled", "warn")] : null, run.error ? h("div", { class: "mono err" }, run.error) : null),

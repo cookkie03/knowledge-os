@@ -7,6 +7,7 @@ import os
 import signal
 import subprocess
 import sys
+import threading
 
 import pytest
 
@@ -42,10 +43,14 @@ class FakePopen:
     def wait(self, timeout=None):
         return 0
 
+    def poll(self):
+        return 0
+
 
 @pytest.fixture
 def fake_popen(monkeypatch):
     FakePopen.started = []
+    monkeypatch.setattr(dashboard_jobs, "_children", {})
     monkeypatch.setattr(dashboard_jobs.subprocess, "Popen", FakePopen)
     return FakePopen
 
@@ -130,9 +135,11 @@ def test_source_types_endpoint_describes_the_forms(dashboard):
     status, body = dashboard.get("/api/source-types")
     names = [entry["type"] for entry in body["types"]]
     assert status == 200 and "files" in names and "notion" in names
+    assert body["upload_folder"].endswith("imports")
 
 
 def test_create_edit_disable_a_source(dashboard, runtime, tmp_path):
+    runtime["config"]["dashboard"]["browse_roots"] = [str(tmp_path)]
     folder = tmp_path / "papers"
     folder.mkdir()
     status, body = dashboard.post("/api/sources", {"name": "papers", "type": "files",
@@ -185,8 +192,9 @@ def test_remove_needs_the_name_and_can_purge(dashboard, runtime, fake_popen):
 
 
 def test_upload_replaces_the_export_file(dashboard, runtime, tmp_path):
+    imports = os.path.join(runtime["config"]["data_dir"], "imports")
     dashboard.post("/api/sources", {"name": "chats", "type": "chatgpt-export",
-                                    "settings": {"path": str(tmp_path / "none.zip")}})
+                                    "settings": {"path": os.path.join(imports, "chats")}})
     headers = {"Origin": dashboard.origin, "X-KOS-CSRF": dashboard.token,
                "Content-Type": "application/octet-stream"}
     status, body, _ = dashboard.request("PUT", "/api/uploads/chats?filename=export.zip", b"PK synthetic", headers)
@@ -218,13 +226,122 @@ def test_folder_browser_stays_inside_its_roots(dashboard, runtime, tmp_path):
 def test_a_json_export_becomes_an_export_folder_the_adapter_reads(dashboard, runtime, tmp_path):
     from knowledge_os.ingest.sources import exports
 
-    dashboard.post("/api/sources", {"name": "chats", "type": "chatgpt-export", "settings": {"path": "pending"}})
+    imports = os.path.join(runtime["config"]["data_dir"], "imports")
+    dashboard.post("/api/sources", {"name": "chats", "type": "chatgpt-export", "settings": {"path": imports + "/chats"}})
     headers = {"Origin": dashboard.origin, "X-KOS-CSRF": dashboard.token, "Content-Type": "application/octet-stream"}
     status, body, _ = dashboard.request("PUT", "/api/uploads/chats?filename=conversations.json", b"[]", headers)
     assert status == 200, body
     path = sources.get(runtime["db"], "chats")["path"]
     assert os.path.isdir(path) and os.listdir(path) == ["conversations.json"]
     assert exports._json_members(path, exports._CHATGPT_FILE) == [[]]
-    dashboard.post("/api/sources", {"name": "rows", "type": "jsonl", "settings": {"path": "pending"}})
+    dashboard.post("/api/sources", {"name": "rows", "type": "jsonl", "settings": {"path": imports + "/rows.jsonl"}})
     assert dashboard.request("PUT", "/api/uploads/rows?filename=data.zip", b"x", headers)[0] == 400
     assert dashboard.request("PUT", "/api/uploads/rows?filename=data.jsonl", b"{}\n", headers)[0] == 200
+
+
+# --- review fixes: what a dashboard write may point at ------------------------------
+
+def _roots(runtime, tmp_path):
+    root = tmp_path / "home"
+    (root / "notes").mkdir(parents=True)
+    (root / ".ssh").mkdir()
+    runtime["config"]["dashboard"]["browse_roots"] = [str(root)]
+    return root
+
+
+def test_source_paths_must_stay_inside_the_browse_roots(dashboard, runtime, tmp_path):
+    root = _roots(runtime, tmp_path)
+    ok = dashboard.post("/api/sources", {"name": "a", "type": "files", "settings": {"paths": [str(root / "notes")]}})
+    assert ok[0] == 200, ok
+    for paths in ([str(tmp_path)], [str(root / ".ssh")], [str(root / "notes" / ".." / ".ssh")], ["/etc"]):
+        status, body = dashboard.post("/api/sources", {"name": "b", "type": "files", "settings": {"paths": paths}})
+        assert status == 400 and "paths" in body["fields"], paths
+    assert dashboard.get(f"/api/folders?path={root}/.ssh")[0] == 400
+
+
+def test_session_defaults_and_unchanged_paths_are_still_accepted(dashboard, runtime, tmp_path):
+    root = _roots(runtime, tmp_path)
+    runtime["config"]["dashboard"]["browse_roots"] = [str(root), "~"]
+    assert dashboard.post("/api/sources", {"name": "cc", "type": "claude-code", "settings": {}})[0] == 200
+    assert dashboard.post("/api/sources", {"name": "cx", "type": "codex",
+                                           "settings": {"paths": ["~/.codex/sessions/**/rollout-*.jsonl"]}})[0] == 200
+    sources.create(runtime["db"], {"name": "old", "type": "files", "paths": ["/srv/legacy"]})
+    assert dashboard.post("/api/sources/old", {"settings": {"paths": ["/srv/legacy"], "max_bytes": 5}})[0] == 200
+    assert dashboard.post("/api/sources/old", {"settings": {"paths": ["/srv/other"]}})[0] == 400
+
+
+def test_drive_settings_cannot_smuggle_rclone_options(dashboard, runtime, tmp_path):
+    _roots(runtime, tmp_path)
+    base = {"name": "drive", "type": "gdrive"}
+    assert dashboard.post("/api/sources", dict(base, settings={"remote": "--config=/x"}))[0] == 400
+    assert dashboard.post("/api/sources", dict(base, settings={"remote": "gdrive:", "rclone_args": ["--fast-list"]}))[0] == 400
+    assert dashboard.post("/api/sources", dict(base, settings={"remote": "gdrive:", "mirror": str(tmp_path)}))[0] == 400
+    assert dashboard.post("/api/sources", dict(base, settings={"remote": "gdrive:Work"}))[0] == 200
+    sources.update(runtime["db"], "drive", {"remote": "gdrive:Work", "rclone_args": ["--fast-list"]})
+    assert dashboard.post("/api/sources/drive", {"settings": {"remote": "gdrive:Work", "max_bytes": 9}})[0] == 200
+    assert sources.get(runtime["db"], "drive")["rclone_args"] == ["--fast-list"]
+
+
+def test_an_empty_upload_is_refused(dashboard, runtime):
+    imports = os.path.join(runtime["config"]["data_dir"], "imports")
+    assert dashboard.post("/api/sources", {"name": "chats", "type": "chatgpt-export",
+                                           "settings": {"path": imports + "/chats"}})[0] == 200
+    headers = {"Origin": dashboard.origin, "X-KOS-CSRF": dashboard.token, "Content-Type": "application/octet-stream"}
+    assert dashboard.request("PUT", "/api/uploads/chats?filename=export.zip", b"", headers)[0] == 400
+
+
+def test_a_name_with_a_running_purge_cannot_be_reused(dashboard, runtime, fake_popen, tmp_path):
+    root = _roots(runtime, tmp_path)
+    jobs.start(runtime["db"], "purge", ["old"], "dashboard", os.getpid())
+    status, body = dashboard.post("/api/sources", {"name": "old", "type": "files",
+                                                    "settings": {"paths": [str(root / "notes")]}})
+    assert status == 409 and "purge" in body["error"]
+
+
+def test_two_quick_starts_of_the_same_kind_start_one_process(dashboard, runtime, monkeypatch):
+    started = []
+
+    class Slow:
+        def __init__(self, command, **kwargs):
+            started.append(command)
+            self.pid = 999999
+
+        def wait(self, timeout=None):
+            threading.Event().wait(5)
+
+        def poll(self):
+            return None
+
+    monkeypatch.setattr(dashboard_jobs.subprocess, "Popen", Slow)
+    monkeypatch.setattr(dashboard_jobs, "_children", {})
+    assert dashboard.post("/api/jobs/dream")[0] == 200
+    assert dashboard.post("/api/jobs/dream")[0] == 409
+    assert len(started) == 1
+
+
+SYNTHETIC_EXPORT = json.dumps([{
+    "id": "c1", "title": "Synthetic chat about bikes", "create_time": 1700000000, "update_time": 1700000100,
+    "current_node": "b",
+    "mapping": {
+        "r": {"id": "r", "message": None, "parent": None, "children": ["a"]},
+        "a": {"id": "a", "parent": "r", "children": ["b"], "message": {
+            "author": {"role": "user"}, "create_time": 1700000000,
+            "content": {"content_type": "text", "parts": ["How often should a bicycle chain be oiled?"]}}},
+        "b": {"id": "b", "parent": "a", "children": [], "message": {
+            "author": {"role": "assistant"}, "create_time": 1700000050,
+            "content": {"content_type": "text", "parts": ["Roughly every 300 kilometres."]}}},
+    }}]).encode("utf-8")
+
+
+def test_uploading_the_same_export_twice_adds_nothing(dashboard, runtime):
+    from knowledge_os import cli
+
+    imports = os.path.join(runtime["config"]["data_dir"], "imports")
+    dashboard.post("/api/sources", {"name": "chats", "type": "chatgpt-export", "settings": {"path": imports + "/chats"}})
+    headers = {"Origin": dashboard.origin, "X-KOS-CSRF": dashboard.token, "Content-Type": "application/octet-stream"}
+    counts = []
+    for _ in range(2):
+        assert dashboard.request("PUT", "/api/uploads/chats?filename=conversations.json", SYNTHETIC_EXPORT, headers)[0] == 200
+        assert cli.main(["ingest", "chats"]) == 0
+        counts.append(runtime["db"].execute("SELECT COUNT(*) FROM documents WHERE source = 'chats'").fetchone()[0])
+    assert counts == [1, 1]

@@ -81,6 +81,10 @@ you pick folders on this machine, paste a Notion token (stored in a private
 file, never shown again) and upload a chat export. "Run now", "Edit",
 "Disable" and "Remove" sit next to each source.
 
+The page only uses folders inside `[dashboard] browse_roots` (your home
+folder by default), never hidden folders such as `~/.ssh`. Extra rclone
+arguments (`rclone_args`) can only be set in `config.toml`.
+
 The general settings stay in `~/.config/knowledge-os/config.toml` (or the file
 named by `KOS_CONFIG`). A new setup can also start from `[[sources]]` tables
 in that file: they are imported into the database the first time `kos` runs,

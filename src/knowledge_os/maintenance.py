@@ -149,6 +149,9 @@ def backup(db, config, keep=None):
     target = sqlite3.connect(str(partial_path))
     try:
         db.backup(target)
+        # The copy inherits WAL mode from the live database; a standalone file
+        # needs none, and without it readers leave no -wal/-shm files behind.
+        target.execute("PRAGMA journal_mode = DELETE")
     finally:
         target.close()
     partial_path.replace(target_path)

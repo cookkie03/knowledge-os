@@ -98,6 +98,10 @@ Done when the owner's check in section 10 passes.
   a `.zip`.
 - Folder browser: `GET /api/folders?path=` lists child directories (names
   only) under the allowed roots (`dashboard.browse_roots`, default `["~"]`).
+- Every path a dashboard write sets follows the same rule (ADR 9.7,
+  `dashboard/locations.py`); `rclone_args` is read-only on the page.
+- A new source with an export to upload is created disabled, pointing into
+  the uploads folder, and enabled once the upload has arrived.
 
 ## 7. HTTP API additions
 

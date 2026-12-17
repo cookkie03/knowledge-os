@@ -110,3 +110,51 @@ def test_cli_restore_asks_for_yes_and_runs_as_a_job(runtime, capsys):
     assert _fact_texts(db) == ["Prefers tea."]
     row = jobs.list_jobs(db, kind="restore")[0]
     assert (row["status"], row["args"]) == ("ok", [name, "--yes"])
+
+
+def test_restore_keeps_jobs_that_ran_and_survives_an_interruption(runtime, monkeypatch):
+    db, config = runtime["db"], runtime["config"]
+    _remember(runtime, "Prefers tea.")
+    for _ in range(3):
+        jobs.finish(db, jobs.start(db, "dream", [], "cli", os.getpid()), "ok")
+    name = maintenance.backup(db, config).name
+    for _ in range(3):
+        jobs.finish(db, jobs.start(db, "capture", [], "hook", os.getpid()), "ok")
+    live = [row["id"] for row in jobs.list_jobs(db)]
+    real_ensure = restore.ensure_schema
+
+    def interrupted(connection):
+        real_ensure(connection)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(restore, "ensure_schema", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        restore.restore(db, config, name)
+    assert [row["id"] for row in jobs.list_jobs(db)] == live
+    assert _fact_texts(db) == ["Prefers tea."]
+
+
+def test_a_backup_from_before_the_sources_table_keeps_the_live_sources(runtime):
+    from knowledge_os.store import sources
+
+    db, config = runtime["db"], runtime["config"]
+    name = maintenance.backup(db, config).name
+    copy = sqlite3.connect(os.path.join(config["data_dir"], "backups", name))
+    copy.execute("DROP TABLE sources")
+    copy.execute("DELETE FROM meta WHERE key = 'sources_imported'")
+    copy.execute("UPDATE meta SET value = '1' WHERE key = 'schema_version'")
+    copy.commit()
+    copy.close()
+    sources.create(db, {"name": "notes", "type": "files", "paths": ["/tmp/x"]})
+    restore.restore(db, config, name)
+    assert [row["name"] for row in sources.load(db)] == ["notes"]
+    assert get_meta(db, "schema_version") == "2"
+
+
+def test_reading_and_restoring_backups_leaves_no_side_files(runtime):
+    db, config = runtime["db"], runtime["config"]
+    name = maintenance.backup(db, config).name
+    restore.backup_details(config, name)
+    restore.restore(db, config, name)
+    left = sorted(os.listdir(os.path.join(config["data_dir"], "backups")))
+    assert [entry for entry in left if not entry.endswith(".db")] == []

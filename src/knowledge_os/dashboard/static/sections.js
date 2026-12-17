@@ -15,6 +15,12 @@ const table = (headers, rows) => h("table", {}, h("tr", {}, headers.map((x) => h
 // Jobs that take the ingest lock: only one of them runs at a time.
 const LOCK_KINDS = ["ingest", "reindex", "restore", "purge"];
 
+// Why a job that takes the ingest lock cannot start now, or "".
+function lockBusy(overview) {
+  const holder = (overview.jobs.running || []).find((j) => LOCK_KINDS.includes(j.kind));
+  return holder ? "kos " + holder.kind + " is running" : "";
+}
+
 // Why a job button is disabled, or "" when it can be pressed.
 function jobBlocked(kind, overview) {
   const running = overview.jobs.running || [];

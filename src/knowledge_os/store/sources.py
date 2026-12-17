@@ -22,7 +22,13 @@ COLUMN_KEYS = ("name", "type", "enabled")
 
 
 class SourceStoreError(ValueError):
-    """A source write refused: bad or duplicate name, or unknown source."""
+    """A source write refused. `status` is the HTTP status the dashboard
+    answers with: 400 for a bad name or type, 404 for an unknown source,
+    409 for a name already taken."""
+
+    def __init__(self, message, status=400):
+        super().__init__(message)
+        self.status = status
 
 
 # Refuse names that could not appear in a URL path or a file name safely.
@@ -41,14 +47,18 @@ def _as_table(row):
     return table
 
 
-# Split a configuration table into its settings JSON (everything but the
-# column keys).
-def _settings_json(table):
+# The settings of a configuration table: everything but the column keys.
+def settings_of(table):
     settings = {}
     for key, value in table.items():
         if key not in COLUMN_KEYS:
             settings[key] = value
-    return json.dumps(settings, ensure_ascii=False, sort_keys=True)
+    return settings
+
+
+# The settings of a configuration table as stored JSON.
+def _settings_json(table):
+    return json.dumps(settings_of(table), ensure_ascii=False, sort_keys=True)
 
 
 # Every source, ordered by name.
@@ -72,7 +82,7 @@ def _insert(db, table):
         raise SourceStoreError("a source needs a type")
     exists = db.execute("SELECT 1 FROM sources WHERE name = ?", (table["name"],)).fetchone()
     if exists:
-        raise SourceStoreError(f"a source named {table['name']!r} already exists")
+        raise SourceStoreError(f"a source named {table['name']!r} already exists", status=409)
     stamp = now_iso()
     db.execute(
         "INSERT INTO sources (name, type, enabled, settings, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
@@ -89,11 +99,20 @@ def create(db, table):
 # Replace a source's settings (when `settings` is not None) and/or its enabled
 # flag. The type never changes: a different type is a different source.
 def update(db, name, settings, enabled=None):
-    # Apply the change in one transaction.
+    return modify(db, name, lambda table: (settings, enabled))
+
+
+# Change a source in one transaction: `edit(table)` gets the current table
+# and returns (settings, enabled), either of them None to keep it. Reading and
+# writing in the same BEGIN IMMEDIATE transaction means two concurrent
+# changes can never overwrite each other's settings.
+def modify(db, name, edit):
+    # Read, edit and write in one transaction.
     def work(db):
         row = db.execute("SELECT * FROM sources WHERE name = ?", (name,)).fetchone()
         if row is None:
-            raise SourceStoreError(f"no source named {name!r}")
+            raise SourceStoreError(f"no source named {name!r}", status=404)
+        settings, enabled = edit(_as_table(row))
         new_settings = row["settings"] if settings is None else _settings_json(settings)
         new_enabled = row["enabled"] if enabled is None else (1 if enabled else 0)
         db.execute("UPDATE sources SET settings = ?, enabled = ?, updated_at = ? WHERE name = ?",
@@ -109,7 +128,7 @@ def delete(db, name):
     def work(db):
         cursor = db.execute("DELETE FROM sources WHERE name = ?", (name,))
         if cursor.rowcount == 0:
-            raise SourceStoreError(f"no source named {name!r}")
+            raise SourceStoreError(f"no source named {name!r}", status=404)
 
     run_in_transaction(db, work)
 

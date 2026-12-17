@@ -12,22 +12,33 @@ required, an optional default and a help text. Kinds:
 - ``number``: a whole number, zero or more;
 - ``flag``: yes or no;
 - ``secret``: the path of a file holding a secret. The page never sees the
-  secret itself; the dashboard writes the file (ADR 9.5).
+  secret itself; the dashboard writes the file (ADR 9.5);
+- ``remote``: an rclone remote, ``name:`` or ``name:folder``. It is placed on
+  rclone's command line, so it may never look like an option.
+
+A field marked ``locked`` (extra rclone arguments) can hold any command-line
+option, so the dashboard never sets it; only config.toml (imported once) can.
 
 The adapters stay the authority on what a setting means; this module only
 lists the keys they read and checks their shape, so a typo is caught when a
 source is saved instead of in the middle of a nightly run.
 """
 
+import re
+
 from .sources import ADAPTERS, ARCHIVE_TYPES, SESSION_TYPES
 
-KINDS = ("paths", "path", "text", "list", "number", "flag", "secret")
+KINDS = ("paths", "path", "text", "list", "number", "flag", "secret", "remote")
+# An rclone remote name (letters, digits, "_", ".", "-", space; not starting
+# with "-"), a colon, then an optional folder.
+REMOTE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_. -]*:[^\x00-\x1f]*$")
 
 
 # One field description. `default` is omitted when the adapter has none that
 # is worth showing.
-def _field(name, label, kind, help_text, required=False, **default):
-    field = {"name": name, "label": label, "kind": kind, "required": required, "help": help_text}
+def _field(name, label, kind, help_text, required=False, locked=False, **default):
+    field = {"name": name, "label": label, "kind": kind, "required": required, "help": help_text,
+             "locked": locked}
     if "default" in default:
         field["default"] = default["default"]
     return field
@@ -56,7 +67,7 @@ TYPES = {
         "label": "Google Drive",
         "help": "A Drive folder mirrored with rclone (set the remote up once with `rclone config`).",
         "fields": [
-            _field("remote", "rclone remote", "text", "Remote and optional folder, such as gdrive: or gdrive:Work.",
+            _field("remote", "rclone remote", "remote", "Remote and optional folder, such as gdrive: or gdrive:Work.",
                    required=True),
             _field("mirror", "Local mirror folder", "path", "Default: mirrors/<name> in the data folder."),
             _field("include", "Only these patterns", "list", "rclone include patterns."),
@@ -65,7 +76,8 @@ TYPES = {
             MAX_BYTES,
             _field("max_delete", "Most deletions per sync", "number", "rclone stops above this.", default=200),
             _field("timeout", "Sync time limit (seconds)", "number", "", default=6 * 3600),
-            _field("rclone_args", "Extra rclone arguments", "list", "Passed to rclone as they are."),
+            _field("rclone_args", "Extra rclone arguments", "list",
+                   "Passed to rclone as they are, so they are set in config.toml only.", locked=True),
             KEEP_MISSING,
         ],
     },
@@ -169,6 +181,10 @@ def secret_fields(type_name):
 # ValueError with a message for the page.
 def _clean(field, value):
     kind = field["kind"]
+    if kind == "remote":
+        if not isinstance(value, str) or not REMOTE.match(value.strip()):
+            raise ValueError("must be an rclone remote such as gdrive: or gdrive:Folder")
+        return value.strip()
     if kind in ("path", "text", "secret"):
         if not isinstance(value, str):
             raise ValueError("must be text")

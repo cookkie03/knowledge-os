@@ -46,7 +46,7 @@ comments.
    it. Unknown keys are refused.
 5. **Secrets are written, never read back.** A secret field (the Notion token)
    is sent once to the dashboard, which writes it to a file with mode `0600`
-   under `~/.config/knowledge-os/secrets/<source>` (`tempfile.mkstemp` and
+   under `~/.config/knowledge-os/secrets/<source>/<field>` (`tempfile.mkstemp` and
    `os.replace`) and stores only that path in the settings. The page shows
    "present" or "missing" and offers a connection test; the value never
    leaves the server again and is never logged. Google Drive keeps using
@@ -59,7 +59,13 @@ comments.
    `keep_missing`).
 7. **Folders are picked on the server.** A folder browser lists directories
    under allowed roots (the home folder by default), resolves every path and
-   never follows a symbolic link out of its root.
+   never follows a symbolic link out of its root. The same rule checks every
+   path a dashboard write sets: resolved, inside an allowed root, with no
+   hidden folder below the root, except the type's own default (agent
+   session folders), a value the source already had, and the uploads folder.
+   A Drive mirror must stay inside `<data_dir>/mirrors`. Extra rclone
+   arguments can carry any rclone option, so they are set in `config.toml`
+   only, and a remote may never start like an option.
 8. **Removing a source** is confirmed by typing its name. Its documents are
    kept unless the owner also chooses "delete its documents", which runs a
    purge job (ADR 7) under the ingest lock and collects orphan chunks.

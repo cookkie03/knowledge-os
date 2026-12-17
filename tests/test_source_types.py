@@ -15,7 +15,8 @@ def test_every_adapter_type_is_described_and_its_defaults_validate():
             if "default" in field:
                 defaults[field["name"]] = field["default"]
             elif field["required"]:
-                defaults[field["name"]] = ["/tmp/x"] if field["kind"] == "paths" else "/tmp/x"
+                samples = {"paths": ["/tmp/x"], "remote": "gdrive:Folder"}
+                defaults[field["name"]] = samples.get(field["kind"], "/tmp/x")
         assert source_types.validate(entry["type"], defaults) == defaults
 
 
@@ -47,3 +48,10 @@ def test_secret_fields_are_marked_so_the_page_never_shows_them():
     assert kinds["token_file"] == "secret"
     assert source_types.secret_fields("notion") == ["token_file"]
     assert source_types.secret_fields("files") == []
+
+
+def test_a_drive_remote_can_never_look_like_an_option():
+    for remote in ("--config=/x", "-v", "gdrive", "", ":local:"):
+        with pytest.raises(source_types.SettingsError):
+            source_types.validate("gdrive", {"remote": remote})
+    assert source_types.validate("gdrive", {"remote": " my drive:Work/2026 "})["remote"] == "my drive:Work/2026"

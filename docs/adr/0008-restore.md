@@ -27,14 +27,17 @@ confirmation and safety checks.
 4. **Steps, under the ingest lock**:
    1. a safety backup of the live database, named `pre-restore-<time>.db`,
       kept outside the normal pruning;
-   2. the live `jobs` rows are read into memory;
-   3. SQLite's backup API copies the backup into the live database. It takes
-      the write lock and replaces pages in place, so open readers simply see
-      the restored state at their next transaction;
-   4. the schema script runs (upgrading an older backup), the saved `jobs`
-      rows replace the restored ones, and `generation` is set above both the
-      old and the restored value so the vector snapshot is rebuilt.
-5. The restore is a job (ADR 7) and its row survives step 4.
+   2. the backup is copied to a staged file next to the backups, and the
+      staged copy is prepared: the schema script runs (upgrading an older
+      backup), the live `jobs` rows replace the backup's, the live sources
+      are kept when the backup predates the `sources` table (ADR 9), and
+      `generation` is set above both the live and the backup's value so the
+      vector snapshot is rebuilt;
+   3. SQLite's backup API copies the staged file into the live database in
+      one step. It takes the write lock and replaces pages in place, so open
+      readers simply see the restored state at their next transaction. An
+      interruption before this step leaves the live database untouched.
+5. The restore is a job (ADR 7) and its row is part of the copied history.
 
 ## Consequences
 

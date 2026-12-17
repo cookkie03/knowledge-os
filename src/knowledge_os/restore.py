@@ -26,12 +26,19 @@ from .store import runs
 from .store.db import SCHEMA_VERSION, ensure_schema, generation, get_meta, run_in_transaction, set_meta
 
 BACKUP_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,120}\.db$")
+SOURCE_COLUMNS = ("name", "type", "enabled", "settings", "created_at", "updated_at")
 JOB_COLUMNS = ("id", "kind", "args", "origin", "status", "stage", "done", "total", "pid", "started_at",
                "finished_at", "summary", "error")
 
 
 class RestoreError(RuntimeError):
-    """A restore refused before anything changed, with the reason."""
+    """A restore refused before anything changed, with the reason. `status`
+    is the HTTP status the dashboard answers with: 404 for a backup that does
+    not exist, 400 for a bad name, 409 for one that cannot be restored now."""
+
+    def __init__(self, message, status=409):
+        super().__init__(message)
+        self.status = status
 
 
 # The backups folder of this configuration.
@@ -65,19 +72,20 @@ def _by_modified_desc(entry):
 # file directly inside the backups folder.
 def resolve_backup(config, name):
     if not isinstance(name, str) or not BACKUP_NAME.match(name):
-        raise RestoreError(f"{name!r} is not the name of a backup file")
+        raise RestoreError(f"{name!r} is not the name of a backup file", status=400)
     folder = backups_folder(config).resolve()
     path = folder / name
     if path.is_symlink() or not path.is_file():
-        raise RestoreError(f"no backup named {name} in {folder}")
+        raise RestoreError(f"no backup named {name} in {folder}", status=404)
     if path.resolve().parent != folder:
-        raise RestoreError(f"{name} is not inside {folder}")
+        raise RestoreError(f"{name} is not inside {folder}", status=400)
     return path
 
 
-# Open a backup read-only. Nothing is ever written to a backup.
+# Open a backup read-only. Nothing is ever written to a backup, so it is
+# opened as immutable: SQLite then creates no -shm or -wal file next to it.
 def _open_backup(path):
-    uri = "file:" + urllib.parse.quote(str(path)) + "?mode=ro"
+    uri = "file:" + urllib.parse.quote(str(path)) + "?mode=ro&immutable=1"
     db = sqlite3.connect(uri, uri=True)
     db.row_factory = sqlite3.Row
     return db
@@ -142,6 +150,8 @@ def _safety_copy(db, config):
     target = sqlite3.connect(str(partial))
     try:
         db.backup(target)
+        # A standalone copy needs no write-ahead log (see maintenance.backup).
+        target.execute("PRAGMA journal_mode = DELETE")
     finally:
         target.close()
     partial.replace(path)
@@ -150,6 +160,13 @@ def _safety_copy(db, config):
 
 # Replace the live database with backup `name` (ADR 8). `db` is a write
 # connection to the live database, outside any transaction. Returns a summary.
+#
+# Everything that can fail or be interrupted happens on a staged copy of the
+# backup: its schema is brought up to date, the live job history is copied in
+# (it describes what really ran, this restore included), the live sources are
+# kept when the backup predates them (ADR 9), and the generation is moved
+# past both. Only then is the staged copy written over the live database in
+# one step, so an interruption before that leaves the live database as it was.
 def restore(db, config, name, log=print):
     path = resolve_backup(config, name)
     lock = IngestLock(config["data_dir"])
@@ -157,35 +174,51 @@ def restore(db, config, name, log=print):
         lock.acquire()
     except IngestError as error:
         raise RestoreError(f"an ingest, reindex or restore is running; try again when it ends ({error})") from error
+    staged_path = backups_folder(config) / f".restore-{datetime.datetime.now().strftime('%Y%m%d-%H%M%S')}.db.partial"
     try:
         _check_backup(db, path)
         safety = _safety_copy(db, config)
         log(f"restore: safety copy of the live database in {safety.name}")
-        saved_jobs = db.execute("SELECT * FROM jobs").fetchall()
-        old_generation = generation(db)
-        source = _open_backup(path)
+        staged = sqlite3.connect(str(staged_path), isolation_level=None)
         try:
-            source.backup(db)
+            staged.row_factory = sqlite3.Row
+            source = _open_backup(path)
+            try:
+                source.backup(staged)
+            finally:
+                source.close()
+            ensure_schema(staged)
+            run_in_transaction(staged, _prepare, db)
+            staged.backup(db)
         finally:
-            source.close()
-        ensure_schema(db)
-        restored_generation = generation(db)
-        run_in_transaction(db, _after_copy, saved_jobs, max(old_generation, restored_generation) + 1)
+            staged.close()
         log(f"restore: {name} restored")
         return {"restored": name, "safety_backup": safety.name, "totals": runs.totals(db)}
     finally:
+        # The staged copy and any journal files SQLite kept for it.
+        for suffix in ("", "-journal", "-wal", "-shm"):
+            leftover = Path(str(staged_path) + suffix)
+            if leftover.exists():
+                leftover.unlink()
         lock.release()
 
 
-# After the copy: put back the live jobs history (it describes what really
-# ran, including this restore) and move the generation past every value seen,
-# so the vector snapshot of either state is never taken for current.
-def _after_copy(db, saved_jobs, new_generation):
-    db.execute("DELETE FROM jobs")
-    marks = ", ".join("?" * len(JOB_COLUMNS))
-    for row in saved_jobs:
-        values = []
-        for column in JOB_COLUMNS:
-            values.append(row[column])
-        db.execute(f"INSERT INTO jobs ({', '.join(JOB_COLUMNS)}) VALUES ({marks})", values)
-    set_meta(db, "generation", str(new_generation))
+# Prepare the staged copy (inside its transaction): live jobs, live sources
+# when the backup has none of its own, and a generation newer than both, so
+# the vector snapshot of either state is never taken for current.
+def _prepare(staged, live):
+    staged.execute("DELETE FROM jobs")
+    _copy_rows(live, staged, "jobs", JOB_COLUMNS)
+    if not get_meta(staged, "sources_imported") and get_meta(live, "sources_imported"):
+        staged.execute("DELETE FROM sources")
+        _copy_rows(live, staged, "sources", SOURCE_COLUMNS)
+        set_meta(staged, "sources_imported", get_meta(live, "sources_imported"))
+    set_meta(staged, "generation", str(max(generation(live), generation(staged)) + 1))
+
+
+# Copy every row of `table` from one connection to the other.
+def _copy_rows(source, target, table, columns):
+    marks = ", ".join("?" * len(columns))
+    names = ", ".join(columns)
+    for row in source.execute(f"SELECT {names} FROM {table}"):
+        target.execute(f"INSERT INTO {table} ({names}) VALUES ({marks})", tuple(row))

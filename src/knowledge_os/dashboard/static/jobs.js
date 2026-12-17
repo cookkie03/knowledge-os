@@ -87,11 +87,16 @@ function backupsTable(backups, o) {
   }));
 }
 
-// Restore asks the owner to type "restore" (ADR 8).
-function restoreDialog(backup, o) {
+// Restore shows the backup next to the live database and asks the owner to
+// type "restore" (ADR 8).
+async function restoreDialog(backup, o) {
+  let details;
+  try { details = await getJSON("/api/backups/" + encodeURIComponent(backup.name)); } catch (error) { toast(error.message); return; }
   const typed = h("input", { placeholder: "type restore", autocomplete: "off", class: "full" });
+  const row = (label, t) => h("tr", {}, h("td", {}, label), h("td", { class: "num" }, number(t.documents)), h("td", { class: "num" }, number(t.chunks)), h("td", { class: "num" }, number(t.live_facts)));
   confirmAction("Restore " + backup.name, [
-    h("p", {}, "The live database (" + number(o.totals.documents) + " documents, " + number(o.totals.live_facts) + " facts) is replaced by this backup from ", ago(backup.modified), "."),
+    h("p", {}, "The live database is replaced by this backup from ", ago(backup.modified), "."),
+    table(["", "#Documents", "#Chunks", "#Facts"], [row("Backup", details.totals), row("Live now", o.totals)]),
     h("p", { class: "muted" }, "Everything indexed or remembered since then is gone. A safety copy pre-restore-<time>.db is written first, so this can be undone by restoring that copy. The job history is kept."),
     h("label", {}, "Type restore to confirm", typed)],
   () => {

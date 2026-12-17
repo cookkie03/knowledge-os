@@ -7,6 +7,7 @@ before any part of it is used.
 """
 
 import re
+from pathlib import Path
 
 from .. import restore
 from ..ingest import source_types
@@ -71,7 +72,8 @@ def api_get(server, path, query, read):
         return read(lambda db: jobs.list_jobs(
             db, status=param(query, "status"), kind=param(query, "kind"), limit=param(query, "limit")))
     if path == "/api/source-types":
-        return {"types": source_types.describe()}
+        # Uploaded exports land in this folder (sources.upload).
+        return {"types": source_types.describe(), "upload_folder": str(Path(config["data_dir"]) / "imports")}
     if path == "/api/folders":
         return sources.folders(config, param(query, "path"))
     if path == "/api/rclone-remotes":

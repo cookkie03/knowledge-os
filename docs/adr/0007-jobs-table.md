@@ -59,8 +59,10 @@ wherever it starts, so the timers get a real history too.
    rewritten as `lost` the next time any job starts.
 7. **Retention**: when a job starts, rows beyond the newest 1000 are deleted.
    Captures from the session-end hook are frequent; 1000 rows cover weeks.
-8. The in-memory table and `dashboard-jobs.log` of v1 are replaced: the
-   dashboard reads `jobs`. Fact actions keep their history in `fact_events`.
+8. The in-memory table of v1 is replaced: the dashboard reads `jobs`. Fact
+   actions keep their history in `fact_events`. `dashboard-jobs.log` stays as
+   the dashboard's audit log (who started, cancelled or changed what, and the
+   output of the processes it started); outcomes are read from `jobs`.
 
 ## Consequences
 

@@ -41,6 +41,10 @@ MAX_LIST_LIMIT = 200
 # Serializes starts (check, then spawn) and audit log writes. Reentrant
 # because a start writes the audit log while holding it.
 _lock = threading.RLock()
+# Processes this dashboard started, by kind. A child needs a moment before it
+# writes its own job row, so these also count as running until they exit:
+# a double click can never start two of the same kind.
+_children = {}
 
 
 class JobError(Exception):
@@ -71,12 +75,16 @@ def _read(config, work):
 
 
 # Refuse a start while a job of the same kind, or another job that takes the
-# ingest lock, is running.
+# ingest lock, is running (recorded in the table, or started by this
+# dashboard and not yet recorded).
 def _check_not_running(db, kind):
     blocking = [kind]
     if kind in LOCK_KINDS:
         blocking = list(LOCK_KINDS)
     for other in blocking:
+        process = _children.get(other)
+        if process is not None and process.poll() is None:
+            raise JobError(409, f"kos {other} is already running (just started)")
         job = stored.running(db, other)
         if job is not None:
             raise JobError(409, f"kos {other} is already running (job {job['id']})")
@@ -103,12 +111,14 @@ def _spawn(config, kind, args):
             close_fds=True,
             env=dict(os.environ, KOS_JOB_ORIGIN="dashboard"),
         )
+    _children[kind] = process
     threading.Thread(target=process.wait, daemon=True).start()
     return {"started": kind, "message": f"started kos {kind}"}
 
 
 # Start ingest or capture through its systemd unit (v1 behaviour).
 def _start_unit(config, kind):
+    _read(config, lambda db: _check_not_running(db, kind))
     service = system.STARTABLE[kind]
     state = system.service_state(service)
     if state is None:
@@ -146,6 +156,12 @@ def _arguments(config, kind, body):
             raise JobError(400, str(error)) from error
         return [name, "--yes"]
     return []
+
+
+# Refuse with JobError(409) when a job of `kind` could not start now.
+def check_can_start(config, kind):
+    with _lock:
+        _read(config, lambda db: _check_not_running(db, kind))
 
 
 # Start a job of `kind` (POST /api/jobs/<kind>).
@@ -229,6 +245,9 @@ def retry(config, job_id):
     args = []
     for item in job["args"]:
         args.append(str(item))
+    if job["kind"] in system.STARTABLE and not args:
+        # A full ingest or capture goes through its unit again (spec v3 section 4).
+        return start(config, job["kind"], {})
     with _lock:
         _read(config, lambda db: _check_not_running(db, job["kind"]))
         return _spawn(config, job["kind"], args)

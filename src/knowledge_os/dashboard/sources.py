@@ -1,10 +1,14 @@
 """Source management from the dashboard (ADR 9): add, edit, enable, remove,
 secrets, uploads, the folder browser and the rclone remote list.
 
-Every write is validated by ingest/source_types.py before it reaches the
-`sources` table, and goes through a short-lived write connection (the
-dashboard otherwise only reads). Secrets are written to private files and
-never sent back: the page only learns whether one is present.
+Settings sent by a form are validated by ingest/source_types.py, and every
+path in them must stay inside the allowed folders (locations.py). The two
+values the server itself writes, the path of a secret file and the path of an
+uploaded export, skip the form validation because no request chooses them.
+Every change reads and writes the row in one transaction
+(store.sources.modify) on a short-lived write connection; the dashboard
+otherwise only reads. Secrets are written to private files and never sent
+back: the page only learns whether one is present.
 """
 
 import os
@@ -17,15 +21,15 @@ from pathlib import Path
 from ..config import database_path
 from ..ingest import source_types
 from ..ingest.sources import notion
+from ..store import jobs as job_rows
 from ..store import sources as rows
 from ..store.db import open_store
-from . import jobs
+from . import jobs, locations
 
 MAX_SECRET_CHARS = 4096
 # File extensions each uploadable source type accepts.
 UPLOAD_EXTENSIONS = {"chatgpt-export": (".zip", ".json"), "claude-export": (".zip", ".json"), "jsonl": (".jsonl",)}
 UPLOAD_CHUNK = 1024 * 1024
-MAX_FOLDERS = 500
 
 
 class SourceError(Exception):
@@ -47,8 +51,7 @@ def _write(config, work):
         try:
             return work(db)
         except rows.SourceStoreError as error:
-            status = 409 if "already" in str(error) else 404 if "no source" in str(error) else 400
-            raise SourceError(status, str(error)) from error
+            raise SourceError(error.status, str(error)) from error
 
 
 # The stored source `name`, or SourceError(404).
@@ -59,33 +62,48 @@ def _existing(db, name):
     return source
 
 
-# Validate the settings a form sent. Secret fields are refused here: they
-# are only set through set_secret, so a form can never point a secret at an
-# arbitrary file.
-def _clean_settings(type_name, settings):
+# Validate the settings a form sent against the type description and the
+# allowed folders. `old` is the stored settings ({} for a new source). Secret
+# fields are refused (only set_secret writes them, so a form can never point
+# a secret at an arbitrary file) and kept from `old`; a locked field may only
+# keep the value it already has. Returns the settings to store.
+def _clean_settings(config, type_name, settings, old):
     if not isinstance(settings, dict):
         raise SourceError(400, "settings must be an object", {"settings": "must be an object"})
     errors = {}
-    for field in source_types.secret_fields(type_name):
-        if field in settings:
-            errors[field] = "set it with the secret form, not as a setting"
+    fields = source_types.TYPES.get(type_name, {}).get("fields", [])
+    for field in fields:
+        if field["kind"] == "secret" and field["name"] in settings:
+            errors[field["name"]] = "set it with the secret form, not as a setting"
+        if field["locked"] and field["name"] in settings and settings[field["name"]] != old.get(field["name"]):
+            errors[field["name"]] = "can only be set in config.toml"
     try:
         cleaned = source_types.validate(type_name, settings)
     except source_types.SettingsError as error:
         errors.update(error.errors)
-        cleaned = None
+        cleaned = {}
+    errors.update(locations.check_settings(config, fields, cleaned, old))
     if errors:
         raise SourceError(400, "some settings are not valid", errors)
+    for field in fields:
+        if (field["kind"] == "secret" or field["locked"]) and field["name"] in old:
+            cleaned[field["name"]] = old[field["name"]]
     return cleaned
+
+
+# Refuse a name whose documents a purge job is still deleting: a new source
+# with that name would lose its documents to the purge.
+def _check_no_purge(db, name):
+    job = job_rows.running(db, "purge")
+    if job is not None and job["args"] == [name]:
+        raise SourceError(409, f"the documents of an earlier {name!r} are still being purged; try again shortly")
 
 
 # Settings as the page sees them: a secret field becomes {"present": bool}.
 def masked_settings(source):
     settings = {}
     secrets = source_types.secret_fields(source["type"])
-    for key, value in source.items():
-        if key in rows.COLUMN_KEYS:
-            continue
+    for key, value in rows.settings_of(source).items():
         if key in secrets:
             settings[key] = {"present": bool(value) and Path(value).is_file()}
         else:
@@ -103,36 +121,41 @@ def create(config, body):
         rows.check_name(name)
     except rows.SourceStoreError as error:
         raise SourceError(400, str(error), {"name": str(error)}) from error
-    settings = _clean_settings(type_name, body.get("settings", {}))
+    if type_name not in source_types.TYPES:
+        raise SourceError(400, f"unknown source type {type_name!r}", {"type": "unknown source type"})
+    settings = _clean_settings(config, type_name, body.get("settings", {}), {})
     enabled = body.get("enabled", True)
     if not isinstance(enabled, bool):
         raise SourceError(400, "enabled must be true or false")
     table = {"name": name, "type": type_name, "enabled": enabled}
     table.update(settings)
-    _write(config, lambda db: rows.create(db, table))
+
+    # Check for a running purge of the name, then insert.
+    def work(db):
+        _check_no_purge(db, name)
+        return rows.create(db, table)
+
+    _write(config, work)
     jobs.record(config, f"source {name} ({type_name}) added by dashboard")
     return {"created": name}
 
 
 # Change a source's settings and/or enabled flag (POST /api/sources/<name>).
-# New settings replace the old ones, except secret fields, which are kept.
+# New settings replace the old ones, except secret and locked fields, which
+# are kept.
 def update(config, name, body):
     enabled = body.get("enabled")
     if enabled is not None and not isinstance(enabled, bool):
         raise SourceError(400, "enabled must be true or false")
 
-    # Read, validate and write in one connection.
-    def work(db):
-        source = _existing(db, name)
+    # Validate against the stored row inside the same transaction.
+    def edit(source):
         settings = None
         if "settings" in body:
-            settings = _clean_settings(source["type"], body["settings"])
-            for field in source_types.secret_fields(source["type"]):
-                if source.get(field):
-                    settings[field] = source[field]
-        return rows.update(db, name, settings, enabled=enabled)
+            settings = _clean_settings(config, source["type"], body["settings"], rows.settings_of(source))
+        return settings, enabled
 
-    _write(config, work)
+    _write(config, lambda db: rows.modify(db, name, edit))
     jobs.record(config, f"source {name} changed by dashboard")
     return {"updated": name}
 
@@ -145,6 +168,9 @@ def remove(config, name, body):
     purge = body.get("purge", False)
     if not isinstance(purge, bool):
         raise SourceError(400, "purge must be true or false")
+    if purge:
+        # Refuse before anything changes when the purge could not start now.
+        jobs.check_can_start(config, "purge")
     _write(config, lambda db: rows.delete(db, name))
     secrets = _secrets_folder(config, name)
     if secrets.is_dir() and not secrets.is_symlink():
@@ -186,21 +212,17 @@ def set_secret(config, name, body):
     if not isinstance(value, str) or not value.strip() or len(value) > MAX_SECRET_CHARS:
         raise SourceError(400, f"the secret must be 1 to {MAX_SECRET_CHARS} characters")
 
-    # Check the field, write the file, store its path.
-    def work(db):
-        source = _existing(db, name)
+    # Check the field, write the file, store its path (one transaction).
+    def edit(source):
         if field not in source_types.secret_fields(source["type"]):
             raise SourceError(400, f"{field!r} is not a secret of a {source['type']} source")
         path = _secrets_folder(config, name) / field
         _write_private(path, value.strip())
-        settings = {}
-        for key, item in source.items():
-            if key not in rows.COLUMN_KEYS:
-                settings[key] = item
+        settings = rows.settings_of(source)
         settings[field] = str(path)
-        rows.update(db, name, settings)
+        return settings, None
 
-    _write(config, work)
+    _write(config, lambda db: rows.modify(db, name, edit))
     jobs.record(config, f"source {name}: secret {field} replaced by dashboard")
     return {"secret": field, "present": True}
 
@@ -226,6 +248,8 @@ def test_connection(config, name):
 # .zip. A newer export replaces the old file; archive sources keep documents
 # it lacks.
 def upload(config, name, filename, stream, length):
+    if length <= 0:
+        raise SourceError(400, "the upload is empty")
     extension = Path(filename or "").suffix.lower()
     source = _write(config, lambda db: _existing(db, name))
     allowed = UPLOAD_EXTENSIONS.get(source["type"])
@@ -259,60 +283,22 @@ def upload(config, name, filename, stream, length):
         raise
 
     # Point the source at the new file.
-    def work(db):
-        current = _existing(db, name)
-        settings = {}
-        for key, item in current.items():
-            if key not in rows.COLUMN_KEYS:
-                settings[key] = item
+    def edit(source):
+        settings = rows.settings_of(source)
         settings["path"] = str(source_path)
-        rows.update(db, name, settings)
+        return settings, None
 
-    _write(config, work)
+    _write(config, lambda db: rows.modify(db, name, edit))
     jobs.record(config, f"source {name}: export uploaded ({length} bytes) by dashboard")
     return {"uploaded": target.name, "bytes": length}
 
 
-# The configured browse roots, resolved.
-def _roots(config):
-    roots = []
-    for root in config["dashboard"]["browse_roots"]:
-        path = Path(root).expanduser().resolve()
-        if path.is_dir():
-            roots.append(path)
-    return roots
-
-
-# Child folders of `path` (GET /api/folders?path=). Without a path, the
-# roots themselves. The path is resolved first, so a symbolic link that
-# leaves every root is refused, and hidden folders are not listed.
+# Child folders for the folder browser (GET /api/folders).
 def folders(config, path=None):
-    roots = _roots(config)
-    if not path:
-        listed = []
-        for root in roots:
-            listed.append({"name": root.name or str(root), "path": str(root)})
-        return {"path": None, "parent": None, "folders": listed}
-    folder = Path(path).expanduser().resolve()
-    inside = None
-    for root in roots:
-        if folder == root or root in folder.parents:
-            inside = root
-    if inside is None or not folder.is_dir():
-        raise SourceError(400, "that folder is outside the folders the dashboard may show")
-    listed = []
     try:
-        children = sorted(folder.iterdir())
-    except OSError as error:
-        raise SourceError(400, f"cannot list that folder: {error.strerror}") from error
-    for child in children:
-        if child.name.startswith(".") or child.is_symlink() or not child.is_dir():
-            continue
-        listed.append({"name": child.name, "path": str(child)})
-        if len(listed) >= MAX_FOLDERS:
-            break
-    parent = str(folder.parent) if folder != inside else None
-    return {"path": str(folder), "parent": parent, "folders": listed}
+        return locations.folders(config, path)
+    except locations.LocationError as error:
+        raise SourceError(400, str(error)) from error
 
 
 # Names of the configured rclone remotes (GET /api/rclone-remotes); empty

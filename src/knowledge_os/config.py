@@ -160,8 +160,8 @@ def _validate_dashboard(section):
     if isinstance(seconds, bool) or not isinstance(seconds, (int, float)) or not 1 <= seconds <= 60:
         raise ConfigError(f"dashboard.watch_seconds {seconds!r} must be a number between 1 and 60")
     upload = section.get("max_upload_mb")
-    if isinstance(upload, bool) or not isinstance(upload, int) or upload < 0:
-        raise ConfigError(f"dashboard.max_upload_mb {upload!r} must be a whole number of megabytes")
+    if isinstance(upload, bool) or not isinstance(upload, int) or upload < 1:
+        raise ConfigError(f"dashboard.max_upload_mb {upload!r} must be a whole number of megabytes, 1 or more")
 
 
 # Validate mcp.allowed_hosts: plain host names only. A scheme, path, port or
