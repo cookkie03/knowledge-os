@@ -243,6 +243,21 @@ kos mcp --transport streamable-http       # http://127.0.0.1:8743/mcp, loopback 
 The HTTP transport has no authentication, so it refuses to bind to anything
 other than loopback.
 
+### Agents on another machine
+
+Knowledge OS runs on one machine. Agents on your other computers reach it
+over Tailscale once the `knowledge` Service publishes `/mcp` (see
+[Dashboard](#dashboard)). On the other computer, with no `kos` installed:
+
+```bash
+claude mcp add --transport http --scope user knowledge-os https://knowledge.<your-tailnet>.ts.net/mcp
+codex mcp add knowledge-os --url https://knowledge.<your-tailnet>.ts.net/mcp
+```
+
+These agents can search and remember. The hooks (per-prompt context, session
+capture) run only on the machine that holds the index, so sessions on the
+other computer are not saved.
+
 ### Removing an integration
 
 ```bash
