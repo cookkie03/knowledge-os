@@ -213,3 +213,18 @@ def test_folder_browser_stays_inside_its_roots(dashboard, runtime, tmp_path):
     assert [entry["name"] for entry in body["folders"]] == ["notes"]
     assert dashboard.get(f"/api/folders?path={root}/escape")[0] == 400
     assert dashboard.get(f"/api/folders?path={tmp_path}")[0] == 400
+
+
+def test_a_json_export_becomes_an_export_folder_the_adapter_reads(dashboard, runtime, tmp_path):
+    from knowledge_os.ingest.sources import exports
+
+    dashboard.post("/api/sources", {"name": "chats", "type": "chatgpt-export", "settings": {"path": "pending"}})
+    headers = {"Origin": dashboard.origin, "X-KOS-CSRF": dashboard.token, "Content-Type": "application/octet-stream"}
+    status, body, _ = dashboard.request("PUT", "/api/uploads/chats?filename=conversations.json", b"[]", headers)
+    assert status == 200, body
+    path = sources.get(runtime["db"], "chats")["path"]
+    assert os.path.isdir(path) and os.listdir(path) == ["conversations.json"]
+    assert exports._json_members(path, exports._CHATGPT_FILE) == [[]]
+    dashboard.post("/api/sources", {"name": "rows", "type": "jsonl", "settings": {"path": "pending"}})
+    assert dashboard.request("PUT", "/api/uploads/rows?filename=data.zip", b"x", headers)[0] == 400
+    assert dashboard.request("PUT", "/api/uploads/rows?filename=data.jsonl", b"{}\n", headers)[0] == 200

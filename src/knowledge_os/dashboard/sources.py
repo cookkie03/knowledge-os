@@ -22,8 +22,8 @@ from ..store.db import open_store
 from . import jobs
 
 MAX_SECRET_CHARS = 4096
-UPLOAD_TYPES = ("chatgpt-export", "claude-export", "jsonl")
-UPLOAD_EXTENSIONS = (".zip", ".json", ".jsonl")
+# File extensions each uploadable source type accepts.
+UPLOAD_EXTENSIONS = {"chatgpt-export": (".zip", ".json"), "claude-export": (".zip", ".json"), "jsonl": (".jsonl",)}
 UPLOAD_CHUNK = 1024 * 1024
 MAX_FOLDERS = 500
 
@@ -220,19 +220,29 @@ def test_connection(config, name):
 
 # Receive an export file (PUT /api/uploads/<name>?filename=...). The body is
 # streamed to a temporary file in <data_dir>/imports and renamed into place
-# only when complete, then the source's path points at it. A newer export
-# replaces the old file; archive sources keep documents it lacks.
+# only when complete, then the source's path points at it. A .zip export or a
+# .jsonl file is kept as <name>.<ext>; a bare conversations .json becomes
+# <name>/conversations.json, because the export adapters read a folder or a
+# .zip. A newer export replaces the old file; archive sources keep documents
+# it lacks.
 def upload(config, name, filename, stream, length):
     extension = Path(filename or "").suffix.lower()
-    if extension not in UPLOAD_EXTENSIONS:
-        raise SourceError(400, f"upload a {', '.join(UPLOAD_EXTENSIONS)} file")
     source = _write(config, lambda db: _existing(db, name))
-    if source["type"] not in UPLOAD_TYPES:
+    allowed = UPLOAD_EXTENSIONS.get(source["type"])
+    if allowed is None:
         raise SourceError(400, f"a {source['type']} source does not take uploads")
+    if extension not in allowed:
+        raise SourceError(400, f"upload a {' or '.join(allowed)} file")
     folder = Path(config["data_dir"]) / "imports"
+    if extension == ".json":
+        folder = folder / name
+        target = folder / "conversations.json"
+        source_path = folder
+    else:
+        target = folder / f"{name}{extension}"
+        source_path = target
     folder.mkdir(parents=True, exist_ok=True)
     handle, temporary = tempfile.mkstemp(dir=folder, prefix=".upload-")
-    target = folder / f"{name}{extension}"
     try:
         with os.fdopen(handle, "wb") as file:
             remaining = length
@@ -255,7 +265,7 @@ def upload(config, name, filename, stream, length):
         for key, item in current.items():
             if key not in rows.COLUMN_KEYS:
                 settings[key] = item
-        settings["path"] = str(target)
+        settings["path"] = str(source_path)
         rows.update(db, name, settings)
 
     _write(config, work)

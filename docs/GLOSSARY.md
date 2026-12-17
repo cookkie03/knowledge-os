@@ -69,9 +69,23 @@ few confirmed actions. Everything keeps working when it is stopped.
 starting a job), always confirmed by the user and carried out by the same code
 the CLI and MCP use.
 
-**Dashboard job**: a `kos dream` or `kos backup` subprocess started by the
-dashboard and recorded in `dashboard-jobs.log`. Ingest and capture started from
-the dashboard run as their systemd units instead.
+**Job**: one run of a long command (ingest, capture, reindex, dream, backup,
+restore, purge), recorded in the `jobs` table with its arguments, origin,
+progress and outcome (ADR 7). Its *origin* says who started it: `cli`,
+`systemd`, `dashboard` or `hook`.
+
+**Lost job**: a job recorded as running whose process no longer exists (it was
+killed or the machine stopped). It can be retried.
+
+**Source type description**: the list of settings a source type accepts, with
+their kinds and defaults (`ingest/source_types.py`). The dashboard builds its
+forms from it, and every source write is validated against it.
+
+**Purge**: deleting every document of a removed source, as a job, keeping the
+chunks other documents still use.
+
+**Safety backup**: the copy `pre-restore-<time>.db` written just before a
+restore replaces the live database.
 
 **Accepted host**: a host name the dashboard answers to: `localhost`,
 `127.0.0.1` or one listed in `[dashboard] allowed_hosts`. Requests for any other

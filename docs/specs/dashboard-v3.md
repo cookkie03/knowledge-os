@@ -31,14 +31,15 @@ Done when the owner's check in section 10 passes.
 | `store/jobs.py` (new) | Start, progress, finish, list, lost detection, retention |
 | `store/sources.py` (new) | Read, insert, update, delete source rows; import from `config.toml` |
 | `ingest/source_types.py` (new) | Settings description of every source type; validation |
-| `jobrun.py` (new, top level) | `tracked(config, db, kind, args)`: a context manager that records the job, turns SIGTERM into an interruption and closes the row; a `progress(stage, done, total)` callback |
-| `ingest/pipeline.py`, `maintenance.py`, `memory.py` | Accept an optional `progress` callback; no behaviour change without it |
-| `maintenance.py` | `restore(config, name)` (ADR 8) and `purge_source(db, config, name)` |
+| `jobrun.py` (new, top level) | `tracked(db, kind, args)`: a context manager that records the job, turns SIGTERM into an interruption and closes the row; a `progress(stage, done, total)` callback |
+| `ingest/pipeline.py`, `maintenance.py` | Accept an optional `progress` callback (ingest, reindex); no behaviour change without it |
+| `restore.py`, `purge.py` (new, top level) | `restore(db, config, name)` (ADR 8); `purge_source(db, config, name)`, run as `python -m knowledge_os.purge NAME` so the frozen CLI gains only `restore` |
 | `runtime.py` | `open_runtime` fills `config["sources"]` from the table |
 | `cli/` | `kos restore BACKUP [--yes]`; long commands run inside `tracked` |
 | `agents/hooks.py` | Reads session sources from the table (read-only) |
 | `dashboard/jobs.py` | Rewritten: starts `kos <kind>` subprocesses with `KOS_JOB_ORIGIN=dashboard`; cancel; retry |
 | `dashboard/sources.py` (new) | Source actions, secret files, uploads, folder browser |
+| `dashboard/routes.py` (new) | API paths to views and actions (split from `server.py`) |
 | `dashboard/static/jobs.js`, `sources.js` (new) | Jobs and Sources sections |
 | `deploy/systemd/*.service` | `Environment=KOS_JOB_ORIGIN=systemd` |
 
@@ -91,7 +92,10 @@ Done when the owner's check in section 10 passes.
 - Uploads: `PUT /api/uploads/<source>` with `Content-Type:
   application/octet-stream`, the CSRF header and Origin check, at most
   `dashboard.max_upload_mb` (default 2048). The file is streamed to a
-  temporary file in `<data_dir>/imports/` and renamed to `<source>.<ext>`.
+  temporary file in `<data_dir>/imports/` and renamed to `<source>.zip` or
+  `<source>.jsonl`; a bare `.json` export becomes
+  `<source>/conversations.json`, because the export adapters read a folder or
+  a `.zip`.
 - Folder browser: `GET /api/folders?path=` lists child directories (names
   only) under the allowed roots (`dashboard.browse_roots`, default `["~"]`).
 

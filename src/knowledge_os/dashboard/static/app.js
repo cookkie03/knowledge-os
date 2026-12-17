@@ -40,8 +40,7 @@ async function refresh() {
     } else if (section === "document") {
       show(await documentPage(view.documentId));
     } else if (section === "sources") {
-      const overview = await getJSON("/api/overview");
-      show(card("Sources", sourcesTable(overview.sources, true)), card("Timers", unitsTable(overview.units)));
+      show(await sourcesPage());
     } else if (section === "facts") {
       let query = view.factStatus === "all" ? "" : "status=" + view.factStatus + "&";
       if (view.factText) query += "text=" + encodeURIComponent(view.factText) + "&";
@@ -64,8 +63,7 @@ async function refresh() {
       show(h("div", { class: "card" }, h("h2", {}, "Logs", picker), pre));
       pre.scrollTop = pre.scrollHeight;
     } else if (section === "jobs") {
-      const [overview, log] = await Promise.all([getJSON("/api/overview"), getJSON("/api/logs/dashboard-jobs?lines=100")]);
-      show(jobsSection(overview, log));
+      show(await jobsSection(view));
     }
   } catch (error) {
     show(h("div", { class: "card" }, h("h2", {}, "Cannot load this section"), h("p", { class: "err" }, error.message)));
@@ -78,14 +76,15 @@ const AFFECTS = {
   sources: ["overview", "sources"],
   facts: ["overview", "facts"],
   logs: ["logs", "jobs"],
-  jobs: ["overview", "jobs"],
+  jobs: ["overview", "jobs", "sources"],
   units: ["overview", "sources", "jobs", "logs"],
 };
 
 let pending = null;
 function onChange(parts) {
   const hit = parts.some((part) => (AFFECTS[part] || []).includes(view.section));
-  if (!hit) return;
+  // An open source form is never redrawn under the owner's hands.
+  if (!hit || (view.section === "sources" && sourceForm)) return;
   clearTimeout(pending);
   // While a confirmation dialog is open, wait instead of redrawing under it.
   pending = setTimeout(function again() {
@@ -113,6 +112,6 @@ function connect() {
   });
 }
 
-window.addEventListener("hashchange", () => { view.near = false; refresh(); });
+window.addEventListener("hashchange", () => { view.near = false; sourceForm = null; refresh(); });
 refresh();
 connect();
