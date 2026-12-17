@@ -31,7 +31,7 @@ from .. import memory
 from ..config import DEFAULTS, expand_path, load_config
 from ..ingest.sources import SESSION_TYPES
 from ..logfiles import rotate
-from ..runtime import open_runtime
+from ..runtime import open_runtime, stored_sources
 from ..search import search
 from ..text import now_iso, preview
 
@@ -167,6 +167,7 @@ def run_hook(event, stdin=None):
         payload = json.loads(raw) if raw.strip() else {}
         config = load_config()
         if event == "session-end":
+            config["sources"] = stored_sources(config)
             session_end(config, payload)
             return 0
         runtime = open_runtime()

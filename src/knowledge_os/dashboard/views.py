@@ -19,6 +19,7 @@ from ..embedding import EmbeddingError, make_embedder
 from ..logfiles import tail
 from ..scrub import scrub
 from ..store import runs, vectors
+from ..store import sources as stored
 from ..store.db import generation, get_meta
 from . import jobs, system
 
@@ -181,14 +182,17 @@ def _status(sources, health_info, units):
     return {"level": "ok", "reasons": []}
 
 
-# Per-source summary plus the source type from the configuration.
+# Per-source summary plus each source's type and enabled flag. Sources are
+# read from the database on every request (ADR 9), so a change made anywhere
+# shows without restarting the dashboard.
 def sources(config, db):
     summary = runs.source_summary(db)
-    for source in config["sources"]:
+    for source in stored.current(db, config["sources"]):
         entry = summary.setdefault(
             source["name"], {"documents": 0, "chunks": 0, "last_ingested": None, "last_run": None}
         )
         entry["type"] = source["type"]
+        entry["enabled"] = source.get("enabled", True)
     for entry in summary.values():
         entry.setdefault("type", "removed")
     return summary

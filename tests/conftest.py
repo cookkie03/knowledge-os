@@ -8,6 +8,7 @@ import pytest
 
 from knowledge_os.config import load_config
 from knowledge_os.embedding import HashEmbedder
+from knowledge_os.runtime import attach_sources
 from knowledge_os.store.db import open_store
 
 
@@ -50,6 +51,7 @@ def make_runtime(tmp_path, monkeypatch):
         config = load_config()
         db = open_store(tmp_path / "data" / "kos.db")
         opened.append(db)
+        attach_sources(config, db)
         return {"config": config, "db": db, "embedder": HashEmbedder(dimensions=64)}
 
     yield factory

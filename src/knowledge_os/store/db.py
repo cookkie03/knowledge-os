@@ -24,7 +24,10 @@ import sqlite3
 import urllib.parse
 from pathlib import Path
 
-SCHEMA_VERSION = 1
+# Version 2 added the jobs table (ADR 7) and the sources table (ADR 9). Every
+# change so far only adds tables, so the schema script below upgrades an older
+# file in place.
+SCHEMA_VERSION = 2
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (
@@ -99,6 +102,30 @@ CREATE TABLE IF NOT EXISTS source_runs (
     stats TEXT NOT NULL DEFAULT '{}',
     error TEXT NOT NULL DEFAULT ''
 );
+CREATE TABLE IF NOT EXISTS jobs (
+    id INTEGER PRIMARY KEY,
+    kind TEXT NOT NULL,
+    args TEXT NOT NULL DEFAULT '[]',
+    origin TEXT NOT NULL,
+    status TEXT NOT NULL,
+    stage TEXT NOT NULL DEFAULT '',
+    done INTEGER NOT NULL DEFAULT 0,
+    total INTEGER NOT NULL DEFAULT 0,
+    pid INTEGER,
+    started_at TEXT NOT NULL,
+    finished_at TEXT,
+    summary TEXT NOT NULL DEFAULT '',
+    error TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS jobs_status ON jobs (status);
+CREATE TABLE IF NOT EXISTS sources (
+    name TEXT PRIMARY KEY,
+    type TEXT NOT NULL,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    settings TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
 """
 
 
@@ -125,10 +152,10 @@ def open_store(path):
     db.execute("PRAGMA busy_timeout = 30000")
     db.executescript(_SCHEMA)
     version = get_meta(db, "schema_version")
-    if version is None:
-        run_in_transaction(db, set_meta, "schema_version", str(SCHEMA_VERSION))
-    elif int(version) > SCHEMA_VERSION:
+    if version is not None and int(version) > SCHEMA_VERSION:
         raise StoreError(f"database schema {version} is newer than this program ({SCHEMA_VERSION})")
+    if version is None or int(version) < SCHEMA_VERSION:
+        run_in_transaction(db, set_meta, "schema_version", str(SCHEMA_VERSION))
     return db
 
 
