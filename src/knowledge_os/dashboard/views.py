@@ -13,7 +13,7 @@ import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from .. import maintenance, memory
+from .. import embedding_status, maintenance, memory
 from ..config import database_path
 from ..embedding import EmbeddingError, make_embedder
 from ..logfiles import tail
@@ -38,6 +38,7 @@ DISK_WARN_RATIO = 0.05
 EMBEDDER_CACHE_SECONDS = 60
 
 _embedder_lock = threading.Lock()
+_embedding_test_lock = threading.Lock()
 _embedder_cache = {"at": 0.0, "value": None}
 _duplicates_lock = threading.Lock()
 _duplicates_cache = {}
@@ -95,6 +96,56 @@ def _embedder_info(config):
         return info
 
 
+# Whether query embeddings work right now, as recorded by every process
+# that embedded a query (hooks, MCP server, dashboard searches). Ollama can
+# answer /api/tags and still time out on every query while an ingest keeps
+# it busy; this is the signal that shows it. The error text is scrubbed
+# because it reaches the page.
+def embedding_queries(config):
+    summary = embedding_status.summarize(embedding_status.read(config["data_dir"]))
+    summary["last_error"] = scrub(summary["last_error"] or "")
+    return summary
+
+
+# The embedding state for the always-visible indicator of the page:
+# the service check, the latest real query outcome, and one level
+# ("ok", "warn" or "bad") with a short sentence a person can act on.
+def embedding_state(config):
+    info = dict(_embedder_info(config))
+    queries = embedding_queries(config)
+    info["queries"] = queries
+    if info["reachable"] is False:
+        info["level"] = "bad"
+        info["message"] = "Embeddings unavailable: searches use keywords only"
+    elif queries["state"] == "failing":
+        info["level"] = "warn"
+        info["message"] = "Embeddings failing (Ollama busy or slow): searches use keywords only"
+    elif queries["state"] == "ok":
+        info["level"] = "ok"
+        info["message"] = "Embeddings working"
+    else:
+        info["level"] = "ok" if info["reachable"] else "unknown"
+        info["message"] = "Embedder reachable; no query embedded yet" if info["reachable"] else "Embedding state unknown"
+    return info
+
+
+# Embed one short query now, so the owner can check the state on demand.
+# The text carries the time, so the embedder's one-query cache never answers
+# instead of Ollama. The outcome is recorded like any other query; the
+# function returns the new state. Only one test runs at a time.
+def test_embedding(config, get_embedder):
+    if not _embedding_test_lock.acquire(blocking=False):
+        raise BusyError("an embedding test is already running")
+    try:
+        try:
+            get_embedder().embed_query(f"knowledge os embedding check {time.time()}")
+        except EmbeddingError:
+            pass
+        return embedding_state(config)
+    finally:
+        _embedding_test_lock.release()
+
+
 # Hook failures from hooks.log. The hooks only write there when something
 # goes wrong (a timeout, an unreadable payload), so this is an error count,
 # not an activity signal. Entries start with an ISO timestamp; traceback
@@ -144,7 +195,7 @@ def health(config, db):
         "generation": generation(db),
         "published_generation": vectors.published_generation(config["data_dir"]),
         "index_model": get_meta(db, "embedding_model"),
-        "embedder": _embedder_info(config),
+        "embedder": dict(_embedder_info(config), queries=embedding_queries(config)),
         "backup": _backup_info(config),
         "hooks": _hook_errors(config),
     }
@@ -161,7 +212,9 @@ def _status(sources, health_info, units):
         if (last_run.get("stats") or {}).get("unreadable"):
             warn.append(f"source {name} has unreadable items")
     if health_info["embedder"]["reachable"] is False:
-        bad.append("embedder unreachable")
+        bad.append("embedder unreachable: searches use keywords only")
+    elif health_info["embedder"]["queries"]["state"] == "failing":
+        warn.append("query embeddings are failing (Ollama busy or slow): searches use keywords only")
     mcp = (units.get("mcp") or {}).get("service")
     if mcp and mcp.get("enabled") and mcp["active_state"] not in ("active", "activating", "reloading"):
         bad.append("MCP server is enabled but not running")
@@ -304,7 +357,16 @@ def fingerprint(config, db):
         "logs": tuple(log_state),
         "jobs": jobs.fingerprint(db),
         "units": tuple(units),
+        "embedding": _embedding_fingerprint(config),
     }
+
+
+# The part of the embedding status that should refresh the page: a change
+# of state or a new failure. Successful queries alone do not, so an idle
+# page is not redrawn on every prompt.
+def _embedding_fingerprint(config):
+    summary = embedding_status.summarize(embedding_status.read(config["data_dir"]))
+    return (summary["state"], summary["last_error_at"])
 
 
 class BusyError(RuntimeError):

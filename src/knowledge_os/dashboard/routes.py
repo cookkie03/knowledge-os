@@ -52,6 +52,8 @@ def api_get(server, path, query, read):
     if LOG_PATH.match(path):
         name = LOG_PATH.match(path).group(1)
         return views.logs(config, name, int(param(query, "lines", "200")))
+    if path == "/api/embedding":
+        return views.embedding_state(config)
     if path == "/api/search":
         return read(lambda db: browse.search_view(
             config, db, server.embedder, param(query, "q"), mode=param(query, "mode"),

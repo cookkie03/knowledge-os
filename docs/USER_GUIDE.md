@@ -374,6 +374,7 @@ journalctl --user -u kos-capture.service -n 20
 | `~/.local/share/knowledge-os/hooks.log` | hook errors (hooks never fail the agent); rotated to `hooks.log.1` past 1 MB |
 | `~/.local/share/knowledge-os/capture.log` | session-end captures; rotated to `capture.log.1` past 1 MB |
 | `~/.local/share/knowledge-os/dashboard-jobs.log` | actions taken from the dashboard and the results of its jobs; rotated past 1 MB |
+| `~/.local/share/knowledge-os/embedding_status.json` | when the last query embedding worked or failed (hooks, MCP, dashboard); read by the dashboard |
 
 You can move the data with `KOS_DATA_DIR` or `data_dir` in the configuration.
 
@@ -409,7 +410,15 @@ shown as *lost*.
 `kos search` and the MCP server, semantic by default or by keyword, with
 filters by source and kind; each hit shows its text and links to its
 document. If the embedder does not answer, the search falls back to keywords
-and says so. Documents lists everything indexed, with filters and sorting; a
+and says so with a warning banner and a "fallback: no embeddings" label.
+
+**Embedding indicator.** The side bar always shows whether query embeddings
+work. It reflects the real outcome of the latest query embedding made by the
+hooks, the MCP server or the dashboard, so it turns amber when Ollama is
+running but too busy to answer in time (during a large ingest, for example),
+and red when Ollama cannot be reached. While it is not green, searches and
+the prompt hook use keyword matches only. "Test now" embeds one short query
+on demand. Documents lists everything indexed, with filters and sorting; a
 document page shows its text and the other documents that share passages
 with it. Queries are not stored, and the dashboard log leaves them out.
 

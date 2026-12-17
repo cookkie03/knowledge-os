@@ -192,6 +192,11 @@ class DashboardHandler(BaseHTTPRequestHandler):
         if not isinstance(body, dict):
             self._error(400, "the request body must be a JSON object")
             return
+        if path == "/api/embedding/test":
+            # Not an action on the data: it only embeds one short query.
+            self._json(200, views.test_embedding(self.server.config, self.server.embedder))
+            self.server.broadcaster.publish(["embedding"])
+            return
         result = routes.api_post(self.server.config, path, body)
         sys.stderr.write(f"dashboard: action {path} ok\n")
         self.server.broadcaster.publish(["facts", "jobs", "sources"])

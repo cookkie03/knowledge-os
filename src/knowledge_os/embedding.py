@@ -22,6 +22,8 @@ import urllib.request
 
 import numpy as np
 
+from . import embedding_status
+
 
 class EmbeddingError(RuntimeError):
     """Raised when the embedding backend is unreachable or answers badly."""
@@ -44,7 +46,7 @@ class OllamaEmbedder:
 
     # Configure the Ollama embedder.
     def __init__(self, url, model, dimensions, query_instruction="", batch_size=16, timeout=300,
-                 keep_alive="30m", query_timeout=30):
+                 keep_alive="30m", query_timeout=30, status_dir=None):
         self.url = url.rstrip("/")
         self.model = model
         self.dimensions = int(dimensions)
@@ -55,6 +57,9 @@ class OllamaEmbedder:
         # Interactive callers (hooks) may lower this to fit their own budget.
         self.query_timeout = query_timeout
         self._last_query = None
+        # Data directory where each query's outcome is recorded for the
+        # dashboard (see embedding_status); None records nothing.
+        self.status_dir = status_dir
 
     # POST one batch. Transient failures (connection reset, 5xx while the model
     # loads) are retried with backoff; a 4xx means a bad request and is final.
@@ -111,8 +116,14 @@ class OllamaEmbedder:
     def embed_query(self, text):
         if self._last_query is not None and self._last_query[0] == text:
             return self._last_query[1]
-        rows = self._post([self.query_instruction + text], self.query_timeout, attempts=1)
-        vector = normalize_rows(rows, self.dimensions)[0]
+        started = time.monotonic()
+        try:
+            rows = self._post([self.query_instruction + text], self.query_timeout, attempts=1)
+            vector = normalize_rows(rows, self.dimensions)[0]
+        except EmbeddingError as error:
+            embedding_status.record(self.status_dir, ok=False, error=error)
+            raise
+        embedding_status.record(self.status_dir, ok=True, seconds=time.monotonic() - started)
         self._last_query = (text, vector)
         return vector
 
@@ -184,6 +195,7 @@ def make_embedder(config):
             timeout=settings.get("timeout", 300),
             keep_alive=settings.get("keep_alive", "30m"),
             query_timeout=settings.get("query_timeout", 30),
+            status_dir=config.get("data_dir"),
         )
     if provider == "hash":
         return HashEmbedder(dimensions=settings["dimensions"])
