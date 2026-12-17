@@ -164,20 +164,24 @@ def backup(db, config, keep=None):
 # done in batches, each in its own transaction; the identity is switched only
 # at the end, so an interrupted reindex is detected and can be resumed by
 # running it again from the start.
-def reindex(db, embedder, config, log=print):
+def reindex(db, embedder, config, log=print, progress=None):
     # Exclusive like a full ingest: a timer run mixing old-model vectors into
     # a half re-embedded index would corrupt the snapshot.
     lock = IngestLock(config["data_dir"])
     lock.acquire()
     try:
-        return _reindex(db, embedder, log)
+        return _reindex(db, embedder, log, progress)
     finally:
         lock.release()
 
 
 # Body of `reindex`, run under the ingest lock.
-def _reindex(db, embedder, log):
+# `progress(stage, done, total)`, when given, hears about every batch (ADR 7).
+def _reindex(db, embedder, log, progress=None):
     run_in_transaction(db, set_meta, "reindex_in_progress", "1")
+    total = db.execute("SELECT COUNT(*) FROM chunks").fetchone()[0]
+    if progress is not None:
+        progress("re-embedding chunks", 0, total)
     batch = 64
     last_id = 0
     done = 0
@@ -198,6 +202,8 @@ def _reindex(db, embedder, log):
         run_in_transaction(db, write)
         last_id = rows[-1]["id"]
         done += len(rows)
+        if progress is not None:
+            progress("re-embedding chunks", done, total)
         if done % 1024 < batch:
             log(f"re-embedded {done} chunks")
     facts = db.execute("SELECT id, text FROM facts").fetchall()

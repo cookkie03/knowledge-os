@@ -154,6 +154,7 @@ def session_end(config, payload):
             stderr=log_file,
             start_new_session=True,
             close_fds=True,
+            env=dict(os.environ, KOS_JOB_ORIGIN="hook"),
         )
 
 

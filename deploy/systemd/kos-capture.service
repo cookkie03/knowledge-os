@@ -6,6 +6,8 @@ Type=oneshot
 Nice=10
 IOSchedulingClass=idle
 Environment=PATH=@PATH@
+# Recorded as the origin of the jobs this unit runs (ADR 7).
+Environment=KOS_JOB_ORIGIN=systemd
 # Targeted run: indexes new and changed sessions only, never deletes, and
 # does not wait for (or block) a full ingest that holds the lock.
 ExecStart=@KOS@ capture

@@ -6,6 +6,7 @@ from .. import memory
 from ..agents import integrations
 from ..embedding import EmbeddingError
 from ..ingest import pipeline
+from ..jobrun import tracked
 from ..runtime import open_runtime
 from ..store.db import StoreError
 from . import commands
@@ -19,24 +20,50 @@ STANDALONE = {cmd_init, cmd_doctor, commands.cmd_mcp, commands.cmd_dashboard, co
               commands.cmd_install, commands.cmd_uninstall}
 
 
+# Long commands recorded in the jobs table (ADR 7), by the job kind they record.
+JOB_COMMANDS = {commands.cmd_ingest: "ingest", commands.cmd_capture: "capture",
+                commands.cmd_reindex: "reindex", commands.cmd_dream: "dream",
+                commands.cmd_backup: "backup"}
+
+
 # Run one command. Every other command gets an open runtime, and its database
-# connection is closed even when the command fails.
-def _dispatch(args):
+# connection is closed even when the command fails. A long command runs as a
+# recorded job; `argv` (without the command name) is kept so it can be retried.
+def _dispatch(args, argv):
     if args.func in STANDALONE:
         return args.func(args)
     runtime = open_runtime()
     try:
-        return args.func(args, runtime)
+        kind = JOB_COMMANDS.get(args.func)
+        if kind is None:
+            return args.func(args, runtime)
+        with tracked(runtime["db"], kind, argv[1:]) as job:
+            args.job = job
+            status = args.func(args, runtime)
+            if status:
+                raise JobFailed(f"kos {kind} ended with exit status {status}", status)
+            return status
+    except JobFailed as failure:
+        return failure.status
     finally:
         runtime["db"].close()
+
+
+class JobFailed(Exception):
+    """A job command returned a non-zero status; the job row ends as failed."""
+
+    def __init__(self, message, status):
+        super().__init__(message)
+        self.status = status
 
 
 # Run the CLI. Expected failures (bad configuration, unreachable Ollama, a
 # refused mass deletion) print one clear line instead of a traceback.
 def main(argv=None):
+    argv = list(sys.argv[1:] if argv is None else argv)
     args = build_parser().parse_args(argv)
     try:
-        return _dispatch(args) or 0
+        return _dispatch(args, argv) or 0
     except KeyboardInterrupt:
         print("interrupted", file=sys.stderr)
         return 130
