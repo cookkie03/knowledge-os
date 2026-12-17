@@ -92,6 +92,11 @@ def build_parser():
     sub.add_argument("--keep", type=int, help="number of backups to keep (0 keeps all; default: backup.keep)")
     sub.set_defaults(func=commands.cmd_backup)
 
+    sub = subcommands.add_parser("restore", help="replace the database with a backup (a safety copy is taken first)")
+    sub.add_argument("backup", help="file name inside <data_dir>/backups, as `kos backup` printed it")
+    sub.add_argument("--yes", action="store_true", help="really restore (without it, only show what would happen)")
+    sub.set_defaults(func=commands.cmd_restore)
+
     sub = subcommands.add_parser("reindex", help="re-embed everything after changing the embedding model")
     sub.set_defaults(func=commands.cmd_reindex)
 

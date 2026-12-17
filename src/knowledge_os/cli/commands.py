@@ -3,7 +3,7 @@
 import sys
 from pathlib import Path
 
-from .. import maintenance, memory
+from .. import maintenance, memory, restore
 from ..agents import hooks, integrations
 from ..ingest import pipeline
 from ..ingest.sources import SESSION_TYPES
@@ -234,6 +234,25 @@ def cmd_backup(args, runtime):
     path = maintenance.backup(runtime["db"], runtime["config"], keep=args.keep)
     print(path)
     _summary(args, f"wrote {Path(path).name}")
+    return 0
+
+
+# Restore a backup (ADR 8). Without --yes, show the backup next to the live
+# database and change nothing.
+def cmd_restore(args, runtime):
+    config = runtime["config"]
+    if not args.yes:
+        details = restore.backup_details(config, args.backup)
+        live = runs.totals(runtime["db"])
+        print(f"backup {details['name']}: {details['totals']['documents']} documents, "
+              f"{details['totals']['live_facts']} facts")
+        print(f"live database: {live['documents']} documents, {live['live_facts']} facts")
+        print("Everything indexed or remembered since the backup will be gone (a safety copy is taken first).")
+        print(f"Run `kos restore {args.backup} --yes` to restore.")
+        return 0
+    result = restore.restore(runtime["db"], config, args.backup, log=log)
+    print_json(result)
+    _summary(args, f"restored {result['restored']}; safety copy {result['safety_backup']}")
     return 0
 
 

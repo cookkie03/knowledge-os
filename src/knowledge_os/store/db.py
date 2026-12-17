@@ -150,13 +150,20 @@ def open_store(path):
     db.execute("PRAGMA synchronous = NORMAL")
     db.execute("PRAGMA foreign_keys = ON")
     db.execute("PRAGMA busy_timeout = 30000")
+    ensure_schema(db)
+    return db
+
+
+# Create missing tables and indexes and record the schema version. Every
+# schema change so far only adds tables, so this also upgrades an older file
+# in place (used after a restore, too). Refuses a file from a newer program.
+def ensure_schema(db):
     db.executescript(_SCHEMA)
     version = get_meta(db, "schema_version")
     if version is not None and int(version) > SCHEMA_VERSION:
         raise StoreError(f"database schema {version} is newer than this program ({SCHEMA_VERSION})")
     if version is None or int(version) < SCHEMA_VERSION:
         run_in_transaction(db, set_meta, "schema_version", str(SCHEMA_VERSION))
-    return db
 
 
 # Open an existing database for reading only (the dashboard, ADR 4). Unlike

@@ -7,6 +7,7 @@ from ..agents import integrations
 from ..embedding import EmbeddingError
 from ..ingest import pipeline
 from ..jobrun import tracked
+from ..restore import RestoreError
 from ..runtime import open_runtime
 from ..store.db import StoreError
 from . import commands
@@ -23,7 +24,7 @@ STANDALONE = {cmd_init, cmd_doctor, commands.cmd_mcp, commands.cmd_dashboard, co
 # Long commands recorded in the jobs table (ADR 7), by the job kind they record.
 JOB_COMMANDS = {commands.cmd_ingest: "ingest", commands.cmd_capture: "capture",
                 commands.cmd_reindex: "reindex", commands.cmd_dream: "dream",
-                commands.cmd_backup: "backup"}
+                commands.cmd_backup: "backup", commands.cmd_restore: "restore"}
 
 
 # Run one command. Every other command gets an open runtime, and its database
@@ -35,6 +36,8 @@ def _dispatch(args, argv):
     runtime = open_runtime()
     try:
         kind = JOB_COMMANDS.get(args.func)
+        if kind == "restore" and not args.yes:
+            kind = None  # only a preview: nothing runs, so nothing to record
         if kind is None:
             return args.func(args, runtime)
         with tracked(runtime["db"], kind, argv[1:]) as job:
@@ -68,6 +71,6 @@ def main(argv=None):
         print("interrupted", file=sys.stderr)
         return 130
     except (pipeline.IngestError, EmbeddingError, StoreError, memory.FactError,
-            integrations.IntegrationError, ValueError) as error:
+            integrations.IntegrationError, RestoreError, ValueError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1
