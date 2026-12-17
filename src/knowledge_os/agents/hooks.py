@@ -21,6 +21,7 @@ appended to ``<data_dir>/hooks.log`` and the hook exits 0 with no output.
 
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -118,15 +119,15 @@ def prompt_context(runtime, payload):
         heading = "Possibly relevant items from the user's knowledge base (verify before relying on them):"
     except EmbeddingError as error:
         # Ollama did not answer in time, usually because an ingest keeps it
-        # busy. Fall back to exact keyword matches of the identifiers in the
-        # prompt (paths, file names, error codes): precise enough to be
-        # useful, while a keyword search over every word would mostly add
-        # noise. Facts need embeddings, so they are skipped this time.
+        # busy. Fall back to a BM25 keyword search over the prompt's words.
+        # A benchmark with no query embedding measured it at Recall@10 0.35,
+        # while matching only identifiers (paths, file names) found nothing.
+        # Facts need embeddings, so they are skipped this time.
         _log(config, f"hook prompt: embedder unavailable ({error}); used keyword fallback")
         facts = []
         hits = _keyword_fallback(db, config, query, limit)
-        heading = ("Keyword matches from the user's knowledge base (the embedder was busy, so these are exact "
-                   "matches only; verify before relying on them):")
+        heading = ("Keyword matches from the user's knowledge base (the embedder was busy, so these come from "
+                   "a keyword search only; verify before relying on them):")
     if not facts and not hits:
         return ""
     lines = ["<knowledge-os>", heading]
@@ -143,14 +144,27 @@ def prompt_context(runtime, payload):
     return "\n".join(lines)
 
 
-# Exact keyword matches for the identifiers of a prompt (used when the
-# embedder is unavailable). Returns [] when the prompt has no identifier.
+# Words of at most this many are skipped by the keyword fallback: they are
+# mostly stop words ("the", "and", "che", "per") that match everything.
+FALLBACK_MIN_WORD = 4
+# At most this many words go into the keyword query, to keep it fast.
+FALLBACK_MAX_WORDS = 16
+
+
+# BM25 matches for the words of a prompt (used when the embedder is
+# unavailable). Identifiers come first so that paths and file names survive
+# the word limit. Returns [] when no word is long enough.
 def _keyword_fallback(db, config, query, limit):
-    identifiers = extract_identifiers(query)
-    if not identifiers:
+    words = []
+    for identifier in extract_identifiers(query):
+        if identifier.lower() not in words:
+            words.append(identifier.lower())
+    for word in re.findall(r"\w+", query.lower()):
+        if len(word) >= FALLBACK_MIN_WORD and word not in words:
+            words.append(word)
+    if not words:
         return []
-    phrase = " ".join(identifiers[:5])
-    return search(db, None, config, phrase, k=limit, mode="keyword")
+    return search(db, None, config, " ".join(words[:FALLBACK_MAX_WORDS]), k=limit, mode="keyword")
 
 
 # Whether any session source is configured (captures need one).

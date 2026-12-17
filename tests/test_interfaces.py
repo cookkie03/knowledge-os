@@ -159,8 +159,11 @@ def test_prompt_hook_falls_back_to_keywords_when_embedder_is_busy(runtime, capsy
     assert hooks.run_hook("prompt", io.StringIO(with_identifier)) == 0
     context = json.loads(capsys.readouterr().out)["hookSpecificOutput"]["additionalContext"]
     assert "Keyword matches" in context and "Server notes" in context
-    without_identifier = json.dumps({"prompt": "how much sun do my tomatoes need on the balcony?", "cwd": "/tmp"})
-    assert hooks.run_hook("prompt", io.StringIO(without_identifier)) == 0
+    plain_words = json.dumps({"prompt": "how much sun do my tomatoes need on the balcony?", "cwd": "/tmp"})
+    assert hooks.run_hook("prompt", io.StringIO(plain_words)) == 0
+    assert "Garden" in json.loads(capsys.readouterr().out)["hookSpecificOutput"]["additionalContext"]
+    only_short_words = json.dumps({"prompt": "is it on or off now? and you?", "cwd": "/tmp"})
+    assert hooks.run_hook("prompt", io.StringIO(only_short_words)) == 0
     assert capsys.readouterr().out == ""
     log = open(runtime["config"]["data_dir"] + "/hooks.log").read()
     assert "used keyword fallback" in log
