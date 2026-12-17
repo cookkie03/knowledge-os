@@ -389,9 +389,9 @@ Prompts shorter than 15 characters, and slash commands, are never sent to the
 index.
 
 When Ollama does not answer within `timeout` (typically while an ingest keeps
-it busy), the prompt hook does not wait: it adds exact keyword matches for the
-identifiers in the prompt (paths, file names, error codes), or nothing when
-the prompt has none, and notes the fallback in `hooks.log`.
+it busy), the prompt hook does not wait: it adds keyword (BM25) matches for
+the words of the prompt instead, without facts, and notes the fallback in
+`hooks.log`.
 
 ## 10. Troubleshooting
 
