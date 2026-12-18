@@ -30,6 +30,11 @@ textarea { width: 100%; min-height: 80px; }
 .side a.on { background: var(--bg); font-weight: 600; }
 .main { padding: 18px 22px 40px; min-width: 0; }
 .live { margin-top: 24px; font-size: 12px; color: var(--muted); }
+.embed { margin-top: 18px; padding: 8px; border: 1px solid var(--line); border-radius: 8px; font-size: 12px; }
+.embed.warn { border-color: var(--warn); color: var(--warn); } .embed.bad { border-color: var(--bad); color: var(--bad); }
+.embed .detail { display: block; color: var(--muted); margin-top: 2px; }
+.embed button { margin-top: 6px; font-size: 12px; padding: 2px 8px; }
+.banner { border-width: 2px; font-weight: 600; }
 
 .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; vertical-align: middle; margin-right: 6px; background: var(--muted); }
 .dot.ok { background: var(--ok); } .dot.bad { background: var(--bad); } .dot.warn { background: var(--warn); }
@@ -68,6 +73,19 @@ th { font-weight: 600; color: var(--muted); font-size: 12px; text-transform: upp
 .doc-text { white-space: pre-wrap; word-break: break-word; font: inherit; margin: 0; }
 a { color: var(--accent); }
 .side a { color: var(--text); }
+progress { display: block; width: 100%; min-width: 120px; height: 8px; accent-color: var(--run); margin-bottom: 3px; }
+input.full { width: 100%; }
+.field { margin: 0 0 12px; }
+.field > label { display: block; font-weight: 600; margin-bottom: 3px; }
+.field input.wide, .field .grow { flex: 1 1 260px; min-width: 0; }
+.row { margin-bottom: 4px; }
+.small { font-size: 12px; }
+.ok-text { color: var(--ok); }
+.check { display: block; margin: 8px 0; }
+.type-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; margin-bottom: 12px; }
+.type-card { text-align: left; padding: 10px 12px; display: flex; flex-direction: column; gap: 4px; }
+.folders { list-style: none; padding: 0; max-height: 40vh; overflow: auto; }
+.folders li { padding: 3px 0; }
 .history { margin: 6px 0 0; padding-left: 16px; font-size: 12.5px; }
 
 dialog { border: 0; border-radius: 10px; padding: 20px; width: min(480px, 92vw); background: var(--panel); color: var(--text); box-shadow: 0 10px 40px rgba(0,0,0,.3); }

@@ -3,18 +3,29 @@
 "use strict";
 
 const JOB_INFO = {
-  ingest: ["systemctl --user start kos-sync.service", "The nightly sync, now: ingest of all sources, then dream, then backup. Takes the ingest lock; usually several minutes."],
+  ingest: ["systemctl --user start kos-sync.service", "The nightly sync, now: ingest of all sources, then dream, then backup. Takes the ingest lock; usually several minutes. Progress shows under Jobs."],
   capture: ["systemctl --user start kos-capture.service", "Targeted run over session sources. No lock, no deletions."],
-  dream: ["kos dream", "Promotes candidate facts with enough evidence and reports similar facts. Result in dashboard-jobs.log."],
+  dream: ["kos dream", "Promotes candidate facts with enough evidence and reports similar facts. Result under Jobs."],
   backup: ["kos backup", "Writes a consistent copy of the database and prunes old copies."],
 };
 
 const card = (title, ...content) => h("div", { class: "card" }, h("h2", {}, title), ...content);
 const table = (headers, rows) => h("table", {}, h("tr", {}, headers.map((x) => h("th", { class: x.startsWith("#") ? "num" : "" }, x.replace(/^#/, "")))), rows);
 
+// Jobs that take the ingest lock: only one of them runs at a time.
+const LOCK_KINDS = ["ingest", "reindex", "restore", "purge"];
+
+// Why a job that takes the ingest lock cannot start now, or "".
+function lockBusy(overview) {
+  const holder = (overview.jobs.running || []).find((j) => LOCK_KINDS.includes(j.kind));
+  return holder ? "kos " + holder.kind + " is running" : "";
+}
+
 // Why a job button is disabled, or "" when it can be pressed.
 function jobBlocked(kind, overview) {
-  if ((overview.jobs.running || []).some((j) => j.kind === kind)) return "already running";
+  const running = overview.jobs.running || [];
+  const same = running.find((j) => j.kind === kind || (LOCK_KINDS.includes(kind) && LOCK_KINDS.includes(j.kind)));
+  if (same) return "kos " + same.kind + " is running";
   if (kind === "ingest" || kind === "capture") {
     if (!overview.systemd) return "systemd is not available";
     const unit = overview.units[kind === "ingest" ? "sync" : "capture"];
@@ -51,7 +62,7 @@ function factButtons(fact) {
         () => runAction("Supersede #" + fact.id, "/api/facts/" + fact.id + "/supersede", { text: area.value }, refresh));
     } }, fact.status === "candidate" ? "Edit & supersede" : "Supersede"));
     buttons.push(h("button", { class: "danger", onclick: () => {
-      const reason = h("input", { maxlength: "500", placeholder: "reason (optional)", style: "width:100%" });
+      const reason = h("input", { maxlength: "500", placeholder: "reason (optional)", class: "full" });
       confirmAction("Retire fact #" + fact.id, [quote, h("p", { class: "muted" }, "The fact stops being recalled. Its history is kept."), reason],
         () => runAction("Retire #" + fact.id, "/api/facts/" + fact.id + "/retire", { reason: reason.value }, refresh));
     } }, "Retire"));
@@ -111,12 +122,23 @@ function unitsTable(units) {
   }));
 }
 
+// The latest real query embeddings (hooks, MCP, dashboard searches).
+function queriesRow(q, row) {
+  if (!q || q.state === "unknown") return row("Query embeddings", "", h("span", { class: "muted" }, "none recorded yet"));
+  if (q.state === "failing") {
+    return row("Query embeddings", "bad", q.failures_in_row + " failed in a row, last ", ago(q.last_error_at), " · searches use keywords only",
+      q.last_error ? h("div", { class: "err" }, q.last_error) : null);
+  }
+  return row("Query embeddings", q.stale ? "" : "ok", "working, last ", ago(q.last_ok_at), q.last_ok_seconds != null ? " in " + q.last_ok_seconds + " s" : "");
+}
+
 function healthTable(health) {
   const e = health.embedder;
   const fresh = health.published_generation === health.generation;
   const row = (label, status, ...value) => h("tr", {}, h("td", {}, label), h("td", {}, dot(status), ...value));
   return h("table", {},
     row("Embedder", e.reachable === false ? "bad" : "ok", e.model + " · " + e.dimensions + "d", e.reachable === null ? " (no remote service)" : "", e.error ? h("div", { class: "err" }, e.error) : null),
+    queriesRow(e.queries, row),
     row("Snapshot", fresh ? "ok" : "warn", "generation " + (health.published_generation ?? "none") + (fresh ? " (fresh)" : " (store at " + health.generation + ")")),
     row("Database", "ok", bytes(health.database_bytes) + " + WAL " + bytes(health.wal_bytes)),
     row("Disk", health.disk_free_bytes / health.disk_total_bytes < 0.05 ? "warn" : "ok", bytes(health.disk_free_bytes) + " free"),
@@ -147,18 +169,6 @@ function overviewSection(o, candidates) {
       h("div", {}, card("Sources", sourcesTable(o.sources, false)), card("Recently indexed", recentTable(o.recent_documents)),
         card("Candidate facts to review", factsTable(candidates))),
       h("div", {}, card("Actions", jobButtons(o)), card("Timers", unitsTable(o.units)), card("Health", healthTable(o.health)))),
-  ];
-}
-
-function jobsSection(o, log) {
-  const running = o.jobs.running.map((j) => h("tr", {}, h("td", { class: "mono" }, j.command), h("td", {}, ago(j.started_at)), h("td", {}, pill("running")), h("td", {}, "")));
-  const recent = o.jobs.recent.map((j) => h("tr", {}, h("td", { class: "mono" }, j.command), h("td", {}, ago(j.started_at)),
-    h("td", {}, pill(j.exit_status === 0 ? "ok" : "failed (" + j.exit_status + ")", j.exit_status === 0 ? "ok" : "failed")), h("td", { class: "mono" }, j.summary.slice(-300))));
-  return [
-    card("Start a job", jobButtons(o)),
-    card("Dashboard jobs", running.length + recent.length ? table(["Job", "Started", "Status", "Output"], [running, recent]) : h("p", { class: "muted" }, "No job started since the dashboard started.")),
-    card("Timers", unitsTable(o.units)),
-    card("dashboard-jobs.log", h("pre", { class: "log mono" }, log.lines.join("\n") || "(empty)")),
   ];
 }
 

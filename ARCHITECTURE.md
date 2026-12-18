@@ -10,13 +10,15 @@ Terms are defined in [docs/GLOSSARY.md](docs/GLOSSARY.md); decisions are in
 |---|---|
 | `cli/` | The `kos` command: `parser.py` (subcommands), `commands.py` (runtime commands), `setup_commands.py` (`init`, `doctor`), `output.py`, `__init__.py` (`main`, dispatch) |
 | `agents/` | What agent clients talk to: `mcp_server.py` (MCP tools), `hooks.py` (session-start, prompt and session-end hooks), `integrations.py` (register the server and hooks with Claude Code and Codex) |
-| `dashboard/` | The optional browser dashboard (`kos dashboard`, ADR 4-6): `server.py` (HTTP server, routing), `security.py` (request checks), `views.py` (read model), `browse.py` (search and document browsing), `actions.py` (fact and job actions), `jobs.py` (dream/backup jobs and their log), `events.py` (live updates), `system.py` (`systemctl`/`journalctl`), `static/` (the page) |
-| `ingest/` | Sources to indexed documents: `pipeline.py` (scan, load, scrub, chunk, embed, write, deletion guard, lock), `chunking.py`, `convert.py` (files to text) |
+| `dashboard/` | The optional browser dashboard (`kos dashboard`, ADR 4-6): `server.py` (HTTP server, routing), `security.py` (request checks), `views.py` (read model), `browse.py` (search and document browsing), `routes.py` (API paths), `actions.py` (fact actions), `jobs.py` (start, cancel, retry jobs; audit log), `sources.py` (source management, secrets, uploads), `locations.py` (folder browser and the folders a source may use), `events.py` (live updates), `system.py` (`systemctl`/`journalctl`), `static/` (the page) |
+| `ingest/` | Sources to indexed documents: `pipeline.py` (scan, load, scrub, chunk, embed, write, deletion guard, lock), `chunking.py`, `convert.py` (files to text), `source_types.py` (settings of each source type) |
 | `ingest/sources/` | One adapter per source type (`scan`, `load`, optional `prepare`); `conversations.py` holds rendering, JSON Lines reading and session scanning shared by the conversation sources |
 | `search.py` | Dense retrieval over the vector snapshot, identifier boost, same-document context |
 | `memory.py` | Facts: lifecycle, history, recall and nightly consolidation |
 | `maintenance.py` | Duplicate reports, backups, re-indexing |
-| `store/` | Persistent state: `db.py` (schema, connection, transactions, generation, embedding identity), `documents.py` (documents, chunks, provenance, lexical search), `runs.py` (run status, counts), `vectors.py` (memory-mapped vector snapshot) |
+| `restore.py`, `purge.py` | `kos restore` (ADR 8); deleting a removed source's documents (`python -m knowledge_os.purge`, ADR 9) |
+| `jobrun.py` | Runs a long command as a recorded job: progress, SIGTERM as cancel (ADR 7) |
+| `store/` | Persistent state: `db.py` (schema, connection, transactions, generation, embedding identity), `documents.py` (documents, chunks, provenance, lexical search), `runs.py` (run status, counts), `vectors.py` (memory-mapped vector snapshot), `jobs.py` (jobs table), `sources.py` (sources table) |
 | `embedding.py` | Ollama embedder and the deterministic offline embedder |
 | `scrub.py` | Secret scrubber applied before anything is stored or embedded |
 | `config.py`, `runtime.py`, `text.py` | Configuration, wiring of config + database + embedder, text hashing and timestamps |
@@ -27,11 +29,11 @@ Terms are defined in [docs/GLOSSARY.md](docs/GLOSSARY.md); decisions are in
 Imports point from the outside in, never back:
 
 ```text
-cli  ->  agents, dashboard  ->  search, memory, maintenance, ingest  ->  store  ->  text, config
+cli, purge  ->  agents, dashboard  ->  search, memory, maintenance, restore, jobrun, ingest  ->  store  ->  text, config
                                          \-> embedding, scrub
 ```
 
-`store` knows nothing about sources, search or agents. There are no import
+`store` knows nothing about source types, search or agents: it stores source rows as plain settings. There are no import
 cycles; check with any import-graph tool before adding an import that goes
 outward.
 

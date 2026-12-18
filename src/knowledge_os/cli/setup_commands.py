@@ -9,7 +9,7 @@ from ..agents import integrations
 from ..config import config_path, database_path, load_config
 from ..embedding import EmbeddingError, make_embedder
 from ..ingest.sources import adapter_for, notion
-from ..runtime import open_runtime
+from ..runtime import attach_sources, open_runtime
 from ..store import runs
 from ..store.db import get_meta, open_store
 
@@ -88,8 +88,13 @@ def cmd_doctor(args):
                 checks.append(("FAIL", f"model {wanted} missing: run `ollama pull {wanted}`"))
         except EmbeddingError as error:
             checks.append(("FAIL", str(error)))
+    file_sources = list(config["sources"])
     try:
         db = open_store(database_path(config))
+        attach_sources(config, db)
+        if file_sources:
+            checks.append(("warn", f"config.toml still lists {len(file_sources)} sources; they now live in the "
+                                   "database (ADR 9): delete the [[sources]] tables from the file"))
         model = get_meta(db, "embedding_model")
         if model and (model != embedder.model or int(get_meta(db, "embedding_dimensions")) != embedder.dimensions):
             checks.append(("FAIL", f"index built with {model}; run `kos reindex`"))

@@ -9,6 +9,7 @@ const view = {
   section: "overview", factStatus: "candidate", factText: "", logName: "journal-capture", near: false,
   search: { q: "", mode: "semantic", source: "", kind: "", result: null, error: "", loading: false },
   docs: { source: "", kind: "", title: "", since: "", sort: "updated", offset: 0 },
+  embedding: null,
 };
 
 // The section named by the hash; "#/documents/<id>" is the document page.
@@ -40,8 +41,7 @@ async function refresh() {
     } else if (section === "document") {
       show(await documentPage(view.documentId));
     } else if (section === "sources") {
-      const overview = await getJSON("/api/overview");
-      show(card("Sources", sourcesTable(overview.sources, true)), card("Timers", unitsTable(overview.units)));
+      show(await sourcesPage());
     } else if (section === "facts") {
       let query = view.factStatus === "all" ? "" : "status=" + view.factStatus + "&";
       if (view.factText) query += "text=" + encodeURIComponent(view.factText) + "&";
@@ -64,8 +64,7 @@ async function refresh() {
       show(h("div", { class: "card" }, h("h2", {}, "Logs", picker), pre));
       pre.scrollTop = pre.scrollHeight;
     } else if (section === "jobs") {
-      const [overview, log] = await Promise.all([getJSON("/api/overview"), getJSON("/api/logs/dashboard-jobs?lines=100")]);
-      show(jobsSection(overview, log));
+      show(await jobsSection(view));
     }
   } catch (error) {
     show(h("div", { class: "card" }, h("h2", {}, "Cannot load this section"), h("p", { class: "err" }, error.message)));
@@ -78,14 +77,17 @@ const AFFECTS = {
   sources: ["overview", "sources"],
   facts: ["overview", "facts"],
   logs: ["logs", "jobs"],
-  jobs: ["overview", "jobs"],
+  jobs: ["overview", "jobs", "sources"],
   units: ["overview", "sources", "jobs", "logs"],
+  embedding: ["overview", "search"],
 };
 
 let pending = null;
 function onChange(parts) {
+  if (parts.includes("embedding")) loadEmbedding();
   const hit = parts.some((part) => (AFFECTS[part] || []).includes(view.section));
-  if (!hit) return;
+  // An open source form is never redrawn under the owner's hands.
+  if (!hit || (view.section === "sources" && sourceForm)) return;
   clearTimeout(pending);
   // While a confirmation dialog is open, wait instead of redrawing under it.
   pending = setTimeout(function again() {
@@ -113,6 +115,40 @@ function connect() {
   });
 }
 
-window.addEventListener("hashchange", () => { view.near = false; refresh(); });
+// The embedding indicator of the side bar. It is always visible, because a
+// failing embedder silently turns every search into a keyword search. The
+// state comes from the real outcome of recent query embeddings (hooks, MCP
+// and dashboard searches), not only from whether Ollama answers.
+function drawEmbedding(state) {
+  const box = document.getElementById("embed");
+  const level = state ? state.level : "unknown";
+  box.className = "embed " + (level === "ok" ? "" : level);
+  const nodes = [dot(level === "ok" ? "ok" : level === "unknown" ? "" : level), h("span", {}, state ? state.message : "Embeddings: state unknown")];
+  if (state) {
+    const q = state.queries;
+    // ago() returns an element, so the parts stay separate children.
+    if (q.last_ok_at) nodes.push(h("span", { class: "detail" }, "last ok ", ago(q.last_ok_at), q.last_ok_seconds != null ? " (" + q.last_ok_seconds + " s)" : ""));
+    if (q.state === "failing") nodes.push(h("span", { class: "detail" }, q.failures_in_row + " failed in a row, last ", ago(q.last_error_at)));
+    if (q.state === "failing" && q.last_error) nodes.push(h("span", { class: "detail" }, q.last_error));
+  }
+  nodes.push(h("button", { type: "button", onclick: testEmbedding }, "Test now"));
+  box.replaceChildren(...nodes);
+}
+
+async function loadEmbedding() {
+  try { view.embedding = await getJSON("/api/embedding"); } catch (error) { view.embedding = null; }
+  drawEmbedding(view.embedding);
+}
+
+async function testEmbedding(event) {
+  const button = event.target;
+  button.disabled = true;
+  button.textContent = "Testing...";
+  try { view.embedding = await postJSON("/api/embedding/test", {}); drawEmbedding(view.embedding); } catch (error) { toast(error.message); loadEmbedding(); }
+}
+
+window.addEventListener("hashchange", () => { view.near = false; sourceForm = null; refresh(); });
 refresh();
 connect();
+loadEmbedding();
+setInterval(loadEmbedding, 60000);

@@ -161,13 +161,20 @@ def check_mass_delete(source_name, existing_count, delete_count, config, allow):
         )
 
 
+# Progress callback used when the caller wants none.
+def _no_progress(stage, done=0, total=0):
+    return None
+
+
 # Ingest one source. Returns a stats dict. A `targeted` run (a session
 # capture) loads new and changed items but skips the source's prepare step,
 # deletions, garbage collection and the run status; `only`, when given, also
 # limits it to the items with those file paths or URIs. `limit` caps how many
 # documents are loaded. All three make the run deliberately partial.
+# `progress(stage, done, total)`, when given, is told what the run is doing
+# (ADR 7); it is called between transactions, never inside one.
 def ingest_source(db, embedder, config, source, log, force=False, allow_mass_delete=False,
-                  targeted=False, only=None, limit=None):
+                  targeted=False, only=None, limit=None, progress=None):
     name = source["name"]
     adapter = adapter_for(source)
     stats = {"scanned": 0, "added": 0, "updated": 0, "unchanged": 0, "deleted": 0, "empty": 0,
@@ -178,9 +185,13 @@ def ingest_source(db, embedder, config, source, log, force=False, allow_mass_del
     full_run = not targeted and only is None
     if full_run:
         runs.record_source_run(db, name, "running")
+    if progress is None:
+        progress = _no_progress
     try:
         if hasattr(adapter, "prepare") and full_run:
+            progress(f"{name}: preparing")
             adapter.prepare(source, config, log)
+        progress(f"{name}: scanning")
         refs, problems = split_problems(adapter.scan(source, config))
         if only is not None:
             wanted = set()
@@ -204,6 +215,13 @@ def ingest_source(db, embedder, config, source, log, force=False, allow_mass_del
         existing = documents.document_fingerprints(db, name)
         log(f"{name}: {len(refs)} items found, {len(existing)} already indexed")
 
+        to_load = 0
+        for ref in refs:
+            if force or existing.get(ref["uri"]) != ref["fingerprint"]:
+                to_load += 1
+        if limit is not None:
+            to_load = min(to_load, limit)
+        progress(f"{name}: indexing", 0, to_load)
         processed = 0
         for ref in refs:
             uri = ref["uri"]
@@ -242,6 +260,7 @@ def ingest_source(db, embedder, config, source, log, force=False, allow_mass_del
                 stats["added"] += 1
             else:
                 stats["updated"] += 1
+            progress(f"{name}: indexing", processed, to_load)
             if processed % 25 == 0:
                 log(f"{name}: {processed} documents written ({stats['embedded_chunks']} chunks embedded)")
 
@@ -282,7 +301,7 @@ def ingest_source(db, embedder, config, source, log, force=False, allow_mass_del
 # is reported and the next one still runs; the call returns
 # {source name: stats or {"error": message}}.
 def run(db, embedder, config, names=None, log=print, force=False, allow_mass_delete=False,
-        targeted=False, only=None, limit=None):
+        targeted=False, only=None, limit=None, progress=None):
     check_embedding_identity(db, embedder.model, embedder.dimensions)
     selected = []
     for source in config["sources"]:
@@ -311,7 +330,7 @@ def run(db, embedder, config, names=None, log=print, force=False, allow_mass_del
             try:
                 results[source["name"]] = ingest_source(
                     db, embedder, config, source, log, force=force, allow_mass_delete=allow_mass_delete,
-                    targeted=targeted, only=only, limit=limit,
+                    targeted=targeted, only=only, limit=limit, progress=progress,
                 )
                 log(f"{source['name']}: done {results[source['name']]}")
             except KeyboardInterrupt:

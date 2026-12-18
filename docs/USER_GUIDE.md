@@ -75,9 +75,20 @@ The package is installed in editable mode, so a pull is enough. Re-run
 
 ## 3. Configure your sources
 
-All configuration lives in one file: `~/.config/knowledge-os/config.toml`. To
-use another file, set `KOS_CONFIG=/path/to/file.toml`. Every key has a default,
-so you only list your sources:
+Sources live in the database and are managed in the dashboard's **Sources**
+section (ADR 9): "Add source" shows every type, builds the form for it, lets
+you pick folders on this machine, paste a Notion token (stored in a private
+file, never shown again) and upload a chat export. "Run now", "Edit",
+"Disable" and "Remove" sit next to each source.
+
+The page only uses folders inside `[dashboard] browse_roots` (your home
+folder by default), never hidden folders such as `~/.ssh`. Extra rclone
+arguments (`rclone_args`) can only be set in `config.toml`.
+
+The general settings stay in `~/.config/knowledge-os/config.toml` (or the file
+named by `KOS_CONFIG`). A new setup can also start from `[[sources]]` tables
+in that file: they are imported into the database the first time `kos` runs,
+and ignored from then on (`kos doctor` reminds you to delete them):
 
 ```toml
 [[sources]]
@@ -363,11 +374,17 @@ journalctl --user -u kos-capture.service -n 20
 | `~/.local/share/knowledge-os/hooks.log` | hook errors (hooks never fail the agent); rotated to `hooks.log.1` past 1 MB |
 | `~/.local/share/knowledge-os/capture.log` | session-end captures; rotated to `capture.log.1` past 1 MB |
 | `~/.local/share/knowledge-os/dashboard-jobs.log` | actions taken from the dashboard and the results of its jobs; rotated past 1 MB |
+| `~/.local/share/knowledge-os/embedding_status.json` | when the last query embedding worked or failed (hooks, MCP, dashboard); read by the dashboard |
 
 You can move the data with `KOS_DATA_DIR` or `data_dir` in the configuration.
 
-**Restoring a backup.** Stop the timer and the MCP server, copy the backup over
-`kos.db`, then run `kos doctor`.
+**Restoring a backup.** `kos restore kos-20261217-031700.db` shows the backup
+next to the live database and changes nothing; add `--yes` to restore. It
+refuses while an ingest runs, and refuses a damaged backup, one from a newer
+version or one built with another embedding model. It first writes a safety
+copy `pre-restore-<time>.db` next to the backups, so a restore can be undone
+the same way. Nothing has to be stopped: the MCP server and the dashboard see
+the restored data at once. The dashboard's Jobs section offers the same.
 
 **Changing the embedding model.** Edit `[embedding] model` and `dimensions`.
 `kos ingest` then refuses to mix vectors from two models. Run `kos reindex`
@@ -378,14 +395,30 @@ to embed everything again.
 `kos dashboard` serves a browser page with the state of Knowledge OS:
 sources and their last runs, totals, facts and their history, the duplicate
 report, timers, health and logs. It updates by itself while open. It can also
-promote, retire or supersede a fact and start an ingest, a capture, `dream` or
-`backup`; every action asks for confirmation and is recorded.
+promote, retire or supersede a fact, manage sources, and start an ingest, a
+capture, `dream`, `backup`, `reindex` or a restore; every action asks for
+confirmation and is recorded.
+
+**Jobs.** Every long command (ingest, capture, reindex, dream, backup,
+restore), whether started from a terminal, a timer, a hook or the dashboard,
+is recorded with its progress and outcome. The Jobs section shows what runs
+now with a progress bar and a Cancel button, and the history with Retry for
+failed, cancelled or lost jobs. A job whose process died without finishing is
+shown as *lost*.
 
 **Search and documents.** The Search section runs the same search as
 `kos search` and the MCP server, semantic by default or by keyword, with
 filters by source and kind; each hit shows its text and links to its
 document. If the embedder does not answer, the search falls back to keywords
-and says so. Documents lists everything indexed, with filters and sorting; a
+and says so with a warning banner and a "fallback: no embeddings" label.
+
+**Embedding indicator.** The side bar always shows whether query embeddings
+work. It reflects the real outcome of the latest query embedding made by the
+hooks, the MCP server or the dashboard, so it turns amber when Ollama is
+running but too busy to answer in time (during a large ingest, for example),
+and red when Ollama cannot be reached. While it is not green, searches and
+the prompt hook use keyword matches only. "Test now" embeds one short query
+on demand. Documents lists everything indexed, with filters and sorting; a
 document page shows its text and the other documents that share passages
 with it. Queries are not stored, and the dashboard log leaves them out.
 

@@ -1,4 +1,4 @@
-"""Dashboard actions (ADR 6): fact transitions and starting jobs.
+"""Dashboard actions (ADR 6): fact transitions. Jobs are in jobs.py.
 
 Each handler validates its input, then calls the same code the CLI and MCP use.
 Fact changes go through memory.confirm / retire / supersede with
@@ -8,10 +8,9 @@ already checked the request (Host, Origin, CSRF) before any handler runs.
 
 from .. import memory
 from ..runtime import open_runtime
-from . import jobs, system
+from . import jobs
 
 FACT_ACTIONS = ("confirm", "retire", "supersede")
-JOB_KINDS = ("ingest", "capture", "dream", "backup")
 MAX_REASON_CHARS = 500
 MAX_TEXT_CHARS = 2000
 ORIGIN = "dashboard"
@@ -69,28 +68,3 @@ def fact_action(config, fact_id, action, body, runtime_factory=open_runtime):
         runtime["db"].close()
     jobs.record(config, f"fact {fact_id} {action} by dashboard")
     return result
-
-
-# Start a job: ingest and capture through their systemd services (they keep
-# the usual lock and log to journald); dream and backup as dashboard jobs.
-def job_action(config, kind):
-    if kind not in JOB_KINDS:
-        raise ActionError(404, f"unknown job {kind!r}")
-    if kind in system.STARTABLE:
-        service = system.STARTABLE[kind]
-        state = system.service_state(service)
-        if state is None:
-            raise ActionError(409, "systemd is not available on this machine")
-        if not state["installed"]:
-            raise ActionError(409, f"{service} is not installed (run ./install.sh)")
-        if state["active_state"] in ("active", "activating", "reloading"):
-            raise ActionError(409, f"{service} is already running")
-        ok, message = system.start(service)
-        if not ok:
-            raise ActionError(409, message)
-        jobs.record(config, f"systemctl --user start {service} by dashboard")
-        return {"started": kind, "message": message}
-    ok, message = jobs.start(config, kind)
-    if not ok:
-        raise ActionError(409, message)
-    return {"started": kind, "message": message}

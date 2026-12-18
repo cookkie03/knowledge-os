@@ -1,8 +1,9 @@
 """The kos commands that work on an open runtime, plus the server, hook and client-install commands."""
 
 import sys
+from pathlib import Path
 
-from .. import maintenance, memory
+from .. import maintenance, memory, restore
 from ..agents import hooks, integrations
 from ..ingest import pipeline
 from ..ingest.sources import SESSION_TYPES
@@ -16,11 +17,36 @@ from .output import log, print_json
 def cmd_ingest(args, runtime):
     results = pipeline.run(
         runtime["db"], runtime["embedder"], runtime["config"], names=args.sources or None, log=log,
-        force=args.force, allow_mass_delete=args.allow_mass_delete, limit=args.limit,
+        force=args.force, allow_mass_delete=args.allow_mass_delete, limit=args.limit, progress=_progress(args),
     )
     if args.json:
         print_json(results)
+    _summary(args, _results_summary(results))
     return _exit_status(results)
+
+
+# One line per source for the job summary: what changed, or the error.
+def _results_summary(results):
+    parts = []
+    for name, stats in results.items():
+        if "error" in stats:
+            parts.append(f"{name}: failed: {stats['error']}")
+        else:
+            parts.append(f"{name}: {stats['added']} added, {stats['updated']} updated, {stats['deleted']} deleted")
+    return "; ".join(parts) or "no sources"
+
+
+# Set the summary of the job this command runs as, if any.
+def _summary(args, text):
+    job = getattr(args, "job", None)
+    if job is not None:
+        job.summary = text
+
+
+# The progress callback of the job this command runs as (ADR 7), if any.
+def _progress(args):
+    job = getattr(args, "job", None)
+    return job.progress if job is not None else None
 
 
 # Exit status of an ingest or capture: 1 when any source failed, so systemd
@@ -46,7 +72,8 @@ def cmd_capture(args, runtime):
         log("capture: no session sources configured")
         return 0
     results = pipeline.run(runtime["db"], runtime["embedder"], config, names=names, log=log,
-                         targeted=True, only=args.items or None)
+                         targeted=True, only=args.items or None, progress=_progress(args))
+    _summary(args, _results_summary(results))
     log(f"capture {' '.join(args.items) or 'all sessions'}: {results}")
     return _exit_status(results)
 
@@ -175,6 +202,7 @@ def cmd_facts(args, runtime):
 def cmd_dream(args, runtime):
     report = memory.dream(runtime["db"], runtime["config"], runtime["embedder"].dimensions)
     print_json(report)
+    _summary(args, f"{len(report['promoted'])} promoted, {len(report['review'])} to review")
     return 0
 
 
@@ -205,13 +233,35 @@ def cmd_duplicates(args, runtime):
 def cmd_backup(args, runtime):
     path = maintenance.backup(runtime["db"], runtime["config"], keep=args.keep)
     print(path)
+    _summary(args, f"wrote {Path(path).name}")
+    return 0
+
+
+# Restore a backup (ADR 8). Without --yes, show the backup next to the live
+# database and change nothing.
+def cmd_restore(args, runtime):
+    config = runtime["config"]
+    if not args.yes:
+        details = restore.backup_details(config, args.backup)
+        live = runs.totals(runtime["db"])
+        print(f"backup {details['name']}: {details['totals']['documents']} documents, "
+              f"{details['totals']['live_facts']} facts")
+        print(f"live database: {live['documents']} documents, {live['live_facts']} facts")
+        print("Everything indexed or remembered since the backup will be gone (a safety copy is taken first).")
+        print(f"Run `kos restore {args.backup} --yes` to restore.")
+        return 0
+    result = restore.restore(runtime["db"], config, args.backup, log=log)
+    print_json(result)
+    _summary(args, f"restored {result['restored']}; safety copy {result['safety_backup']}")
     return 0
 
 
 # Re-embed all chunks and facts.
 def cmd_reindex(args, runtime):
-    result = maintenance.reindex(runtime["db"], runtime["embedder"], runtime["config"], log=log)
+    result = maintenance.reindex(runtime["db"], runtime["embedder"], runtime["config"], log=log,
+                                 progress=_progress(args))
     print_json(result)
+    _summary(args, f"re-embedded {result['chunks']} chunks and {result['facts']} facts")
     return 0
 
 

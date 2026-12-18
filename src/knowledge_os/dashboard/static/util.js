@@ -64,7 +64,8 @@ async function getJSON(path) {
   return body;
 }
 
-// POST an action with the CSRF token; throws Error(message) on refusal.
+// POST an action with the CSRF token; throws Error(message) on refusal. A
+// form refusal also carries error.fields (one message per field).
 async function postJSON(path, payload) {
   const response = await fetch(path, {
     method: "POST",
@@ -72,7 +73,11 @@ async function postJSON(path, payload) {
     body: JSON.stringify(payload || {}),
   });
   const body = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(body.error || response.status + " " + response.statusText);
+  if (!response.ok) {
+    const error = new Error(body.error || response.status + " " + response.statusText);
+    error.fields = body.fields || {};
+    throw error;
+  }
   return body;
 }
 
@@ -90,6 +95,7 @@ function confirmAction(title, body, onConfirm) {
   const dialog = document.getElementById("confirm");
   document.getElementById("confirm-title").textContent = title;
   document.getElementById("confirm-body").replaceChildren(...[].concat(body));
+  document.getElementById("confirm-ok").textContent = "Confirm";
   dialog.onclose = () => { if (dialog.returnValue === "ok") onConfirm(); };
   dialog.returnValue = "";
   dialog.showModal();
