@@ -140,6 +140,12 @@ dashboard search, returned with its hits and never stored. Not a query log.
 store, used to widen search results (ADR 10). Deterministic edges are derived
 data, rebuilt for each generation like the vector snapshot.
 
+**Explicit link**: a link a document makes to another document of the same
+source: a `[[wikilink]]`, a relative Markdown link, or a Notion relation or
+page link. Stored per document in `document_links` with the target as the
+link names it, so a link to a document not indexed yet *dangles* and
+resolves once the target is indexed. Links never leave the source's root.
+
 **Edge evidence**: the chunks, documents or facts that justify an edge. An
 edge disappears when its last evidence goes.
 

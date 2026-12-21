@@ -12,6 +12,7 @@ Terms are defined in [docs/GLOSSARY.md](docs/GLOSSARY.md); decisions are in
 | `agents/` | What agent clients talk to: `mcp_server.py` (MCP tools), `hooks.py` (session-start, prompt and session-end hooks), `integrations.py` (register the server and hooks with Claude Code and Codex) |
 | `dashboard/` | The optional browser dashboard (`kos dashboard`, ADR 4-6): `server.py` (HTTP server, routing), `security.py` (request checks), `views.py` (read model), `browse.py` (search with its diagnostics, document browsing), `routes.py` (API paths), `actions.py` (fact actions), `jobs.py` (start, cancel, retry jobs; audit log), `sources.py` (source management, secrets, uploads), `locations.py` (folder browser and the folders a source may use), `events.py` (live updates), `system.py` (`systemctl`/`journalctl`, running MCP processes), `static/` (the page) |
 | `ingest/` | Sources to indexed documents: `pipeline.py` (scan, load, scrub, chunk, embed, write, deletion guard, lock), `chunking.py`, `convert.py` (files to text), `source_types.py` (settings of each source type) |
+| `ingest/links.py` | Outgoing explicit links of a loaded document: wikilinks, relative Markdown links, Notion relations and page links (issue #39) |
 | `ingest/sources/` | One adapter per source type (`scan`, `load`, optional `prepare`); `conversations.py` holds rendering, JSON Lines reading and session scanning shared by the conversation sources; the Notion adapter is `notion.py` (scan, load) over `notion_workspace.py` (discovery, chosen areas), `notion_api.py` (requests) and `notion_text.py` (rendering) |
 | `search.py` | Dense retrieval over the vector snapshot, identifier boost, same-document context |
 | `memory.py` | Facts: lifecycle, history and recall |
@@ -25,10 +26,10 @@ Terms are defined in [docs/GLOSSARY.md](docs/GLOSSARY.md); decisions are in
 | `restore.py`, `purge.py` | `kos restore` (ADR 8); deleting a removed source's documents (`python -m knowledge_os.purge`, ADR 9) |
 | `jobrun.py` | Runs a long command as a recorded job: progress, SIGTERM as cancel (ADR 7) |
 | `background.py` | Room for background work (ADR 13): wait for memory, give way to searches, one heavy model at a time, rest |
-| `store/` | Persistent state: `db.py` (schema, connection, transactions, generation, embedding identity), `documents.py` (documents, chunks, provenance, lexical search), `facts.py` (facts, events, what was known at a past moment), `proposals.py` (proposals table, contested facts), `runs.py` (run status, counts), `vectors.py` (memory-mapped vector snapshot), `jobs.py` (jobs table), `sources.py` (sources table) |
+| `store/` | Persistent state: `db.py` (schema, connection, transactions, generation, embedding identity), `documents.py` (documents, chunks, provenance, lexical search), `facts.py` (facts, events, what was known at a past moment), `proposals.py` (proposals table, contested facts), `runs.py` (run status, counts), `vectors.py` (memory-mapped vector snapshot), `jobs.py` (jobs table), `sources.py` (sources table), `links.py` (explicit links between documents and their resolution) |
 | `embedding.py` | Ollama embedder and the deterministic offline embedder |
 | `scrub.py` | Secret scrubber applied before anything is stored or embedded |
-| `config.py`, `runtime.py`, `text.py` | Configuration, wiring of config + database + embedder, text hashing and timestamps |
+| `config.py`, `runtime.py`, `text.py` | Configuration, wiring of config + database + embedder, text hashing, timestamps and link keys |
 | `logfiles.py` | Rotation and tail reading of the plain-text logs in the data directory |
 
 ## Dependency direction
