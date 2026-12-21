@@ -120,8 +120,9 @@ def prompt_context(runtime, payload):
     except EmbeddingError as error:
         # Ollama did not answer in time, usually because an ingest keeps it
         # busy. Fall back to a BM25 keyword search over the prompt's words.
-        # A benchmark with no query embedding measured it at Recall@10 0.35,
-        # while matching only identifiers (paths, file names) found nothing.
+        # A benchmark with no query embedding measured it at Recall@10 0.376
+        # (ADR 10), while matching only identifiers (paths, file names) found
+        # nothing.
         # Facts need embeddings, so they are skipped this time.
         _log(config, f"hook prompt: embedder unavailable ({error}); used keyword fallback")
         facts = []
@@ -144,7 +145,7 @@ def prompt_context(runtime, payload):
     return "\n".join(lines)
 
 
-# Words of at most this many are skipped by the keyword fallback: they are
+# Words shorter than this are skipped by the keyword fallback: they are
 # mostly stop words ("the", "and", "che", "per") that match everything.
 FALLBACK_MIN_WORD = 4
 # At most this many words go into the keyword query, to keep it fast.
