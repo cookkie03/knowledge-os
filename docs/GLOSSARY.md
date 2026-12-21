@@ -92,6 +92,9 @@ chunks other documents still use.
 **Safety backup**: the copy `pre-restore-<time>.db` written just before a
 restore replaces the live database.
 
+**Search diagnostics**: the stage times, search size and per-hit scores of one
+dashboard search, returned with its hits and never stored. Not a query log.
+
 **Accepted host**: a host name the dashboard answers to: `localhost`,
 `127.0.0.1` or one listed in `[dashboard] allowed_hosts`. Requests for any other
 `Host` are refused, against DNS rebinding.

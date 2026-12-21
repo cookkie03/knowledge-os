@@ -212,6 +212,12 @@ def neighbours(db, document_id, position, radius):
     return result
 
 
+# Number of chunks in the store (search diagnostics: how much an unfiltered
+# search looked through).
+def chunk_count(db):
+    return db.execute("SELECT COUNT(*) FROM chunks").fetchone()[0]
+
+
 # Chunk ids allowed by document filters. Returns None when no filter is set,
 # meaning "everything". Filters combine with AND.
 def filtered_chunk_ids(db, sources=None, kinds=None, since=None):

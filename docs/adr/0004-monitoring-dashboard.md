@@ -50,6 +50,9 @@ new dependencies without the owner's approval.
    - Later: search quality diagnostics (needs a query log, a privacy decision of
      its own), the knowledge graph (issue #37) and the consolidation review
      queue (issue #38).
+   - Amended 2026-12-22 (v4, `docs/specs/dashboard-v4.md`): diagnostics of the
+     search being run need no query log. They are returned with its hits and
+     never stored. A stored query log remains the owner's decision.
 8. The layout is responsive: desktop first, readable on a phone.
 9. **Layout: the "cockpit"**: a sidebar of sections (overview, sources, facts,
    duplicates, logs, jobs), a row of key numbers, and cards for sources, facts to

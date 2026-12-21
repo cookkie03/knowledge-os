@@ -50,6 +50,31 @@ function hitCard(hit) {
     others.length ? h("div", { class: "muted" }, "Also in: ", others.map((s, i) => [i ? ", " : "", docLink(s.document_id, s.title)])) : null);
 }
 
+// Diagnostics of the search just run (spec v4 section 4): where the time
+// went, how much was searched, and why each hit ranks where it does. They
+// come with this answer only; nothing is kept after the page moves on.
+function diagnosticsCard(d, open) {
+  const ms = (value) => (value < 10 ? value.toFixed(1) : Math.round(value)) + " ms";
+  const stages = d.stages.map((s) => h("tr", {}, h("td", {}, s.name),
+    h("td", {}, h("progress", { value: String(s.ms), max: String(Math.max(d.total_ms, 0.01)), class: "full" })),
+    h("td", { class: "num" }, ms(s.ms))));
+  const hits = d.hits.map((x) => h("tr", {}, h("td", { class: "num" }, String(x.rank)), h("td", { class: "num mono" }, String(x.chunk_id)),
+    h("td", { class: "num" }, String(x.score)), h("td", { class: "num" }, x.dense_score === null ? "-" : String(x.dense_score)),
+    h("td", {}, x.boosted ? pill("identifier boost", "warn") : ""), h("td", { class: "num" }, String(x.documents))));
+  const size = [d.mode + (d.fallback ? " (fallback)" : ""), ms(d.total_ms) + " in all",
+    d.searched_chunks === null ? null : number(d.searched_chunks) + " chunks searched",
+    d.mode === "semantic" ? number(d.candidates) + " nearest considered" : null,
+    d.identifiers.length ? "identifiers: " + d.identifiers.join(", ") : null].filter(Boolean).join(" · ");
+  const details = h("details", { class: "card", open: open,
+    ontoggle: (event) => { view.search.diagnostics = event.target.open; } },
+    h("summary", {}, h("strong", {}, "Diagnostics"), h("span", { class: "muted" }, " · " + size)),
+    table(["Stage", "", "#Time"], stages),
+    d.hits.length ? table(["#Rank", "#Chunk", "#Score", "#Dense score", "", "#Documents"], hits) : null,
+    h("p", { class: "muted" }, "Score = dense (cosine) score, plus the identifier boost when the chunk contains an identifier of the query. ",
+      "Keyword scores are BM25. Nothing here is stored."));
+  return details;
+}
+
 async function searchSection(view) {
   const state = view.search;
   const facets = await documentFacets();
@@ -97,6 +122,7 @@ async function searchSection(view) {
     nodes.push(h("div", { class: "card" }, h("h2", {}, result.hits.length + (result.hits.length === 1 ? " passage · " : " passages · ") + result.mode,
       result.fallback ? pill("fallback: no embeddings", "warn") : null),
       result.hits.length ? result.hits.map(hitCard) : h("p", { class: "muted" }, "Nothing found.")));
+    if (result.diagnostics) nodes.push(diagnosticsCard(result.diagnostics, Boolean(state.diagnostics)));
   }
   return nodes;
 }

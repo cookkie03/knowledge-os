@@ -1,0 +1,140 @@
+# Dashboard v4: specification
+
+Status: Draft, on branch claude/dashboard-v4. Issue #36. Builds on ADR 4-9 and
+the [v1](dashboard-v1.md), [v2](dashboard-v2.md) and [v3](dashboard-v3.md)
+specs.
+
+## 1. Goal
+
+Close issue #36. v4 adds what v1-v3 left out (section 2):
+
+- search quality diagnostics without storing queries (section 4);
+- the running MCP servers (section 5);
+- the consolidation review queue, built on the work of the memory session
+  (section 6, #38);
+- the knowledge graph view (section 7, #37).
+
+Sections 4 and 5 are built now. Sections 6 and 7 follow when their
+foundations land; until then they are outlined here only.
+
+## 2. Issue #36 against v1-v3
+
+### Acceptance criteria
+
+| Criterion | State after v3 | Where |
+|---|---|---|
+| Health and what each source and job is doing, from one overview | Met | v1 overview: status line, sources, timers, health; v3 running jobs |
+| Ingestion runs and failures inspectable down to source and stage, with error details | Met | `source_runs` stats and error per source; job stages and progress (v3); journal logs |
+| Search, provenance, facts, safe memory operations | Met | v2 search and document pages; v1 confirm, retire, supersede with history |
+| Jobs started and monitored; unsafe actions confirmed | Met | v3 jobs, cancel, retry; typed confirmation for restore and remove |
+| UI actions use the same services as CLI/MCP and leave auditable outcomes | Met | ADR 6; `fact_events`, `jobs`, `dashboard-jobs.log` |
+| The UI can be disabled without affecting the rest | Met | Separate process and unit (ADR 4.1) |
+| Tests: permissions, validation, job states, errors, core workflows | Met | `tests/test_dashboard*.py`, `test_jobs.py`, `test_restore.py` |
+| Docs: startup, configuration, local access, security | Met | USER_GUIDE "Dashboard"; ADR 5 |
+
+### Monitoring scope
+
+| Item | State after v3 | v4 |
+|---|---|---|
+| Search: scores, provenance, retrieval mode, latency and quality diagnostics | Scores, provenance and mode shown; no latency or ranking diagnostics | **Section 4** |
+| Search: recent or sampled queries | Not shown (no query is stored) | Owner decision, section 8 |
+| Integrations: MCP server health | `kos-mcp` unit state | Kept |
+| Integrations: connected clients "where observable" | Not shown | **Section 5**: the running `kos mcp` processes |
+| Hooks, embedder, connectors | Hook errors, embedder and query embeddings, source checks | Kept |
+| Database locks, stale jobs, disk, backups | Lock holders as running jobs, lost jobs, disk, backups | Kept |
+| Review candidate facts with evidence | Confirm, retire, supersede, history | Review queue, **section 6** |
+| Knowledge graph | None | **Section 7** |
+
+## 3. Code
+
+| File | Responsibility |
+|---|---|
+| `search.py` | `search(..., trace=None)`: fills an optional dict with stage times, search size, identifiers, dense scores and boosted chunks; hits unchanged |
+| `store/documents.py` | `chunk_count(db)` |
+| `dashboard/browse.py` | `search_view` returns `diagnostics` for the request |
+| `dashboard/system.py` | `mcp_processes()`: reads `/proc` |
+| `dashboard/views.py` | `health` lists the MCP processes |
+| `static/browse.js`, `static/sections.js` | Diagnostics card on the search page; "MCP servers" row in Health |
+
+## 4. Search diagnostics
+
+ADR 4.7 tied diagnostics to a query log. v4 splits the two: the diagnostics of
+a search are computed for that request, returned with its hits and forgotten.
+Nothing is written to disk or to the logs.
+
+- **Stages, with milliseconds:**
+  - semantic: `filter`, `embed query`, `load index`, `nearest`, `identifier boost`, `build hits`;
+  - keyword: `filter`, `keyword match`, `build hits`;
+  - fallback: `embed query (failed)`, then the keyword stages.
+- **Size:**
+  - chunks searched: all chunks, or those left by the filters;
+  - nearest candidates considered: `4k + 10`;
+  - identifiers found in the query (the owner's own query, echoed back).
+- **Per hit:**
+  - rank, chunk id, final score;
+  - dense score, and whether the identifier boost raised it;
+  - number of documents that hold the chunk (provenance).
+- The page shows them in a collapsed "Diagnostics" card under the hits. Its
+  open or closed state is kept while the page is open.
+- `search()` keeps its behaviour and result when `trace` is not passed (MCP,
+  CLI, hooks): one test checks that the hits are identical with and without
+  `trace`.
+
+## 5. MCP servers
+
+Each Claude Code or Codex session starts its own stdio `kos mcp` process. The
+shared HTTP server runs as `kos-mcp`. Clients cannot be observed otherwise, so
+the Health card lists these processes from `/proc`:
+
+- count, and transport (stdio or HTTP);
+- how long ago each one started;
+- whether a process started before the newest change to the package's code.
+  Such a process still runs the old code, for example after an upgrade. The
+  row then says to restart those sessions.
+
+Only `/proc` is read; no process is signalled. On systems without `/proc` the
+row reads "none running".
+
+## 6. Review queue (#38): outline, built later
+
+The memory session builds the proposals table and `kos review`. The dashboard
+will:
+
+- reuse those functions, without a table or rules of its own;
+- show a "Review" section with pending proposals, their evidence (the chunks
+  and facts they come from) and accept or reject buttons;
+- confirm destructive outcomes such as a merge that retires facts;
+- record the outcomes in the same history as the CLI.
+
+Details are fixed when that work lands.
+
+## 7. Knowledge graph (#37): outline, built later
+
+The graph session is adding explicit links (#39) and re-measuring whether the
+graph improves retrieval. What the page shows depends on that result:
+
+- If the graph is kept: a "Graph" section with neighbours of a document or
+  entity, the links with their provenance, and a link from each search hit.
+- If not: no section.
+
+## 8. Open question for the owner: a query log
+
+"Recent or sampled queries" (#36) needs queries stored, which ADR 4 leaves to
+the owner.
+
+**Recommendation: no query log.** Section 4 already answers "why did this
+search return this?" for any search the owner runs. A stored log would keep
+query text, which is often personal, in one more place, and it would need
+retention, scrubbing and backup rules. If aggregate quality is wanted later,
+keep counts and latencies only (no text), in memory, like the query embedding
+status.
+
+## 9. Owner check at the end of v4
+
+1. Search for something with semantic mode. Open "Diagnostics": the stages add
+   up to roughly the total, and each hit shows its dense score.
+2. Search for a code such as an error number or a file name. The hit that
+   contains it is marked "identifier boost".
+3. Switch to keyword mode: three stages, BM25 scores.
+4. The Health card shows "MCP servers" with the number of open agent sessions.
+   After an upgrade, it says which ones still run the old code.
