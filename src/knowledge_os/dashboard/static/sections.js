@@ -76,10 +76,10 @@ function sourcesTable(sources, full) {
     const stats = run.stats || {};
     const changed = (stats.added || 0) + (stats.updated || 0);
     return h("tr", {},
-      h("td", {}, dot(run.status || ""), h("b", {}, name), " ", h("span", { class: "muted" }, s.type),
+      h("td", {}, dot(s.state), h("b", {}, name), " ", h("span", { class: "muted" }, s.type),
         run.error ? h("div", { class: "mono err" }, run.error) : null,
         stats.unreadable ? h("div", { class: "warn-text" }, stats.unreadable + " unreadable items (see Logs → journal-sync)") : null),
-      h("td", { class: "nowrap" }, run.status || "never", " ", run.started_at ? ago(run.started_at) : ""),
+      h("td", { class: "nowrap" }, s.state, " ", run.started_at ? ago(run.started_at) : ""),
       full ? h("td", { class: "num" }, number(s.documents)) : null,
       full ? h("td", { class: "num" }, number(s.chunks)) : null,
       h("td", { class: "num" }, run.status ? h("span", { title: number(stats.unchanged) + " unchanged" }, number(changed) + " / " + number(stats.scanned)) : "-"),

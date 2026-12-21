@@ -29,8 +29,19 @@ def record_source_run(db, source, status, stats=None, error=""):
     run_in_transaction(db, work)
 
 
-# Aggregate numbers per source plus totals, for `kos status` and the MCP
-# `list_sources` tool.
+# Display state of one summary entry: its last full run's status, else
+# "captured" when it holds documents. Captures are targeted runs and leave
+# source_runs alone (a full run of the same source may be in progress), so a
+# source filled only by `kos capture` has documents but no run.
+def run_state(entry):
+    run = entry.get("last_run") or {}
+    if run.get("status"):
+        return run["status"]
+    return "captured" if entry.get("documents") else "never run"
+
+
+# Aggregate numbers per source plus totals, for `kos status`, the dashboard
+# and the MCP `list_sources` tool. Each entry carries its display `state`.
 def source_summary(db):
     summary = {}
     query = """
@@ -61,6 +72,8 @@ def source_summary(db):
             "stats": json.loads(row["stats"] or "{}"),
             "error": row["error"],
         }
+    for entry in summary.values():
+        entry["state"] = run_state(entry)
     return summary
 
 

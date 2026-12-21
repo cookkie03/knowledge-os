@@ -235,9 +235,9 @@ function sourceRows(sources, overview) {
     // only that no job holding the ingest lock is running.
     const busy = lockBusy(overview);
     return h("tr", {},
-      h("td", {}, dot(run.status || ""), h("b", {}, name), " ", h("span", { class: "muted" }, removed ? "removed (documents kept)" : typeInfo(s.type).label),
+      h("td", {}, dot(s.state), h("b", {}, name), " ", h("span", { class: "muted" }, removed ? "removed (documents kept)" : typeInfo(s.type).label),
         s.enabled === false ? [" ", pill("disabled", "warn")] : null, run.error ? h("div", { class: "mono err" }, run.error) : null),
-      h("td", { class: "nowrap" }, run.status || "never", " ", run.started_at ? ago(run.started_at) : ""),
+      h("td", { class: "nowrap" }, s.state, " ", run.started_at ? ago(run.started_at) : ""),
       h("td", { class: "num" }, number(s.documents)), h("td", { class: "num" }, number(s.chunks)),
       h("td", {}, removed ? null : h("div", { class: "actions" },
         h("button", { disabled: Boolean(busy) || s.enabled === false, title: busy || "Ingest this source now",
