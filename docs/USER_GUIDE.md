@@ -267,6 +267,21 @@ HTTP 421, which blocks DNS rebinding from web pages. Entries are plain host
 names: no scheme, port or wildcard. Anyone who can reach the proxy can read and
 write the index, so only use a proxy limited to your own devices.
 
+### Agents on another machine
+
+Knowledge OS runs on one machine. Agents on your other computers reach it
+over Tailscale once the `knowledge` Service publishes `/mcp` (see
+[Dashboard](#dashboard)). On the other computer, with no `kos` installed:
+
+```bash
+claude mcp add --transport http --scope user knowledge-os https://knowledge.<your-tailnet>.ts.net/mcp
+codex mcp add knowledge-os --url https://knowledge.<your-tailnet>.ts.net/mcp
+```
+
+These agents can search and remember. The hooks (per-prompt context, session
+capture) run only on the machine that holds the index, so sessions on the
+other computer are not saved.
+
 ### Removing an integration
 
 ```bash
@@ -469,10 +484,15 @@ These settings only matter if you installed the context hooks with
 | `min_score` | `0.6` | similarity needed to inject an item; raise it if you see noise |
 | `max_items` | `3` | at most this many facts and this many passages |
 | `snippet_chars` | `320` | length of each injected snippet |
-| `timeout` | `8` | seconds to wait for Ollama before adding nothing |
+| `timeout` | `8` | seconds to wait for Ollama before falling back to keyword matches |
 
 Prompts shorter than 15 characters, and slash commands, are never sent to the
 index.
+
+When Ollama does not answer within `timeout` (typically while an ingest keeps
+it busy), the prompt hook does not wait: it adds keyword (BM25) matches for
+the words of the prompt instead, without facts, and notes the fallback in
+`hooks.log`.
 
 ## 10. Troubleshooting
 
