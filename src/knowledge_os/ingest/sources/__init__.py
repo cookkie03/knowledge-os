@@ -12,7 +12,19 @@ workspace) into *documents*. Every adapter module exposes:
   ``{"uri", "title", "kind", "text", "created_at", "updated_at", "meta"}``.
   ``None`` means "nothing indexable" (an empty file, an unsupported format);
 - optionally ``prepare(source, config, log)``: work to do before scanning,
-  such as mirroring a remote drive.
+  such as mirroring a remote drive;
+- optionally ``scan_indexed(source, config, existing, check_missing,
+  allow_mass_delete)``, used instead of ``scan`` when present: a scan that
+  also gets the indexed uris (``{uri: fingerprint}``), for an origin whose
+  listing can be incomplete or whose addresses change. When
+  ``check_missing`` is true the ingest deletes every indexed uri absent from
+  the result, so the adapter must be sure those items are gone.
+
+``load`` raises ``errors.SourceUnavailable`` to abort the source when the
+whole origin is out of reach; any other error counts as one failed document.
+A document whose ``meta`` has ``not_imported`` (``{what: count}``) is indexed,
+logged and counted as incomplete. ``meta["location"]``, one line saying where
+the item lives, is shown with search results.
 
 A scan may also return *problem* entries, ``{"problem": reason}`` plus the
 ``uri`` when the item's identity is known, for items it found but could not

@@ -277,6 +277,8 @@ def test_cli_check_source_per_type(tmp_path, monkeypatch):
     assert setup_commands._check_source({"type": "notion", "token_env": "SOME_ENV"}) == ("ok", "token available")
     status, detail = setup_commands._check_source({"type": "notion", "token_file": str(tmp_path / "missing")})
     assert status == "FAIL" and "missing" in detail
+    status, detail = setup_commands._check_source({"type": "notion", "token_env": "X", "include_pages": ["Notes"]})
+    assert status == "FAIL" and "include_pages" in detail
     monkeypatch.setattr(setup_commands.shutil, "which", lambda name: None)
     assert setup_commands._check_source({"type": "gdrive", "remote": "g:"}) == ("FAIL", "rclone is not installed")
     assert setup_commands._check_source({"type": "files"}) == ("ok", "configured")

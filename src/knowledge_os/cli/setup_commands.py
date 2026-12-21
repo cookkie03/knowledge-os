@@ -154,6 +154,10 @@ def _check_source(source):
             return "FAIL", "rclone is not installed"
         return "ok", f"remote {source.get('remote')}"
     if kind == "notion":
+        try:
+            notion.check_selection(source)
+        except notion.NotionError as error:
+            return "FAIL", str(error)
         token_file = Path(source.get("token_file") or notion.DEFAULT_TOKEN_FILE).expanduser()
         if source.get("token_env") or token_file.exists():
             return "ok", "token available"

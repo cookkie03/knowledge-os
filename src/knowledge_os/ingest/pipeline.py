@@ -18,8 +18,9 @@ Properties:
   continues where it stopped next time;
 - *exclusive*: an advisory lock file allows one ingest at a time;
 - *fail-soft per document*: a file that cannot be converted is logged and
-  counted, and the run goes on. Embedding failures (Ollama down) abort the
-  source, because every following document would fail the same way.
+  counted, and the run goes on. Embedding failures (Ollama down) and an
+  unreachable origin abort the source, because every following document would
+  fail the same way.
 """
 
 import fcntl
@@ -34,6 +35,7 @@ from ..store.db import MissingVectorError, check_embedding_identity
 from ..text import content_hash
 from . import chunking
 from .sources import adapter_for, keeps_missing
+from .sources.errors import SourceUnavailable
 
 # A document needing at least this many new embeddings is announced in the
 # log before the work starts: on a CPU it can take hours, and the periodic
@@ -178,7 +180,7 @@ def ingest_source(db, embedder, config, source, log, force=False, allow_mass_del
     name = source["name"]
     adapter = adapter_for(source)
     stats = {"scanned": 0, "added": 0, "updated": 0, "unchanged": 0, "deleted": 0, "empty": 0,
-             "failed": 0, "unreadable": 0, "kept": 0, "embedded_chunks": 0, "seconds": 0.0}
+             "failed": 0, "unreadable": 0, "kept": 0, "incomplete": 0, "embedded_chunks": 0, "seconds": 0.0}
     started = time.monotonic()
     # Only full runs report in source_runs: a targeted capture runs alongside a
     # full ingest and would otherwise mark that still-running source as done.
@@ -192,7 +194,13 @@ def ingest_source(db, embedder, config, source, log, force=False, allow_mass_del
             progress(f"{name}: preparing")
             adapter.prepare(source, config, log)
         progress(f"{name}: scanning")
-        refs, problems = split_problems(adapter.scan(source, config))
+        existing = documents.document_fingerprints(db, name)
+        if hasattr(adapter, "scan_indexed"):
+            check_missing = full_run and limit is None and not keeps_missing(source)
+            scanned = adapter.scan_indexed(source, config, existing, check_missing, allow_mass_delete)
+        else:
+            scanned = adapter.scan(source, config)
+        refs, problems = split_problems(scanned)
         if only is not None:
             wanted = set()
             for item in only:
@@ -212,7 +220,6 @@ def ingest_source(db, embedder, config, source, log, force=False, allow_mass_del
         stats["unreadable"] = len(problems)
         for problem in problems:
             log(f"{name}: cannot read {problem.get('uri') or 'an item'}: {problem['problem']}")
-        existing = documents.document_fingerprints(db, name)
         log(f"{name}: {len(refs)} items found, {len(existing)} already indexed")
 
         to_load = 0
@@ -234,7 +241,7 @@ def ingest_source(db, embedder, config, source, log, force=False, allow_mass_del
             processed += 1
             try:
                 doc = adapter.load(source, ref)
-            except EmbeddingError:
+            except (EmbeddingError, SourceUnavailable):
                 raise
             except Exception as error:  # adapters wrap many third-party parsers
                 stats["failed"] += 1
@@ -254,6 +261,11 @@ def ingest_source(db, embedder, config, source, log, force=False, allow_mass_del
                 doc = {"uri": uri, "title": (doc or {}).get("title", ""), "kind": (doc or {}).get("kind", "empty"),
                        "text": "", "meta": {"empty": True}}
                 stats["empty"] += 1
+            missing = (doc.get("meta") or {}).get("not_imported")
+            if isinstance(missing, dict) and missing:
+                stats["incomplete"] += 1
+                parts = ", ".join(f"{count} {kind}" for kind, count in missing.items())
+                log(f"{name}: {uri} indexed without: {parts}")
             embedded = index_document(db, embedder, config, name, doc, ref["fingerprint"], log=log)
             stats["embedded_chunks"] += embedded
             if previous is None:

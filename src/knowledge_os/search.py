@@ -61,7 +61,7 @@ def _document_date(document):
 def _sources_for_output(entries):
     result = []
     for entry in entries:
-        result.append({
+        item = {
             "document_id": entry["id"],
             "source": entry["source"],
             "uri": entry["uri"],
@@ -69,7 +69,11 @@ def _sources_for_output(entries):
             "kind": entry["kind"],
             "date": _document_date(entry),
             "position": entry["position"],
-        })
+        }
+        # Where the item lives (a Notion workspace and database), when known.
+        if entry["meta"].get("location"):
+            item["location"] = entry["meta"]["location"]
+        result.append(item)
     return result
 
 
