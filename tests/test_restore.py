@@ -9,7 +9,7 @@ import pytest
 from knowledge_os import cli, maintenance, memory, restore
 from knowledge_os.ingest.pipeline import IngestLock
 from knowledge_os.store import jobs
-from knowledge_os.store.db import generation, get_meta, run_in_transaction, set_embedding_identity
+from knowledge_os.store.db import SCHEMA_VERSION, generation, get_meta, run_in_transaction, set_embedding_identity
 
 
 def _fact_texts(db):
@@ -32,7 +32,7 @@ def test_restore_brings_back_the_backup_and_keeps_a_safety_copy(runtime):
     assert _fact_texts(db) == ["Prefers tea."]
     assert [row["id"] for row in jobs.list_jobs(db)] == [job_id]
     assert generation(db) > before
-    assert get_meta(db, "schema_version") == "2"
+    assert get_meta(db, "schema_version") == str(SCHEMA_VERSION)
     safety = result["safety_backup"]
     assert safety.startswith("pre-restore-")
     copy = sqlite3.connect(os.path.join(config["data_dir"], "backups", safety))
@@ -148,7 +148,7 @@ def test_a_backup_from_before_the_sources_table_keeps_the_live_sources(runtime):
     sources.create(db, {"name": "notes", "type": "files", "paths": ["/tmp/x"]})
     restore.restore(db, config, name)
     assert [row["name"] for row in sources.load(db)] == ["notes"]
-    assert get_meta(db, "schema_version") == "2"
+    assert get_meta(db, "schema_version") == str(SCHEMA_VERSION)
 
 
 def test_reading_and_restoring_backups_leaves_no_side_files(runtime):

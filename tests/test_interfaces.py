@@ -341,7 +341,7 @@ def test_cli_dispatch_closes_db_and_lists_commands(make_runtime, monkeypatch):
     assert closed == [True]
     commands = set(cli.build_parser()._subparsers._group_actions[0].choices)
     assert commands == {"init", "doctor", "ingest", "capture", "status", "search", "show", "remember", "recall",
-                        "facts", "dream", "duplicates", "backup", "restore", "reindex", "mcp", "dashboard", "hook", "install", "uninstall"}
+                        "facts", "dream", "review", "duplicates", "backup", "restore", "reindex", "mcp", "dashboard", "hook", "install", "uninstall"}
 
 
 # A connection wrapper that records close() and delegates everything else.

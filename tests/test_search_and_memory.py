@@ -1,6 +1,6 @@
 import pytest
 
-from knowledge_os import memory
+from knowledge_os import dreaming, memory
 from knowledge_os.ingest.pipeline import index_document
 from knowledge_os.search import extract_identifiers, search
 from knowledge_os.store import runs, vectors
@@ -159,7 +159,7 @@ def test_dream_promotes_and_reports_without_merging(runtime):
     memory.remember(db, emb, cfg, base + " daily")
     evidenced = memory.remember(db, emb, cfg, "the cache lives in redis", status="candidate", origin="agent")["fact"]
     db.execute("UPDATE facts SET evidence = 2 WHERE id = ?", (evidenced["id"],))
-    report = memory.dream(db, cfg, emb.dimensions)
+    report = dreaming.dream(db, cfg, emb.dimensions)
     assert report["promoted"] == [evidenced["id"]]
     pairs = [entry["facts"] for entry in report["review"]]
     assert [candidate["id"], active["id"]] in pairs, "a near match is reported, never merged"

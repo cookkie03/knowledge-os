@@ -24,10 +24,11 @@ import sqlite3
 import urllib.parse
 from pathlib import Path
 
-# Version 2 added the jobs table (ADR 7) and the sources table (ADR 9). Every
-# change so far only adds tables, so the schema script below upgrades an older
-# file in place.
-SCHEMA_VERSION = 2
+# Version 2 added the jobs table (ADR 7) and the sources table (ADR 9);
+# version 3 the proposals table and the dates of validity of facts (ADR 11).
+# Every change so far only adds tables or nullable columns, so an older file is
+# upgraded in place by the schema script and _ADDED_COLUMNS.
+SCHEMA_VERSION = 3
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (
@@ -83,7 +84,9 @@ CREATE TABLE IF NOT EXISTS facts (
     superseded_by INTEGER REFERENCES facts (id),
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
-    vector BLOB NOT NULL
+    vector BLOB NOT NULL,
+    valid_from TEXT,
+    valid_to TEXT
 );
 CREATE INDEX IF NOT EXISTS facts_status ON facts (status);
 CREATE INDEX IF NOT EXISTS facts_hash ON facts (hash);
@@ -126,7 +129,35 @@ CREATE TABLE IF NOT EXISTS sources (
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS proposals (
+    id INTEGER PRIMARY KEY,
+    key TEXT NOT NULL UNIQUE,
+    kind TEXT NOT NULL,
+    status TEXT NOT NULL,
+    fact_id INTEGER REFERENCES facts (id),
+    other_id INTEGER REFERENCES facts (id),
+    payload TEXT NOT NULL DEFAULT '{}',
+    resolution TEXT NOT NULL DEFAULT '',
+    reason TEXT NOT NULL DEFAULT '',
+    score REAL,
+    confidence REAL,
+    evidence TEXT NOT NULL DEFAULT '[]',
+    process TEXT NOT NULL,
+    model TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    decided_at TEXT,
+    decided_by TEXT NOT NULL DEFAULT '',
+    decision TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS proposals_status ON proposals (status);
 """
+
+# Columns added to tables that older files already have. CREATE TABLE IF NOT
+# EXISTS leaves such a table alone, so they are added one by one when missing.
+_ADDED_COLUMNS = [
+    ("facts", "valid_from", "TEXT"),
+    ("facts", "valid_to", "TEXT"),
+]
 
 
 class StoreError(RuntimeError):
@@ -154,16 +185,29 @@ def open_store(path):
     return db
 
 
-# Create missing tables and indexes and record the schema version. Every
-# schema change so far only adds tables, so this also upgrades an older file
-# in place (used after a restore, too). Refuses a file from a newer program.
+# Create missing tables, columns and indexes and record the schema version, so
+# an older file is upgraded in place (used after a restore, too). Refuses a file
+# from a newer program.
 def ensure_schema(db):
     db.executescript(_SCHEMA)
     version = get_meta(db, "schema_version")
     if version is not None and int(version) > SCHEMA_VERSION:
         raise StoreError(f"database schema {version} is newer than this program ({SCHEMA_VERSION})")
     if version is None or int(version) < SCHEMA_VERSION:
-        run_in_transaction(db, set_meta, "schema_version", str(SCHEMA_VERSION))
+        run_in_transaction(db, _upgrade)
+
+
+# Add the missing columns and record the version in one transaction. The write
+# lock is held while looking, so two programs opening the same old file at once
+# cannot both add a column.
+def _upgrade(db):
+    for table, column, declaration in _ADDED_COLUMNS:
+        present = []
+        for row in db.execute(f"PRAGMA table_info({table})"):
+            present.append(row["name"])
+        if column not in present:
+            db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {declaration}")
+    set_meta(db, "schema_version", str(SCHEMA_VERSION))
 
 
 # Open an existing database for reading only (the dashboard, ADR 4). Unlike
