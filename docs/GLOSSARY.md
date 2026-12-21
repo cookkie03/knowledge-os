@@ -95,3 +95,43 @@ restore replaces the live database.
 **Accepted host**: a host name the dashboard answers to: `localhost`,
 `127.0.0.1` or one listed in `[dashboard] allowed_hosts`. Requests for any other
 `Host` are refused, against DNS rebinding.
+
+**Graph layer**: nodes (chunks and documents) and edges derived from the
+store, used to widen search results (ADR 10). Deterministic edges are derived
+data, rebuilt for each generation like the vector snapshot.
+
+**Edge evidence**: the chunks, documents or facts that justify an edge. An
+edge disappears when its last evidence goes.
+
+**Seed**: a dense or identifier hit used as a starting point for graph
+expansion.
+
+**Personalized PageRank (PPR)**: a random walk that restarts at the seeds; its
+scores rank nodes connected to the query's hits.
+
+**Protected top**: the first dense results (3 by default), which graph
+expansion may not displace.
+
+**Via**: the optional explanation on a result that names the edge and the hit
+it was reached from.
+
+**Benchmark gate**: the four conditions (no regression on the existing
+queries, a gain on the multi-target set, bounded latency, bounded rebuild
+cost) a retrieval change must pass to become the default.
+
+**Valid time**: when a fact holds in the world (`valid_from`, `valid_to`),
+as opposed to record time, when Knowledge OS learned it (`created_at` and
+`fact_events`).
+
+**Contested fact**: an active fact with an open conflict proposal against it;
+`recall` returns it together with the contradicting fact.
+
+**Proposal**: a suggested change to facts (supersede, retire, split by
+validity) with its evidence, waiting for review with `kos review`.
+
+**Local model tasks**: the opt-in nightly uses of the local model
+(`conflicts`, `facts`, `graph`), each switched on by the owner (ADR 12).
+
+**Embedding-free fallback**: the search path used when the embedder is
+unavailable: keyword and identifier hits, plus projects named in the query,
+seed PPR over the document and project edges (ADR 10).
