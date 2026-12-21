@@ -51,7 +51,7 @@ function bytes(n) {
 // Colour class of a status word.
 function tone(status) {
   return { ok: "ok", success: "ok", active: "ok", failed: "bad", bad: "bad", failure: "bad",
-           running: "run", activating: "run", candidate: "warn", warn: "warn" }[status] || "";
+           running: "run", activating: "run", captured: "ok", candidate: "warn", warn: "warn" }[status] || "";
 }
 const pill = (text, status) => h("span", { class: "pill " + tone(status || text) }, text);
 const dot = (status) => h("span", { class: "dot " + tone(status) });

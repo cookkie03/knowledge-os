@@ -2,6 +2,8 @@ import os
 
 import pytest
 
+from knowledge_os import cli
+from knowledge_os.dashboard import views
 from knowledge_os.ingest import pipeline
 from knowledge_os.ingest.pipeline import IngestError, IngestLock
 from knowledge_os.store import runs
@@ -136,6 +138,25 @@ path = "{tmp_path / 'nope'}"
     assert summary["missing"]["last_run"]["status"] == "failed"
     assert summary["notes"]["last_run"]["status"] == "ok"
 
+
+def test_capture_only_sources_read_captured_in_cli_and_dashboard(make_runtime, notes_dir, capsys):
+    rt = make_runtime(_sources(notes_dir))
+    assert runs.source_summary(rt["db"]) == {}
+    assert views.sources(rt["config"], rt["db"])["notes"]["state"] == "never run"
+    _run(rt, targeted=True)
+    summary = runs.source_summary(rt["db"])
+    assert summary["notes"]["last_run"] is None
+    assert summary["notes"]["state"] == "captured"
+    assert views.sources(rt["config"], rt["db"])["notes"]["state"] == "captured"
+    capsys.readouterr()
+    assert cli.main(["status"]) == 0
+    line = ""
+    for candidate in capsys.readouterr().out.splitlines():
+        if candidate.strip().startswith("notes"):
+            line = candidate
+    assert " captured " in line
+    _run(rt)
+    assert runs.source_summary(rt["db"])["notes"]["state"] == "ok"
 
 def test_unknown_source_name_is_an_error(make_runtime, notes_dir):
     rt = make_runtime(_sources(notes_dir))

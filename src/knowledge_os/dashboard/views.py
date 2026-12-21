@@ -243,7 +243,7 @@ def sources(config, db):
     summary = runs.source_summary(db)
     for source in stored.current(db, config["sources"]):
         entry = summary.setdefault(
-            source["name"], {"documents": 0, "chunks": 0, "last_ingested": None, "last_run": None}
+            source["name"], {"documents": 0, "chunks": 0, "last_ingested": None, "last_run": None, "state": "never run"}
         )
         entry["type"] = source["type"]
         entry["enabled"] = source.get("enabled", True)
