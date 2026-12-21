@@ -91,9 +91,9 @@ def cmd_status(args, runtime):
         configured.append(source["name"])
     names = sorted(set(configured) | set(summary))
     for name in names:
-        entry = summary.get(name, {"documents": 0, "chunks": 0, "last_run": None})
+        entry = summary.get(name, {"documents": 0, "chunks": 0, "last_run": None, "state": "never run"})
         run = entry.get("last_run") or {}
-        state = run.get("status", "never run")
+        state = entry["state"]
         when = (run.get("finished_at") or run.get("started_at") or "")[:19]
         error = f"  error: {run['error']}" if run.get("error") else ""
         marker = "" if name in configured else "  (not in config)"
