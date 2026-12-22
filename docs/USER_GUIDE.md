@@ -106,7 +106,7 @@ path = "~/Downloads/chatgpt-export"   # the unzipped folder or the .zip
 | `opencode` | `~/.local/share/opencode/opencode.db` (default) | OpenCode sessions, read-only; archive |
 | `files` | `paths = [...]`: folders or globs | Markdown, text, code, PDF, Office, HTML, notebooks |
 | `gdrive` | `remote = "gdrive:"` or `"gdrive:Folder"` | mirrored with `rclone sync`, then read like `files` |
-| `notion` | pages shared with your integration | token read from `token_file`, never stored |
+| `notion` | pages shared with your integration | one source per workspace; token read from `token_file`, never stored |
 | `jsonl` | one record per line | map fields with `title_fields`, `text_fields`, `date_field` |
 
 **Archive** sources keep a document after its original disappears. That
@@ -130,10 +130,91 @@ Options for the folder and Drive sources: `exclude = ["Archive"]`,
 
 ### Notion
 
-Create an internal integration and share the pages you want indexed with it.
-Then save its token in a file readable only by you, for example
-`~/.config/notion/api_key` with mode `600`, and point `token_file` at that
-file.
+Knowledge OS reads from Notion and never writes to it: changes flow from
+Notion to your index only.
+
+**Set it up.**
+
+1. In the [Developer portal](https://app.notion.com/developers/connections),
+   create an internal integration in your workspace. Give it only the **Read
+   content** capability, plus user information without e-mail addresses if you
+   want people's names.
+2. Share what you want indexed: open a page or database in Notion, then
+   ••• > Connections, and add the integration. Everything under that page is
+   shared too. **The integration sees nothing else**, whatever your own account
+   can see.
+3. In the dashboard, "Add source" > Notion, then paste the token. Without the
+   dashboard, save it in a file readable only by you (mode `600`) and point
+   `token_file` at it. `token_env` names an environment variable instead.
+4. Press **Test connection**: it says which workspace the token belongs to and
+   how many pages and databases it sees.
+
+**Several workspaces.** A token belongs to one workspace, so add one source
+per workspace, each with its own integration, name and token. They sync, fail
+and delete independently, and search results name the source and workspace.
+
+```toml
+[[sources]]
+name = "notion-home"
+type = "notion"
+token_file = "~/.config/notion/home"
+
+[[sources]]
+name = "notion-work"
+type = "notion"
+token_file = "~/.config/notion/work"
+include_pages = ["https://app.notion.com/p/Handbook-..."]
+exclude_pages = ["https://app.notion.com/p/Handbook-drafts-..."]
+```
+
+**Choose areas.** Sharing is the first choice: do not share what you do not
+want indexed. `include_pages` narrows a source to some pages or databases and
+everything under them; `exclude_pages` leaves areas out, and wins. Both take
+links (••• > Copy link). Narrowing a source removes the documents that are now
+outside it; if that is more than half, the mass-deletion guard asks you to
+confirm with `--allow-mass-delete`.
+
+Two more settings: `include_archived` adds archived database rows (pages in
+the trash are never indexed), and `include_transcripts` adds meeting
+transcripts.
+
+**What happens to changes.** An edited or renamed page is read again; an
+unchanged one costs nothing. A page that is deleted, in the trash or no longer
+shared leaves the index, but only after Notion confirms it for that page. An
+outage, a revoked token or a partial listing never deletes anything. To
+replace a token, paste the new one (or change the file): the next run
+continues with nothing to redo.
+
+**When something is missing.**
+
+| You see | Meaning and fix |
+|---|---|
+| a page is not found by search | share it (or a page above it) with the integration, then run the source again; check `include_pages` and `exclude_pages` |
+| `include_pages: ... is not visible to this integration` | that area is not shared, or is in the trash. Nothing is deleted until you share it again or change the setting |
+| `refused the token` | the token was revoked or mistyped; paste a new one |
+| `none of the indexed pages is visible` | the token belongs to another workspace, or the integration was removed. If you did it on purpose, use `--allow-mass-delete` |
+| `indexed without: 2 child_page, 1 link_preview` | those parts of the page are not shared or cannot be read through the API; the document's metadata lists them under `not_imported` |
+| `asks to wait N seconds` | Notion's rate limit; the next run continues |
+
+**Limits.**
+
+- Attached files and images appear as names and links; their content is not
+  read. Links to files stored in Notion lose their temporary signature, so they
+  open from the page, not on their own.
+- Comments, a database's description and its views are not imported. Rows of a
+  database that is not shared cannot appear in relations.
+- Notion does not report a change of a formula, a rollup, a related page's
+  title or a page's position as an edit of the page that shows it, so these are
+  refreshed when that page is edited, or for all pages with
+  `kos ingest NAME --force`. Notion calculates formulas and rollups on a limited
+  number of related pages.
+- Only the first 10,000 rows of a database are listed directly; the others are
+  indexed when Notion's search lists them, and the run reports it.
+
+A first sync makes about one request per page at 3 requests per second (500
+pages take about 3 minutes), plus the time to embed the text. To check the
+integration against test workspaces, follow
+[NOTION_INTEGRATION_TEST.md](NOTION_INTEGRATION_TEST.md).
 
 Then check everything:
 

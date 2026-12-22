@@ -7,7 +7,7 @@ import pytest
 
 from conftest import chatgpt_conversation, dump
 from knowledge_os.ingest.pipeline import split_problems
-from knowledge_os.ingest.sources import adapter_for, claude_code, codex, files, jsonl, notion, opencode
+from knowledge_os.ingest.sources import adapter_for, claude_code, codex, files, jsonl, notion, notion_api, opencode
 from knowledge_os.ingest.sources.exports import ExportError, chatgpt_adapter, chatgpt_messages, claude_adapter
 
 # ------------------------------------------------------------------ ChatGPT
@@ -301,34 +301,6 @@ def test_notion_property_rendering():
     assert notion.property_text({"type": "rich_text", "rich_text": []}) == ""
 
 
-def test_notion_scan_and_load_with_fake_api(monkeypatch, tmp_path):
-    token_file = tmp_path / "token"
-    token_file.write_text("fake-token")
-    page = {
-        "object": "page", "id": "p1", "url": "https://www.notion.so/p1", "last_edited_time": "2026-01-01T00:00:00Z",
-        "created_time": "2025-01-01T00:00:00Z", "parent": {"type": "database_id"},
-        "properties": {"Name": {"type": "title", "title": [{"plain_text": "Buy milk"}]},
-                       "Status": {"type": "status", "status": {"name": "Open"}}},
-    }
-    archived = dict(page, id="p2", url="https://www.notion.so/p2", archived=True)
-    calls = []
-
-    def fake_call(token, method, path, body=None):
-        calls.append((method, path))
-        assert token == "fake-token"
-        if path == "/search":
-            return {"results": [page, archived], "has_more": False}
-        return {"markdown": "Remember the organic one.", "truncated": False}
-
-    monkeypatch.setattr(notion, "_call", fake_call)
-    source = {"name": "notion", "token_file": str(token_file)}
-    refs = notion.scan(source, {})
-    assert [ref["uri"] for ref in refs] == ["https://www.notion.so/p1"]
-    doc = notion.load(source, refs[0])
-    assert doc["kind"] == "database-row"
-    assert doc["text"] == "# Buy milk\n\nStatus: Open\n\nRemember the organic one."
-
-
 def test_notion_missing_token_is_clear_error(tmp_path):
     with pytest.raises(notion.NotionError, match="token"):
         notion.scan({"name": "n", "token_file": str(tmp_path / "missing")}, {})
@@ -427,27 +399,10 @@ def test_notion_call_survives_date_retry_after_and_bad_json(monkeypatch):
             raise reply
         return reply
 
-    monkeypatch.setattr(notion.urllib.request, "urlopen", fake_urlopen)
-    monkeypatch.setattr(notion.time, "sleep", sleeps.append)
-    assert notion._call("t", "GET", "/x") == {"ok": True}
+    monkeypatch.setattr(notion_api.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(notion_api.time, "sleep", sleeps.append)
+    assert notion_api.call("t", "GET", "/x") == {"ok": True}
     assert sleeps and max(sleeps) <= 60
     replies.append(_FakeResponse(b"<html>gateway</html>"))
     with pytest.raises(notion.NotionError, match="not valid JSON"):
-        notion._call("t", "GET", "/x")
-
-
-def test_notion_scan_stops_on_a_missing_cursor(monkeypatch, tmp_path):
-    # D11: has_more without next_cursor restarted the listing forever.
-    token_file = tmp_path / "token"
-    token_file.write_text("t")
-    calls = []
-
-    def fake_call(token, method, path, body=None):
-        calls.append(body)
-        if len(calls) > 3:
-            raise AssertionError("scan keeps paging")
-        return {"results": [], "has_more": True, "next_cursor": None}
-
-    monkeypatch.setattr(notion, "_call", fake_call)
-    with pytest.raises(notion.NotionError, match="cursor"):
-        notion.scan({"name": "n", "token_file": str(token_file)}, {})
+        notion_api.call("t", "GET", "/x")

@@ -1,223 +1,249 @@
-"""Notion adapter (integration token, read-only).
+"""Notion adapter (integration token, read-only: Notion -> Knowledge OS).
 
-The scan lists every page shared with the integration through ``/search``;
-``last_edited_time`` is the fingerprint, so unchanged pages cost nothing after
-the first run. Content comes from the page Markdown endpoint
-(``GET /v1/pages/{id}/markdown``). Database rows are pages too: their
-properties are rendered as ``Name: value`` lines above the body, so filters
-such as status or tags stay searchable.
+One source is one integration token, so one workspace; several workspaces are
+several sources. An integration sees only the pages shared with it and what is
+under them.
+
+The scan lists pages through ``/search`` and the rows of every database
+through its data sources, because Notion documents that search is not a
+complete inventory. For the same reason an indexed page missing from the
+listing is looked up on its own before it counts as deleted.
+``last_edited_time`` is the fingerprint, so unchanged pages are never read
+again. Content comes from the page Markdown endpoint. Database rows are pages
+too: their properties are rendered as ``Name: value`` lines above the body, so
+filters such as status or tags stay searchable.
+
+A page is recognised by its id. Its address changes when it is renamed (and
+when Notion changes its link format), so an indexed document keeps the uri it
+was first stored with; the current address is in its metadata.
 
 Configuration keys:
 - ``token_file``: file holding the integration token (default
   ``~/.config/notion/api_key``). The token is read at run time and never
   stored, logged or copied into the index;
 - ``token_env``: alternatively, the name of an environment variable;
-- ``include_archived``: index archived pages too (default false).
-
-Requests are paced to Notion's documented average of 3 per second and retried
-on 429/5xx, honouring Retry-After.
+- ``include_pages``: addresses or ids of pages and databases; only they and
+  what is under them are indexed (default: everything shared);
+- ``exclude_pages``: the same, for areas to leave out; it wins over include;
+- ``include_archived``: index archived database rows too (default false).
+  Pages in the trash are never indexed;
+- ``include_transcripts``: index meeting transcripts too (default false).
 """
 
-import json
-import os
-import time
-import urllib.error
-import urllib.request
+import datetime
+import urllib.parse
 
-from ...config import expand_path
+from . import notion_api as api
+from .notion_api import DEFAULT_TOKEN_FILE, NotionError, NotionRefused  # noqa: F401 (used by callers)
+from .notion_text import (
+    fill_unknown,
+    missing_blocks,
+    page_id,
+    page_title,
+    property_text,
+    strip_signatures,
+)
+from .notion_workspace import Workspace, discover, look_up_missing, parent_ids, selected_ids
 
-API = "https://api.notion.com/v1"
-DEFAULT_TOKEN_FILE = "~/.config/notion/api_key"
-VERSION = "2022-06-28"
-_MIN_INTERVAL = 0.34
-_last_request = [0.0]
+# A page response holds at most this many people or mentions of a property.
+_INLINE_LIMIT = 25
+# Most separately fetched blocks for one page.
+_MAX_PARTS = 500
 
 
-class NotionError(RuntimeError):
-    """Raised when the Notion API cannot be used."""
-
-
-# Return the Notion API token.
-def _token(source):
-    env_name = source.get("token_env")
-    if env_name and os.environ.get(env_name):
-        return os.environ[env_name].strip()
-    path = expand_path(source.get("token_file") or DEFAULT_TOKEN_FILE)
+# Fingerprint of a page. Notion rounds edit times down to the minute, so a
+# page edited moments ago could change again under the same time: its
+# fingerprint is marked, and the next scan reads it once more.
+def _fingerprint(page):
+    edited = page.get("last_edited_time") or ""
     try:
-        token = path.read_text(encoding="utf-8").strip()
-    except OSError as error:
-        raise NotionError(f"cannot read the Notion token file {path}: {error.strerror}") from error
-    if not token:
-        raise NotionError(f"the Notion token file {path} is empty")
-    return token
-
-
-# One API call with pacing and retries. Error bodies are truncated and never
-# include the request headers, so the token cannot end up in a log line.
-def _call(token, method, path, body=None):
-    data = json.dumps(body).encode("utf-8") if body is not None else None
-    for attempt in range(6):
-        wait = _MIN_INTERVAL - (time.monotonic() - _last_request[0])
-        if wait > 0:
-            time.sleep(wait)
-        _last_request[0] = time.monotonic()
-        request = urllib.request.Request(
-            API + path,
-            data=data,
-            method=method,
-            headers={
-                "Authorization": "Bearer " + token,
-                "Notion-Version": VERSION,
-                "Content-Type": "application/json",
-            },
-        )
-        try:
-            with urllib.request.urlopen(request, timeout=60) as response:
-                raw = response.read()
-        except urllib.error.HTTPError as error:
-            if error.code == 429 or error.code >= 500:
-                time.sleep(_retry_delay(error.headers.get("Retry-After"), attempt))
-                continue
-            detail = error.read().decode("utf-8", "replace")[:200]
-            raise NotionError(f"Notion API {method} {path.split('?')[0]} failed with HTTP {error.code}: {detail}") from error
-        except (urllib.error.URLError, TimeoutError, ConnectionError) as error:
-            if attempt == 5:
-                raise NotionError(f"cannot reach the Notion API: {error}") from error
-            time.sleep(2 ** attempt)
-            continue
-        try:
-            return json.loads(raw)
-        except json.JSONDecodeError as error:
-            raise NotionError(f"Notion API {method} {path.split('?')[0]} returned a reply that is not valid JSON") from error
-    raise NotionError(f"Notion API {method} {path} kept failing after retries")
-
-
-# Seconds to wait before retrying: Retry-After when it is a number of seconds,
-# otherwise (absent, or an HTTP date) exponential backoff.
-def _retry_delay(retry_after, attempt):
-    try:
-        return float(retry_after)
+        age = datetime.datetime.now(datetime.UTC) - datetime.datetime.fromisoformat(edited)
     except (TypeError, ValueError):
-        return 2 ** attempt
+        return edited
+    return edited + "~" if age < datetime.timedelta(minutes=2) else edited
 
 
-# Plain text of a rich-text array.
-def _plain(rich_text):
-    pieces = []
-    for part in rich_text or []:
-        pieces.append(part.get("plain_text") or "")
-    return "".join(pieces)
+# Scan Notion pages without knowing what is indexed.
+def scan(source, config):
+    return scan_indexed(source, config, {}, False, False)
 
 
-# Human-readable value of one database property, or "" when empty.
-def property_text(prop):
+# Scan Notion pages, given the uris already indexed for this source.
+# `check_missing` is true when the ingest will delete what the scan lacks.
+def scan_indexed(source, config, existing, check_missing, allow_mass_delete):
+    token = api.read_token(source)
+    workspace = Workspace(token, source)
+    me = api.call(token, "GET", "/users/me")
+    entries = discover(workspace)
+    for address in workspace.unshared():
+        # Without a uri, this problem stops every deletion of the run: an
+        # area the owner chose is out of reach, not empty.
+        entries.append({"problem": f"include_pages: {address} is not visible to this integration (not shared with it, "
+                                   "or in the trash)"})
+    indexed = {}
+    for uri in existing:
+        digits = page_id(uri)
+        if digits is None:
+            entries.append({"uri": uri, "problem": "the document does not name a Notion page"})
+        else:
+            indexed.setdefault(digits, uri)
+    if check_missing:
+        entries.extend(look_up_missing(workspace, indexed, allow_mass_delete))
+    titles = {}
+    for digits, page in workspace.pages.items():
+        titles[digits] = page_title(page)
+    context = {"workspace": (me.get("bot") or {}).get("workspace_name") or "", "titles": titles,
+               "databases": workspace.databases}
+    for digits, page in workspace.pages.items():
+        if workspace.is_selected(page):
+            entries.append({
+                "uri": indexed.get(digits) or page.get("url") or f"notion:{page['id']}",
+                "fingerprint": _fingerprint(page),
+                "page": page,
+                "context": context,
+            })
+    return entries
+
+
+# Check the chosen areas without contacting Notion (`kos doctor`).
+def check_selection(source):
+    selected_ids(source, "include_pages")
+    selected_ids(source, "exclude_pages")
+
+
+# Check the token and the chosen areas (the dashboard's "Test connection").
+# Returns a sentence saying what the integration sees; raises NotionError when
+# nothing, or not everything the source asks for, is shared with it.
+def check(source):
+    token = api.read_token(source)
+    workspace = Workspace(token, source)
+    me = api.call(token, "GET", "/users/me")
+    who = me.get("name") or "the Notion integration"
+    name = (me.get("bot") or {}).get("workspace_name")
+    if name:
+        who += f" in workspace {name}"
+    counts = []
+    for kind, label in (("page", "pages"), ("data_source", "databases")):
+        body = {"page_size": 100, "filter": {"property": "object", "value": kind}}
+        data = api.call(token, "POST", "/search", body)
+        found = len(data.get("results", []))
+        counts.append(f"{found}{'+' if data.get('has_more') else ''} {label}")
+        if kind == "page" and not found:
+            raise NotionError(f"connected as {who}, but no page is shared with it: in Notion open a page, then "
+                              "••• > Connections, and add the integration")
+    unshared = workspace.unshared()
+    if unshared:
+        raise NotionError(f"connected as {who}, but these include_pages are not shared with it (or in the trash): {', '.join(unshared)}")
+    return f"{who}; it sees {' and '.join(counts)}"
+
+
+# Text of a page, with the parts Notion left out fetched one by one. Returns
+# (text, {what is still missing: count}).
+def _page_markdown(token, page, transcripts):
+    query = "?markdown_version=v2" + ("&include_transcript=true" if transcripts else "")
+    data = api.call(token, "GET", f"/pages/{page['id']}/markdown{query}")
+    text = data.get("markdown") or ""
+    pending = list(data.get("unknown_block_ids") or [])
+    seen = set()
+    while pending and len(seen) < _MAX_PARTS:
+        block = pending.pop(0)
+        if block in seen:
+            continue
+        seen.add(block)
+        try:
+            part = api.call(token, "GET", f"/pages/{block}/markdown{query}")
+        except NotionRefused:
+            continue  # not shared: its tag stays in the text and is counted
+        text = fill_unknown(text, block, part.get("markdown") or "")
+        pending.extend(part.get("unknown_block_ids") or [])
+    missing = missing_blocks(text)
+    if pending:
+        missing["block"] = max(missing.get("block", 0), len(pending))
+    if data.get("truncated") and not data.get("unknown_block_ids") and not missing:
+        missing["block"] = 1  # cut short, without a word on where
+    return strip_signatures(text).strip(), missing
+
+
+# The property with all its values: a page response cuts long relations,
+# people and mentions short.
+def _whole_property(token, page, prop):
     kind = prop.get("type")
     value = prop.get(kind)
-    if value in (None, "", []):
-        return ""
-    if kind in ("title", "rich_text"):
-        return _plain(value)
-    if kind in ("select", "status"):
-        return value.get("name", "")
-    if kind == "multi_select":
-        names = []
-        for option in value:
-            names.append(option.get("name", ""))
-        return ", ".join(names)
-    if kind == "date":
-        end = value.get("end")
-        return value.get("start", "") + (f" → {end}" if end else "")
-    if kind in ("number", "url", "email", "phone_number", "created_time", "last_edited_time"):
-        return str(value)
-    if kind == "checkbox":
-        return "yes" if value else "no"
-    if kind == "people":
-        names = []
-        for person in value:
-            names.append(person.get("name") or "")
-        return ", ".join(names)
-    if kind == "formula":
-        inner = value.get(value.get("type"))
-        return "" if inner is None else str(inner)
-    return ""
-
-
-# Extract a page's title.
-def page_title(page):
-    for prop in (page.get("properties") or {}).values():
-        if prop.get("type") == "title":
-            return _plain(prop.get("title")) or "Untitled"
-    return "Untitled"
-
-
-# Check the token with one API call (the dashboard's "Test connection").
-# Returns the integration's name; raises NotionError.
-def check(source):
-    me = _call(_token(source), "GET", "/users/me")
-    return me.get("name") or "the Notion integration"
-
-
-# Scan Notion pages.
-def scan(source, config):
-    token = _token(source)
-    include_archived = bool(source.get("include_archived"))
-    refs = []
+    if kind == "relation":
+        cut = prop.get("has_more")
+    elif kind == "people":
+        cut = len(value or []) >= _INLINE_LIMIT
+    elif kind in ("title", "rich_text"):
+        cut = sum(part.get("type") == "mention" for part in value or []) >= _INLINE_LIMIT
+    else:
+        cut = False
+    if not cut:
+        return prop
+    values = []
     cursor = None
     while True:
-        body = {"page_size": 100, "filter": {"property": "object", "value": "page"}}
-        if cursor:
-            body["start_cursor"] = cursor
-        data = _call(token, "POST", "/search", body)
-        for page in data.get("results", []):
-            if page.get("object") != "page":
-                continue
-            if (page.get("archived") or page.get("in_trash")) and not include_archived:
-                continue
-            refs.append({
-                "uri": page.get("url") or f"notion:{page['id']}",
-                "fingerprint": page.get("last_edited_time") or "",
-                "page": page,
-            })
+        # The id comes URL-encoded from Notion and is passed back as it is.
+        path = f"/pages/{page['id']}/properties/{prop['id']}?page_size=100"
+        data = api.call(token, "GET", path + (f"&start_cursor={urllib.parse.quote(cursor, safe='')}" if cursor else ""))
+        for item in data.get("results", []):
+            values.append(item[kind])
         if not data.get("has_more"):
-            break
-        cursor = data.get("next_cursor")
-        if not cursor:
-            # Paging again without a cursor would restart the listing forever,
-            # and stopping early would make the missing pages look deleted.
-            raise NotionError("Notion search reported more results but no cursor to fetch them")
-    return refs
+            return {"type": kind, kind: values}
+        if not data.get("next_cursor") or data["next_cursor"] == cursor:
+            raise NotionError("Notion reported more property values but no new cursor to fetch them")
+        cursor = data["next_cursor"]
 
 
 # Load one Notion page.
 def load(source, ref):
     page = ref["page"]
-    token = _token(source)
-    data = _call(token, "GET", f"/pages/{page['id']}/markdown")
-    body = (data.get("markdown") or "").strip()
+    context = ref["context"]
+    token = api.read_token(source)
+    parent = page.get("parent") or {}
+    is_row = parent.get("type") in ("data_source_id", "database_id")
+    body, missing = _page_markdown(token, page, bool(source.get("include_transcripts")))
     title = page_title(page)
     lines = []
-    parent = page.get("parent") or {}
-    if parent.get("type") == "database_id":
+    if is_row:
         for name, prop in sorted((page.get("properties") or {}).items()):
             if prop.get("type") == "title":
                 continue
-            value = property_text(prop).strip()
+            try:
+                prop = _whole_property(token, page, prop)
+            except NotionRefused:
+                missing["property values"] = missing.get("property values", 0) + 1
+            value = strip_signatures(property_text(prop, context["titles"])).strip()
             if value:
                 lines.append(f"{name}: {value}")
+    if not body and not lines and title == "Untitled":
+        return None
     parts = ["# " + title]
     if lines:
         parts.append("\n".join(lines))
     if body:
         parts.append(body)
-    text = "\n\n".join(parts)
-    if not body and not lines:
-        return None
+
+    above = parent_ids(parent)
+    meta = {"page_id": page["id"], "url": page.get("url"), "workspace": context["workspace"],
+            "parent": parent.get("type"), "truncated": bool(missing)}
+    place = ""
+    if above:
+        meta["parent_id"] = above[0][1]
+        place = context["databases"].get(above[0][1]) or context["titles"].get(above[0][1]) or ""
+    if is_row:
+        meta["database"] = place
+        meta["database_id"] = page_id(parent.get("database_id") or "")
+    if missing:
+        meta["not_imported"] = missing
+    location = " / ".join(part for part in (context["workspace"], place) if part)
+    if location:
+        meta["location"] = location
     return {
         "uri": ref["uri"],
         "title": title,
-        "kind": "database-row" if parent.get("type") == "database_id" else "page",
-        "text": text,
+        "kind": "database-row" if is_row else "page",
+        "text": "\n\n".join(parts),
         "created_at": page.get("created_time"),
         "updated_at": page.get("last_edited_time"),
-        "meta": {"truncated": bool(data.get("truncated")), "parent": parent.get("type")},
+        "meta": meta,
     }

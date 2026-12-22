@@ -12,7 +12,7 @@ Terms are defined in [docs/GLOSSARY.md](docs/GLOSSARY.md); decisions are in
 | `agents/` | What agent clients talk to: `mcp_server.py` (MCP tools), `hooks.py` (session-start, prompt and session-end hooks), `integrations.py` (register the server and hooks with Claude Code and Codex) |
 | `dashboard/` | The optional browser dashboard (`kos dashboard`, ADR 4-6): `server.py` (HTTP server, routing), `security.py` (request checks), `views.py` (read model), `browse.py` (search with its diagnostics, document browsing), `routes.py` (API paths), `actions.py` (fact actions), `jobs.py` (start, cancel, retry jobs; audit log), `sources.py` (source management, secrets, uploads), `locations.py` (folder browser and the folders a source may use), `events.py` (live updates), `system.py` (`systemctl`/`journalctl`, running MCP processes), `static/` (the page) |
 | `ingest/` | Sources to indexed documents: `pipeline.py` (scan, load, scrub, chunk, embed, write, deletion guard, lock), `chunking.py`, `convert.py` (files to text), `source_types.py` (settings of each source type) |
-| `ingest/sources/` | One adapter per source type (`scan`, `load`, optional `prepare`); `conversations.py` holds rendering, JSON Lines reading and session scanning shared by the conversation sources |
+| `ingest/sources/` | One adapter per source type (`scan`, `load`, optional `prepare`); `conversations.py` holds rendering, JSON Lines reading and session scanning shared by the conversation sources; the Notion adapter is `notion.py` (scan, load) over `notion_workspace.py` (discovery, chosen areas), `notion_api.py` (requests) and `notion_text.py` (rendering) |
 | `search.py` | Dense retrieval over the vector snapshot, identifier boost, same-document context |
 | `memory.py` | Facts: lifecycle, history, recall and nightly consolidation |
 | `maintenance.py` | Duplicate reports, backups, re-indexing |
@@ -48,7 +48,10 @@ file over `max_bytes`) come back as *problem entries*: they are logged and
 counted, their documents are kept, and a problem of unknown identity skips
 deletions for that run. Mirror sources then delete vanished documents behind
 the mass-deletion guard, orphan chunks are collected, and the vector snapshot
-is refreshed. An archive document is never replaced by an empty one.
+is refreshed. An archive document is never replaced by an empty one. An adapter
+whose listing can be incomplete (Notion, ADR 16) gets the indexed uris and
+confirms each absence itself; one whose whole origin is out of reach aborts
+its source.
 
 **Capture** (session-end hook, capture timer). The hook spawns a detached
 `python -m knowledge_os capture <transcript>`; the timer runs `kos capture`.

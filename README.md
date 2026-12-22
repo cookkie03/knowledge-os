@@ -143,6 +143,7 @@ paths = ["~/.claude/CLAUDE.md", "~/.claude/projects/*/memory/*.md", "~/.codex/me
 name = "notion"
 type = "notion"                         # integration token read from a file, never stored
 token_file = "~/.config/notion/api_key"
+# include_pages = ["https://app.notion.com/p/..."]   # only these areas; one source per workspace
 
 [[sources]]
 name = "drive"
@@ -181,7 +182,7 @@ type = "opencode"
 | `opencode` | `~/.local/share/opencode/opencode.db` (read-only): top-level sessions, prompts and reply text | session update time |
 | `files` | folders and globs: Markdown, text, code, PDF, Office, HTML, notebooks | size + mtime |
 | `gdrive` | `rclone sync` into a local mirror, then like `files` | size + mtime |
-| `notion` | every page shared with the integration, via the page Markdown endpoint | `last_edited_time` |
+| `notion` | the pages and database rows shared with one integration (one source per workspace), read-only; properties, relations and location included | `last_edited_time` |
 | `jsonl` | one record per line with an explicit field mapping | hash of the line |
 
 ## Session capture and agent integration
@@ -260,6 +261,10 @@ kos capture [TRANSCRIPT|URI...] [--source S] | kos hook EVENT
 - Google Drive through rclone's shared client ID is heavily rate-limited;
   configure your own OAuth client ID for large drives. Mirroring is
   incremental, so an interrupted first sync resumes.
+- Notion is read, never written. Pages not shared with the integration,
+  comments and the content of attached files are not imported; a relation,
+  formula or rollup is refreshed only when its own page is edited. The [user
+  guide](docs/USER_GUIDE.md#notion) lists the rest.
 - While a long ingest keeps Ollama busy, interactive queries may wait a few
   seconds; the prompt hook gives up after its time budget and adds nothing.
 
