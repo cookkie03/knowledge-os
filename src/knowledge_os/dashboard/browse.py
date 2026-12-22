@@ -11,7 +11,7 @@ diagnostics of v4: they describe only the request that asked for them.
 import threading
 import time
 
-from .. import memory
+from .. import memory, query_history
 from ..embedding import EmbeddingError
 from ..scrub import scrub
 from ..search import check_since, search
@@ -104,6 +104,7 @@ def search_view(config, db, get_embedder, query, mode=None, k=None, sources=None
         if hits is None:
             hits = search(db, None, config, query, k=k, mode="keyword", context=1, trace=trace, **filters)
         diagnostics = _diagnostics(trace, hits, mode, fallback, failed_stages, started)
+        query_history.record(config, "dashboard", query, mode, hits, trace, diagnostics["total_ms"], fallback=fallback)
         return {"query": query, "mode": mode, "fallback": fallback, "notice": notice, "hits": hits,
                 "facts": _matching_facts(db, query), "diagnostics": diagnostics}
     finally:

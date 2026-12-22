@@ -10,11 +10,12 @@ Close issue #36. v4 adds what v1-v3 left out (section 2):
 
 - search quality diagnostics without storing queries (section 4);
 - the running MCP servers (section 5);
+- an optional query history (section 8, ADR 14);
 - the consolidation review queue, built on the work of the memory session
   (section 6, #38);
 - the knowledge graph view (section 7, #37).
 
-Sections 4 and 5 are built now. Sections 6 and 7 follow when their
+Sections 4, 5 and 8 are built now. Sections 6 and 7 follow when their
 foundations land; until then they are outlined here only.
 
 ## 2. Issue #36 against v1-v3
@@ -117,17 +118,35 @@ graph improves retrieval. What the page shows depends on that result:
   entity, the links with their provenance, and a link from each search hit.
 - If not: no section.
 
-## 8. Open question for the owner: a query log
+## 8. Query history (owner's decision, ADR 14)
 
-"Recent or sampled queries" (#36) needs queries stored, which ADR 4 leaves to
-the owner.
+The owner chose an optional history ("recent or sampled queries", #36).
+ADR 14 holds the decision and the details:
 
-**Recommendation: no query log.** Section 4 already answers "why did this
-search return this?" for any search the owner runs. A stored log would keep
-query text, which is often personal, in one more place, and it would need
-retention, scrubbing and backup rules. If aggregate quality is wanted later,
-keep counts and latencies only (no text), in memory, like the query embedding
-status.
+- Off by default; switched on with `[history] enabled = true` in
+  `config.toml`.
+- Expiry after `days` (default 30) and a size limit `max_mb` (default 5).
+- One file, `<data_dir>/query-history.jsonl`, with mode 0600. It sits outside
+  the database, so the schema, backups and restore are unaffected.
+- The query goes through `scrub` and is cut to 500 characters. It never
+  appears in the ordinary logs.
+- Recorded callers: dashboard, `kos search`, MCP `search`. The prompt hook is
+  not recorded: it sees every prompt (ADR 14.3).
+- The dashboard History section shows:
+  - the state, the limits and the size;
+  - the entries, newest first, with their problems marked: no results,
+    keyword fallback, low score (best dense score below `low_score`), slow
+    (above `slow_ms`);
+  - counts per problem and a "problems only" filter;
+  - "Delete history", confirmed by typing `delete`.
+
+| File | Responsibility |
+|---|---|
+| `query_history.py` (new, top level) | `record`, `search_and_record`, `read`, `delete`; expiry and size pruning |
+| `config.py` | `[history]` defaults and validation |
+| `cli/commands.py`, `agents/mcp_server.py` | `search_and_record("cli" / "mcp", ...)` |
+| `dashboard/browse.py`, `dashboard/routes.py` | Record dashboard searches; `GET /api/history`, `POST /api/history/delete` |
+| `static/history.js` (new) | History section |
 
 ## 9. Owner check at the end of v4
 
@@ -138,3 +157,6 @@ status.
 3. Switch to keyword mode: three stages, BM25 scores.
 4. The Health card shows "MCP servers" with the number of open agent sessions.
    After an upgrade, it says which ones still run the old code.
+5. History says "off". Set `[history] enabled = true`, restart the dashboard,
+   run a few searches (one with no results): they appear, with "no results"
+   marked. "Delete history" empties it after typing `delete`.
