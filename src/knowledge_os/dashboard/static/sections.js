@@ -99,7 +99,8 @@ function factsTable(facts) {
     const history = h("div", {});
     return h("tr", {},
       h("td", {}, String(f.id)),
-      h("td", {}, f.text, h("div", { class: "muted" }, [f.category, f.scope, f.origin].join(" · ")),
+      h("td", {}, f.text, h("div", { class: "muted" }, [f.category, f.scope, f.origin, validityText(f)].filter(Boolean).join(" · ")),
+        conflictNotes(f),
         h("button", { onclick: async () => {
           try {
             const data = await getJSON("/api/facts/" + f.id + "/history");
@@ -182,7 +183,8 @@ function overviewSection(o, candidates) {
     h("div", { class: "grid" },
       h("div", {}, card("Sources", sourcesTable(o.sources, false)), card("Recently indexed", recentTable(o.recent_documents)),
         card("Candidate facts to review", factsTable(candidates))),
-      h("div", {}, card("Actions", jobButtons(o)), card("Timers", unitsTable(o.units)), card("Health", healthTable(o.health)))),
+      h("div", {}, o.review_open ? card("Review", h("p", {}, number(o.review_open) + (o.review_open === 1 ? " proposal waits" : " proposals wait") + " for a decision. ", h("a", { href: "#/review" }, "Open the queue"))) : null,
+        card("Actions", jobButtons(o)), card("Timers", unitsTable(o.units)), card("Health", healthTable(o.health)))),
   ];
 }
 

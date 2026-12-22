@@ -628,6 +628,15 @@ loading the index, finding the nearest chunks...), how many chunks were
 searched, and for each hit its dense score and whether the identifier boost
 raised it. They belong to that search only and are never stored.
 
+**Review and contested facts.** The nightly cycle compares facts. When two
+facts disagree and it cannot tell which is right, it opens a proposal instead
+of guessing; until it is decided, both facts are marked "contested" in Facts,
+each with the other side. The Review section lists the proposals with both
+facts. Accept applies a resolution (the same as `kos review accept`): you see
+what it does first, and anything that withdraws or replaces a fact asks for
+confirmation. Reject means there is no conflict. If the dashboard says the
+database "needs its upgrade", run `kos init` once and reload.
+
 **Query history (optional, off by default).** With `[history] enabled = true`
 in `config.toml` (then restart the dashboard and `kos-mcp`), searches from the
 dashboard, `kos search` and the MCP `search` tool are kept in

@@ -3,7 +3,7 @@
 // visible section is refetched).
 "use strict";
 
-const SECTIONS = ["overview", "search", "sources", "documents", "facts", "duplicates", "logs", "jobs", "history"];
+const SECTIONS = ["overview", "search", "sources", "documents", "facts", "duplicates", "logs", "jobs", "history", "review"];
 const LOG_NAMES = ["journal-capture", "journal-sync", "hooks", "capture", "dashboard-jobs", "journal-mcp", "journal-dashboard"];
 const view = {
   section: "overview", factStatus: "candidate", factText: "", logName: "journal-capture", near: false,
@@ -65,6 +65,8 @@ async function refresh() {
       pre.scrollTop = pre.scrollHeight;
     } else if (section === "jobs") {
       show(await jobsSection(view));
+    } else if (section === "review") {
+      show(await reviewSection(view));
     } else if (section === "history") {
       show(await historySection(view));
     }
@@ -77,7 +79,8 @@ async function refresh() {
 const AFFECTS = {
   store: ["overview", "sources", "documents", "duplicates"],
   sources: ["overview", "sources"],
-  facts: ["overview", "facts"],
+  facts: ["overview", "facts", "review"],
+  proposals: ["overview", "facts", "review"],
   logs: ["logs", "jobs"],
   jobs: ["overview", "jobs", "sources"],
   units: ["overview", "sources", "jobs", "logs"],
@@ -88,6 +91,7 @@ const AFFECTS = {
 let pending = null;
 function onChange(parts) {
   if (parts.includes("embedding")) loadEmbedding();
+  if (parts.includes("proposals")) loadReviewBadge();
   const hit = parts.some((part) => (AFFECTS[part] || []).includes(view.section));
   // An open source form is never redrawn under the owner's hands.
   if (!hit || (view.section === "sources" && sourceForm)) return;
@@ -154,4 +158,5 @@ window.addEventListener("hashchange", () => { view.near = false; sourceForm = nu
 refresh();
 connect();
 loadEmbedding();
+loadReviewBadge();
 setInterval(loadEmbedding, 60000);

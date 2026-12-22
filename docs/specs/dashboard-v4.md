@@ -15,8 +15,8 @@ Close issue #36. v4 adds what v1-v3 left out (section 2):
   (section 6, #38);
 - the knowledge graph view (section 7, #37).
 
-Sections 4, 5 and 8 are built now. Sections 6 and 7 follow when their
-foundations land; until then they are outlined here only.
+Sections 4, 5, 6 and 8 are built. Section 7 follows when its foundation
+lands; until then it is outlined here only.
 
 ## 2. Issue #36 against v1-v3
 
@@ -43,7 +43,7 @@ foundations land; until then they are outlined here only.
 | Integrations: connected clients "where observable" | Not shown | **Section 5**: the running `kos mcp` processes |
 | Hooks, embedder, connectors | Hook errors, embedder and query embeddings, source checks | Kept |
 | Database locks, stale jobs, disk, backups | Lock holders as running jobs, lost jobs, disk, backups | Kept |
-| Review candidate facts with evidence | Confirm, retire, supersede, history | Review queue, **section 6** |
+| Review candidate facts with evidence | Confirm, retire, supersede, history | Review queue and contested facts, **section 6** |
 | Knowledge graph | None | **Section 7** |
 
 ## 3. Code
@@ -96,18 +96,43 @@ the Health card lists these processes from `/proc`:
 Only `/proc` is read; no process is signalled. On systems without `/proc` the
 row reads "none running".
 
-## 6. Review queue (#38): outline, built later
+## 6. Review queue (#38)
 
-The memory session builds the proposals table and `kos review`. The dashboard
-will:
+The nightly cycle opens a proposal for a conflict it cannot settle (ADR 11);
+`kos review` decides them. The Review section is a second front end to the same
+functions (`review.py`, `store/proposals.py`): no table and no rule of its own.
 
-- reuse those functions, without a table or rules of its own;
-- show a "Review" section with pending proposals, their evidence (the chunks
-  and facts they come from) and accept or reject buttons;
-- confirm destructive outcomes such as a merge that retires facts;
-- record the outcomes in the same history as the CLI.
+- **Queue:** proposals by status (open by default, with counts), each with
+  the reason, both facts (text, status, origin, recorded date, validity), the
+  evidence of the rules and any opinion of the local model.
+- **Accept:** choose a resolution (the suggested one is preselected; a
+  contradiction has none, so the owner must choose), see in words what it does
+  to the two facts, optionally give the date of the change. Decided by
+  `dashboard`.
+- **Confirmation:** `supersede`, `retire-older`, `retire-newer` and `duplicate`
+  withdraw or replace a fact. The dialog says so, and the server refuses them
+  unless the request carries `"confirmed": true`, so a request cannot skip the
+  dialog. `keep-both` and reject change no fact's status and need no flag.
+- **Reject:** no conflict; the pair is not proposed again. An optional reason.
+- **Audit:** the decision is in `proposals` (who, when, what) and in the
+  history of the facts; `dashboard-jobs.log` gets one line without the reason
+  text.
+- **Contested facts:** the Facts list marks a fact with an open conflict as
+  "contested" and shows the fact on the other side (text, origin, status,
+  recorded date, validity) and a link to the proposal. The overview shows how
+  many proposals wait; the side bar shows the number.
+- **Older database:** the dashboard opens the database read-only and cannot
+  upgrade it. For a file at an older schema every page answers, plainly, that the
+  database needs its upgrade and which command does it (`kos init`), instead of
+  failing on a missing column.
 
-Details are fixed when that work lands.
+| File | Responsibility |
+|---|---|
+| `dashboard/review_api.py` (new) | Queue view, one proposal, accept and reject through `review.py`, the confirmation rule, the audit line |
+| `dashboard/schema.py` (new) | The "needs its upgrade" check, run before every read |
+| `dashboard/routes.py` | `GET /api/review`, `GET /api/review/<id>`, `POST /api/review/<id>/accept` and `/reject` |
+| `dashboard/views.py`, `dashboard/server.py`, `dashboard/events.py` | Open count in the overview, a `proposals` live signal, the schema check |
+| `static/review.js` (new), `sections.js`, `app.js`, `index.html`, `app.css` | Review section, contested facts in Facts, side bar count |
 
 ## 7. Knowledge graph (#37): outline, built later
 
@@ -160,3 +185,8 @@ ADR 14 holds the decision and the details:
 5. History says "off". Set `[history] enabled = true`, restart the dashboard,
    run a few searches (one with no results): they appear, with "no results"
    marked. "Delete history" empties it after typing `delete`.
+6. Facts: remember two conflicting facts (for example `kos remember "The API
+   port is 8080"` and `kos remember "The API port is 9090" --candidate`). The
+   first shows "contested" with the other side, and Review shows "1".
+7. In Review, accept with "retire-newer": the dialog says fact 2 is withdrawn.
+   After Confirm the queue is empty and the facts are no longer contested.

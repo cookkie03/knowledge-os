@@ -11,7 +11,7 @@ from pathlib import Path
 
 from .. import query_history, restore
 from ..ingest import source_types
-from . import actions, browse, jobs, sources, views
+from . import actions, browse, jobs, review_api, sources, views
 
 FACT_HISTORY = re.compile(r"^/api/facts/(\d{1,12})/history$")
 FACT_ACTION = re.compile(r"^/api/facts/(\d{1,12})/([a-z]+)$")
@@ -20,6 +20,8 @@ JOB_CONTROL = re.compile(r"^/api/jobs/(\d{1,12})/(cancel|retry)$")
 SOURCE_PATH = re.compile(r"^/api/sources/([a-z0-9_-]{1,40})(?:/(remove|secret|test))?$")
 UPLOAD_PATH = re.compile(r"^/api/uploads/([a-z0-9_-]{1,40})$")
 BACKUP_PATH = re.compile(r"^/api/backups/([A-Za-z0-9._-]{1,130})$")
+REVIEW_PATH = re.compile(r"^/api/review/(\d{1,12})$")
+REVIEW_ACTION = re.compile(r"^/api/review/(\d{1,12})/(accept|reject)$")
 DOCUMENT_PATH = re.compile(r"^/api/documents/(\d{1,12})$")
 LOG_PATH = re.compile(r"^/api/logs/([a-z-]+)$")
 
@@ -52,6 +54,10 @@ def api_get(server, path, query, read):
     if LOG_PATH.match(path):
         name = LOG_PATH.match(path).group(1)
         return views.logs(config, name, int(param(query, "lines", "200")))
+    if path == "/api/review":
+        return read(lambda db: review_api.queue_view(db, param(query, "status"), param(query, "limit")))
+    if REVIEW_PATH.match(path):
+        return read(lambda db: review_api.show_view(db, int(REVIEW_PATH.match(path).group(1))))
     if path == "/api/history":
         return query_history.read(config, problems_only=param(query, "problems") == "1")
     if path == "/api/embedding":
@@ -104,6 +110,9 @@ def api_post(config, path, body):
         return jobs.cancel(config, int(control.group(1)))
     if control:
         return jobs.retry(config, int(control.group(1)))
+    review_decision = REVIEW_ACTION.match(path)
+    if review_decision:
+        return review_api.review_action(config, int(review_decision.group(1)), review_decision.group(2), body)
     if path == "/api/sources":
         return sources.create(config, body)
     if path == "/api/history/delete":
