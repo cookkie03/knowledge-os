@@ -1,0 +1,285 @@
+"""Runs one local model on the synthetic tasks and stores one row per case.
+
+    python -m bench.small_models.run --media                    # draw and record the inputs once
+    python -m bench.small_models.run --model qwen3.5:4b --tasks facts,conflicts,entities
+    python -m bench.small_models.run --whisper base --python /usr/bin/python3
+
+Rows go to bench/results/small_models/ (not committed); `report` turns them
+into aggregate numbers. A run that stops can be started again: cases already
+stored are skipped. The model is unloaded at the end, whatever happens.
+"""
+
+import argparse
+import json
+import os
+import subprocess
+import time
+
+from . import machine, media, ollama, scoring, tasks
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+RESULTS = os.path.join(os.path.dirname(HERE), "results", "small_models")
+MEDIA = os.path.join(RESULTS, "media")
+
+
+# Load one of the committed case files.
+def load_cases(name):
+    with open(os.path.join(HERE, "cases", name + ".json"), encoding="utf-8") as handle:
+        return json.load(handle)
+
+
+# --- One function per task. Each takes the model (a dict with its name and
+# whether it can reason) and a case, and returns the fields to store. ---
+
+# Generate facts from a passage.
+def run_facts(model, case):
+    text, complete = ollama.chat(model["name"], tasks.FACTS_PROMPT, tasks.numbered(case["lines"]),
+                                 tasks.FACTS_SCHEMA, thinking=model["thinking"])
+    answer = tasks.parse(text, tasks.FACTS_SCHEMA)
+    score = scoring.score_facts(answer["facts"] if answer else [], case["facts"])
+    return {"valid": complete and answer is not None, "raw": text, **score}
+
+
+# Select the lines that hold a fact, without generating anything.
+def run_gate(model, case):
+    answers = ollama.decide(model["name"], tasks.numbered(case["lines"]), tasks.line_questions(case["lines"]))
+    probabilities = {number: answers[f"line_{number}"]["noul"] for number in range(1, len(case["lines"]) + 1)}
+    wanted = {gold["line"] for gold in case["facts"]}
+    pairs = [(probability, number in wanted) for number, probability in probabilities.items()]
+    return {"valid": True, "pairs": pairs, **scoring.score_lines(probabilities, case["facts"])}
+
+
+# Classify a pair of facts by generating one constrained word.
+def run_conflicts(model, case):
+    text, complete = ollama.chat(model["name"], tasks.CONFLICT_PROMPT, tasks.pair_text(case), tasks.CONFLICT_SCHEMA,
+                                 num_predict=40, thinking=model["thinking"])
+    answer = tasks.parse(text, tasks.CONFLICT_SCHEMA)
+    return {"valid": complete and answer is not None, "raw": text, "label": case["label"],
+            "answer": answer["relation"] if answer else None}
+
+
+# Classify a pair with one multiple-choice question.
+def run_conflict_choice(model, case):
+    answer = ollama.decide(model["name"], tasks.pair_text(case), tasks.relation_question())["relation"]
+    return {"valid": True, "label": case["label"], "answer": answer["choice"],
+            "probability": max(answer["probabilities"].values())}
+
+
+# Classify a pair with simpler yes/no questions.
+def run_conflict_steps(model, case):
+    answers = ollama.decide(model["name"], tasks.pair_text(case), tasks.relation_steps())
+    return {"valid": True, "label": case["label"], "answer": tasks.relation_from_steps(answers),
+            "steps": {name: answer["noul"] for name, answer in answers.items()}}
+
+
+# Generate entities and relations from a sentence.
+def run_entities(model, case):
+    text, complete = ollama.chat(model["name"], tasks.ENTITIES_PROMPT, case["text"], tasks.ENTITIES_SCHEMA,
+                                 thinking=model["thinking"])
+    answer = tasks.parse(text, tasks.ENTITIES_SCHEMA) or {"entities": [], "relations": []}
+    return {"valid": complete and tasks.parse(text, tasks.ENTITIES_SCHEMA) is not None, "raw": text,
+            "entities": scoring.score_entities(answer["entities"], case["entities"]),
+            "relations": scoring.score_relations(answer["relations"], case["relations"])}
+
+
+# Read the text of a page.
+def run_pages(model, case):
+    prompt = "Text Recognition:" if model["name"].startswith("glm-ocr") else tasks.READ_PROMPT
+    text, complete = ollama.chat(model["name"], "", prompt, files=[case["file"]], thinking=model["thinking"])
+    expected = "\n".join(case["lines"])
+    return {"valid": complete, "raw": text, "style": case["style"],
+            "cer": scoring.character_error_rate(text, expected), "wer": scoring.word_error_rate(text, expected)}
+
+
+# Describe a scene in Italian; scored by the words it must mention.
+def run_scenes(model, case):
+    text, complete = ollama.chat(model["name"], "", tasks.DESCRIBE_PROMPT, files=[case["file"]],
+                                 thinking=model["thinking"])
+    found = sum(scoring.mentions(text, [group]) for group in case["must"])
+    return {"valid": complete, "raw": text, "hits": found, "expected": len(case["must"])}
+
+
+# Tell which kind of image a file is.
+def run_image_kind(model, case):
+    answer = ollama.decide(model["name"], "An image from a document.", tasks.image_question(), [case["file"]])["kind"]
+    return {"valid": True, "label": case["kind"], "answer": answer["choice"]}
+
+
+# Transcribe a recording with a generative model that accepts audio.
+def run_speech(model, case):
+    text, complete = ollama.chat(model["name"], "", tasks.LISTEN_PROMPT, files=[case["file"]],
+                                 thinking=model["thinking"])
+    return {"valid": complete, "raw": text, "style": case["style"],
+            "wer": scoring.word_error_rate(text, case["text"])}
+
+
+# --- Case lists of the tasks that work on files. ---
+
+# Every page in both styles.
+def page_cases():
+    cases = []
+    for page in load_cases("media")["pages"]:
+        for style in ("clean", "scan"):
+            cases.append({**page, "id": f"{page['id']}-{style}", "style": style,
+                          "file": os.path.join(MEDIA, f"{page['id']}-{style}.png")})
+    return cases
+
+
+# The four scenes.
+def scene_cases():
+    cases = []
+    for scene in load_cases("media")["scenes"]:
+        cases.append({**scene, "lang": "it", "file": os.path.join(MEDIA, scene["id"] + ".png")})
+    return cases
+
+
+# Scenes and pages together, for the image-kind question.
+def image_cases():
+    return scene_cases() + [{**case, "kind": "page"} for case in page_cases()]
+
+
+# Every recording, clean and noisy.
+def speech_cases():
+    cases = []
+    for item in load_cases("media")["speech"]:
+        for style in ("clean", "noisy"):
+            cases.append({**item, "id": f"{item['id']}-{style}", "style": style,
+                          "file": os.path.join(MEDIA, f"{item['id']}-{style}.wav")})
+    return cases
+
+
+TASKS = {
+    "facts": (run_facts, lambda: load_cases("facts")["cases"]),
+    "gate": (run_gate, lambda: load_cases("facts")["cases"]),
+    "conflicts": (run_conflicts, lambda: load_cases("conflicts")["cases"]),
+    "conflict_choice": (run_conflict_choice, lambda: load_cases("conflicts")["cases"]),
+    "conflict_steps": (run_conflict_steps, lambda: load_cases("conflicts")["cases"]),
+    "entities": (run_entities, lambda: load_cases("entities")["cases"]),
+    "pages": (run_pages, page_cases),
+    "scenes": (run_scenes, scene_cases),
+    "image_kind": (run_image_kind, image_cases),
+    "speech": (run_speech, speech_cases),
+}
+
+
+# --- Storage. ---
+
+# File that holds the rows of one model.
+def rows_path(model_name):
+    return os.path.join(RESULTS, model_name.replace(":", "_").replace("/", "_") + ".jsonl")
+
+
+# Read stored rows; a last line cut short by a crash is ignored.
+def read_rows(path):
+    rows = []
+    if os.path.exists(path):
+        with open(path, encoding="utf-8") as handle:
+            for line in handle:
+                try:
+                    rows.append(json.loads(line))
+                except json.JSONDecodeError:
+                    continue
+    return rows
+
+
+# Append one row and make sure it reaches the disk.
+def append_row(path, row):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "a", encoding="utf-8") as handle:
+        handle.write(json.dumps(row, ensure_ascii=False) + "\n")
+        handle.flush()
+        os.fsync(handle.fileno())
+
+
+# --- Running. ---
+
+# Run the missing cases of the chosen tasks on one Ollama model. The first case
+# of the run pays for loading, so the model is loaded before the clock starts.
+def run_model(name, task_names, patience):
+    path = rows_path(name)
+    done = {(row["task"], row["id"]) for row in read_rows(path) if "id" in row}
+    size = ollama.installed()[name]
+    model = {"name": name, "thinking": "thinking" in ollama.capabilities(name)}
+    with machine.benchmark_lock():
+        # The weights are read into memory; the rest is context and buffers.
+        free = machine.wait_for_room(int(size * 1.1), patience)
+        print(f"{name}: {size} MB on disk, {free} MB available", flush=True)
+        others = machine.runner_pids()
+        try:
+            for task_name in task_names:
+                run_task(model, task_name, path, done, others)
+        finally:
+            ollama.unload(name)
+
+
+# Run one task, recording load time, peak memory and one row per case.
+def run_task(model, task_name, path, done, others):
+    function, cases = TASKS[task_name]
+    todo = [case for case in cases() if (task_name, case["id"]) not in done]
+    if not todo:
+        return
+    with machine.MemoryWatch(lambda: machine.runner_pids() - others) as watch:
+        started = time.monotonic()
+        function(model, todo[0])
+        first = time.monotonic() - started
+        for case in todo:
+            if watch.low:
+                raise machine.NotEnoughMemory("available memory fell under the floor")
+            started = time.monotonic()
+            fields = function(model, case)
+            row = {"task": task_name, "id": case["id"], "lang": case["lang"],
+                   "seconds": round(time.monotonic() - started, 2), **fields}
+            append_row(path, row)
+            print(f"  {task_name} {case['id']} {row['seconds']}s", flush=True)
+    append_row(path, {"task": task_name, "peak_mb": watch.peak_mb, "first_call_seconds": round(first, 1)})
+
+
+# Transcribe the recordings with OpenAI Whisper, in another interpreter so that
+# the package stays outside the project. The child prints one JSON line per file.
+def run_whisper(size, python, patience):
+    path = rows_path("whisper-" + size)
+    cases = {case["file"]: case for case in speech_cases()}
+    with machine.benchmark_lock():
+        machine.wait_for_room(1500, patience)
+        child = subprocess.Popen([python, os.path.join(HERE, "whisper_worker.py"), size, *cases],
+                                 stdout=subprocess.PIPE, text=True)
+        with machine.MemoryWatch(lambda: {child.pid}) as watch:
+            for line in child.stdout:
+                reply = json.loads(line)
+                if "file" not in reply:
+                    append_row(path, {"task": "speech", "load_seconds": reply["load_seconds"]})
+                    continue
+                case = cases[reply["file"]]
+                append_row(path, {"task": "speech", "id": case["id"], "lang": case["lang"], "style": case["style"],
+                                  "seconds": reply["seconds"], "valid": True, "raw": reply["text"],
+                                  "wer": scoring.word_error_rate(reply["text"], case["text"])})
+        if child.wait() != 0:
+            raise RuntimeError(f"the Whisper process ended with code {child.returncode}")
+    append_row(path, {"task": "speech", "peak_mb": watch.peak_mb})
+
+
+# Command line entry point.
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--model", help="name of an installed Ollama model")
+    parser.add_argument("--tasks", default="", help="comma-separated: " + ", ".join(TASKS))
+    parser.add_argument("--media", action="store_true", help="draw the images and record the speech")
+    parser.add_argument("--tts", default="pocket-tts", help="text-to-speech command; empty to skip the recordings")
+    parser.add_argument("--whisper", help="size of an already downloaded Whisper model")
+    parser.add_argument("--python", default="python3", help="interpreter that has the whisper package")
+    parser.add_argument("--patience", type=int, default=3600, help="seconds to wait for free memory")
+    args = parser.parse_args()
+    if args.media:
+        media.build(load_cases("media"), MEDIA, args.tts or None)
+    if args.whisper:
+        run_whisper(args.whisper, args.python, args.patience)
+    if args.model:
+        names = [name for name in args.tasks.split(",") if name]
+        unknown = set(names) - set(TASKS)
+        if unknown or not names:
+            parser.error(f"choose tasks among {', '.join(TASKS)}")
+        run_model(args.model, names, args.patience)
+
+
+if __name__ == "__main__":
+    main()
