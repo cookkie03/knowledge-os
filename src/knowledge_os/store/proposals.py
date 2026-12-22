@@ -65,6 +65,23 @@ def get(db, proposal_id):
     return None if row is None else _proposal_dict(row)
 
 
+# True when a proposal with this key was ever opened.
+def exists(db, key):
+    return db.execute("SELECT 1 FROM proposals WHERE key = ?", (key,)).fetchone() is not None
+
+
+# Add the opinion of a model to an open proposal; call it inside a transaction.
+# The kind stays, so the facts stay contested. `resolution` replaces the
+# suggestion when given; the one of the rules is kept in the payload.
+def add_opinion(db, proposal_id, model, note, resolution=None):
+    proposal = get(db, proposal_id)
+    payload = dict(proposal["payload"], opinion=note, rule_resolution=proposal["resolution"])
+    db.execute(
+        "UPDATE proposals SET model = ?, payload = ?, resolution = ? WHERE id = ? AND status = 'open'",
+        (model, json.dumps(payload, ensure_ascii=False), resolution or proposal["resolution"], proposal_id),
+    )
+
+
 # Proposals of one status (None for all), oldest first. `fact_id` keeps only
 # those about that fact.
 def select(db, status=OPEN, fact_id=None, limit=-1):

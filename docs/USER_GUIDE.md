@@ -483,9 +483,36 @@ proposed again.
 
 `kos dream` runs every night. It promotes candidates that have enough evidence,
 compares the facts that changed since the previous night, and settles updates
-whose date has come. It uses no language model and never merges or deletes a
+whose date has come. By default it uses no language model, and it never merges or deletes a
 fact. If it is interrupted, the next run continues where it stopped. Each run
 leaves a report in `~/.local/share/knowledge-os/dreams/`.
+
+### Optional: a local model for conflicts
+
+The rules above miss facts that contradict each other in different words. A small
+local model can read similar facts at night and add what it finds to
+`kos review`, with its opinion next to the suggestion. It never changes a fact,
+and the facts it doubts stay contested until you decide. It is off by default:
+
+```toml
+[llm]
+enabled = true
+conflicts = true
+model = "name-of-an-installed-ollama-model"
+# url = "http://127.0.0.1:11434"
+# think = false              # reasoning mode, much slower
+# timeout = 300              # seconds for one answer
+# budget_minutes = 60        # per night; the rest waits for the next one
+# conflict_similarity = 0.75 # how similar two facts must be to be read
+# options = { num_ctx = 2048 }
+```
+
+Only facts recorded after you turn it on are read. If the model is missing, slow
+or answers nonsense, the result of the rules stands. The outcome is in the
+`model` part of the dream report.
+
+The model runs only behind a check of the machine's free memory. This version
+does not include that check yet, so the report says `skipped`.
 
 ## 8. Duplicates
 

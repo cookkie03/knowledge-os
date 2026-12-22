@@ -43,6 +43,22 @@ DEFAULTS = {
         "near_duplicate": 0.92,
         "promote_evidence": 2,
     },
+    # Optional local model for nightly jobs (ADR 12). Everything is off by
+    # default; a task needs both `enabled` and its own switch.
+    "llm": {
+        "enabled": False,
+        "conflicts": False,
+        "facts": False,
+        "graph": False,
+        "url": "http://127.0.0.1:11434",
+        "model": "",
+        "think": False,
+        "options": {},
+        "keep_alive": "5m",
+        "timeout": 300,
+        "budget_minutes": 60,
+        "conflict_similarity": 0.75,
+    },
     "hooks": {
         "prompt_context": True,
         "timeout": 8,
@@ -164,6 +180,30 @@ def _validate_dashboard(section):
         raise ConfigError(f"dashboard.max_upload_mb {upload!r} must be a whole number of megabytes, 1 or more")
 
 
+# Validate the [llm] table (ADR 12). A mistake here would only show at night,
+# in a report nobody reads, so it is refused when the file is loaded.
+def _validate_llm(section):
+    if not isinstance(section, dict):
+        raise ConfigError("[llm] must be a table")
+    for key in ("enabled", "conflicts", "facts", "graph", "think"):
+        if not isinstance(section.get(key), bool):
+            raise ConfigError(f"llm.{key} must be true or false")
+    for key in ("url", "model", "keep_alive"):
+        if not isinstance(section.get(key), str):
+            raise ConfigError(f"llm.{key} must be a string")
+    if not isinstance(section.get("options"), dict):
+        raise ConfigError("llm.options must be a table")
+    for key in ("timeout", "budget_minutes"):
+        value = section.get(key)
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
+            raise ConfigError(f"llm.{key} {value!r} must be a number above 0")
+    similarity = section.get("conflict_similarity")
+    if isinstance(similarity, bool) or not isinstance(similarity, (int, float)) or not 0 <= similarity <= 1:
+        raise ConfigError(f"llm.conflict_similarity {similarity!r} must be between 0 and 1")
+    if section["enabled"] and not section["model"].strip():
+        raise ConfigError("llm.enabled needs llm.model, the name of an installed Ollama model")
+
+
 # Validate mcp.allowed_hosts: plain host names only. A scheme, path, port or
 # wildcard would silently never match the Host header the server compares it to.
 def _validate_allowed_hosts(hosts):
@@ -192,6 +232,7 @@ def load_config(path=None):
     config = _merge(DEFAULTS, user)
     _validate_sources(config["sources"])
     _validate_dashboard(config["dashboard"])
+    _validate_llm(config["llm"])
     _validate_allowed_hosts(config["mcp"]["allowed_hosts"])
     data_dir = os.environ.get("KOS_DATA_DIR") or config["data_dir"]
     config["data_dir"] = str(expand_path(data_dir))

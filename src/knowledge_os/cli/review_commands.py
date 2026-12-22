@@ -23,6 +23,8 @@ def _print_proposal(proposal):
     print(f"proposal {proposal['id']} [{proposal['status']}] {proposal['kind']}: {proposal['reason']}")
     _print_fact("older", proposal["older"])
     _print_fact("newer", proposal["newer"])
+    if proposal["payload"].get("opinion"):
+        print(f"  opinion of {proposal['model']}: {proposal['payload']['opinion']}")
     if proposal["status"] == "open":
         print(f"  suggested: {proposal['resolution'] or 'none, choose with --resolution'}")
     elif proposal["decision"] or proposal["decided_by"]:

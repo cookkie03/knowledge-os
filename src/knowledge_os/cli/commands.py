@@ -219,7 +219,7 @@ def cmd_dream(args, runtime):
                             progress=_progress(args))
     print_json(report)
     _summary(args, f"{len(report['promoted'])} promoted, {len(report['superseded'])} superseded, "
-                   f"{len(report['review'])} to review")
+                   f"{len(report['review'])} to review, model {report['model']['status']}")
     return 0
 
 

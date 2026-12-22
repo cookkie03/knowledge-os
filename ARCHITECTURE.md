@@ -19,6 +19,8 @@ Terms are defined in [docs/GLOSSARY.md](docs/GLOSSARY.md); decisions are in
 | `resolution.py` | Finds the conflicts of one fact, opens proposals, applies the automatic rule |
 | `dreaming.py` | The nightly cycle: promotion, comparison of changed facts, checkpoint, report |
 | `review.py` | Decisions on proposals (`kos review`) |
+| `llm.py`, `nightshift.py` | The optional local model (ADR 12): provider and answer checking; the limits of a night (time budget, resource check) |
+| `classifier.py` | Conflict classification with that model, called by `dreaming.py` when `[llm] conflicts` is on |
 | `maintenance.py` | Duplicate reports, backups, re-indexing |
 | `restore.py`, `purge.py` | `kos restore` (ADR 8); deleting a removed source's documents (`python -m knowledge_os.purge`, ADR 9) |
 | `jobrun.py` | Runs a long command as a recorded job: progress, SIGTERM as cancel (ADR 7) |
@@ -80,6 +82,15 @@ enough evidence; compare every fact with events after the checkpoint
 result; look again at open conflicts. A report goes to `<data_dir>/dreams/`.
 `kos review` then accepts or rejects what is open.
 
+When `[llm]` turns it on, the cycle ends with the model step
+(`classifier.run`): a second opinion on new proposals, then similar pairs the
+rules found nothing about. Every question goes through a `Shift`, which stops at
+the time budget or when `may_continue` reports too few resources. The position
+(`meta.dream_classifier`) is saved with each answer. The model can add a proposal
+or an opinion; it cannot change a fact, and its failure does not fail the cycle.
+Without a resource check the step does not run: `kos dream` passes none yet, so
+it reports `skipped`.
+
 ## Invariants
 
 - Every chunk has a vector of the recorded embedding identity; a document and
@@ -87,7 +98,7 @@ result; look again at open conflicts. A report goes to `<data_dir>/dreams/`.
 - No source of a piece of content is ever lost: identical text is one chunk
   linked to every document that contains it.
 - An active fact changes without a person only through the automatic
-  supersession rule; every other suggestion is a proposal, one per pair of facts.
+  supersession rule, which never applies to what a model found; every other suggestion is a proposal, one per pair of facts.
 - Secrets are scrubbed before chunking, so they never reach the database, the
   embedder or an agent.
 - Database writes use `BEGIN IMMEDIATE`; other files are written to a temporary

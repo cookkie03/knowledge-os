@@ -21,8 +21,16 @@ def _comparable(db, row):
     return fact
 
 
+# Two facts as conflicts.py expects them, in the order they were recorded.
+def load_pair(db, first_id, second_id):
+    pair = []
+    for fact_id in sorted([first_id, second_id]):
+        pair.append(_comparable(db, facts.get(db, fact_id)))
+    return pair
+
+
 # Who said what and when, for the two facts of a proposal.
-def _evidence(*pair):
+def evidence(*pair):
     entries = []
     for fact in pair:
         entries.append({"fact_id": fact["id"], "origin": fact["origin"], "recorded_at": fact["created_at"],
@@ -53,7 +61,7 @@ def detect(db, fact_id, threshold, dimensions):
         proposal_id = proposals.add(
             db, proposals.pair_key(older["id"], newer["id"]), finding["kind"], RULES, fact_id=older["id"],
             other_id=newer["id"], resolution=finding["resolution"], reason=finding["reason"],
-            score=round(score, 4), evidence=_evidence(older, newer),
+            score=round(score, 4), evidence=evidence(older, newer),
         )
         if proposal_id is None:
             continue
@@ -85,9 +93,9 @@ def reconsider(db, proposal_id):
     proposal = proposals.get(db, proposal_id)
     if proposal["status"] != proposals.OPEN or proposal["kind"] not in proposals.CONTESTING_KINDS:
         return None
-    pair = []
-    for fact_id in sorted([proposal["fact_id"], proposal["other_id"]]):
-        pair.append(_comparable(db, facts.get(db, fact_id)))
+    if proposal["process"] != RULES:
+        return None  # only the rules may lead to an automatic change, never a pair a model found
+    pair = load_pair(db, proposal["fact_id"], proposal["other_id"])
     # The pair was already judged worth comparing when the proposal was opened.
     finding = conflicts.compare(pair[0], pair[1], True, now_iso()[:10])
     if finding is None or not finding["automatic"]:
