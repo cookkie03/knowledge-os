@@ -3,7 +3,7 @@
 // visible section is refetched).
 "use strict";
 
-const SECTIONS = ["overview", "search", "sources", "documents", "facts", "duplicates", "logs", "jobs"];
+const SECTIONS = ["overview", "search", "sources", "documents", "facts", "duplicates", "logs", "jobs", "history"];
 const LOG_NAMES = ["journal-capture", "journal-sync", "hooks", "capture", "dashboard-jobs", "journal-mcp", "journal-dashboard"];
 const view = {
   section: "overview", factStatus: "candidate", factText: "", logName: "journal-capture", near: false,
@@ -65,6 +65,8 @@ async function refresh() {
       pre.scrollTop = pre.scrollHeight;
     } else if (section === "jobs") {
       show(await jobsSection(view));
+    } else if (section === "history") {
+      show(await historySection(view));
     }
   } catch (error) {
     show(h("div", { class: "card" }, h("h2", {}, "Cannot load this section"), h("p", { class: "err" }, error.message)));
@@ -81,6 +83,7 @@ const AFFECTS = {
   units: ["overview", "sources", "jobs", "logs"],
   embedding: ["overview", "search"],
 };
+// The history has no live signal: it is read when its section is opened.
 
 let pending = null;
 function onChange(parts) {

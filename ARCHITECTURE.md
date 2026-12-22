@@ -15,6 +15,7 @@ Terms are defined in [docs/GLOSSARY.md](docs/GLOSSARY.md); decisions are in
 | `ingest/links.py` | Outgoing explicit links of a loaded document: wikilinks, relative Markdown links, Notion relations and page links (issue #39) |
 | `ingest/sources/` | One adapter per source type (`scan`, `load`, optional `prepare`); `conversations.py` holds rendering, JSON Lines reading and session scanning shared by the conversation sources; the Notion adapter is `notion.py` (scan, load) over `notion_workspace.py` (discovery, chosen areas), `notion_api.py` (requests) and `notion_text.py` (rendering) |
 | `search.py` | Dense retrieval over the vector snapshot, identifier boost, same-document context |
+| `query_history.py` | Optional, expiring query history in its own 0600 file (ADR 14); off by default |
 | `memory.py` | Facts: lifecycle, history and recall |
 | `validity.py`, `conflicts.py` | Pure rules: dates of validity, and whether two facts conflict and how (ADR 11, 15) |
 | `resolution.py` | Finds the conflicts of one fact, opens proposals, applies the automatic rule |
@@ -37,7 +38,7 @@ Terms are defined in [docs/GLOSSARY.md](docs/GLOSSARY.md); decisions are in
 Imports point from the outside in, never back:
 
 ```text
-cli, purge  ->  agents, dashboard  ->  search, dreaming, review, memory, maintenance, restore, jobrun, ingest  ->  store  ->  text, config, validity
+cli, purge  ->  agents, dashboard  ->  query_history -> search, dreaming, review, memory, maintenance, restore, jobrun, ingest  ->  store  ->  text, config, validity
                                          \-> embedding, scrub, background
 ```
 

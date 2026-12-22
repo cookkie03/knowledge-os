@@ -132,6 +132,9 @@ restore replaces the live database.
 **Search diagnostics**: the stage times, search size and per-hit scores of one
 dashboard search, returned with its hits and never stored. Not a query log.
 
+**Query history**: the optional, expiring file of past searches (ADR 14), off
+by default; the prompt hook is never recorded in it.
+
 **Accepted host**: a host name the dashboard answers to: `localhost`,
 `127.0.0.1` or one listed in `[dashboard] allowed_hosts`. Requests for any other
 `Host` are refused, against DNS rebinding.

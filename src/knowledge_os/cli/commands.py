@@ -3,11 +3,10 @@
 import sys
 from pathlib import Path
 
-from .. import dreaming, maintenance, memory, restore
+from .. import dreaming, maintenance, memory, query_history, restore
 from ..agents import hooks, integrations
 from ..ingest import pipeline
 from ..ingest.sources import SESSION_TYPES
-from ..search import search
 from ..store import documents, jobs, runs
 from ..text import preview
 from .output import log, print_json
@@ -119,9 +118,9 @@ def _print_hits(hits):
 
 # Search the knowledge base.
 def cmd_search(args, runtime):
-    hits = search(runtime["db"], runtime["embedder"], runtime["config"], args.query, k=args.k,
-                  sources=args.source, kinds=args.kind, since=args.since,
-                  mode="keyword" if args.keyword else "semantic", context=args.context)
+    hits = query_history.search_and_record("cli", runtime["db"], runtime["embedder"], runtime["config"], args.query,
+                                           k=args.k, sources=args.source, kinds=args.kind, since=args.since,
+                                           mode="keyword" if args.keyword else "semantic", context=args.context)
     facts = [] if args.keyword else memory.recall(runtime["db"], runtime["embedder"], args.query, k=3,
                                                    min_score=runtime["config"]["hooks"]["min_score"])
     if args.json:
