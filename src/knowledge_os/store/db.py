@@ -25,10 +25,11 @@ import urllib.parse
 from pathlib import Path
 
 # Version 2 added the jobs table (ADR 7) and the sources table (ADR 9);
-# version 3 the proposals table and the dates of validity of facts (ADR 11).
-# Every change so far only adds tables or nullable columns, so an older file is
-# upgraded in place by the schema script and _ADDED_COLUMNS.
-SCHEMA_VERSION = 3
+# version 3 the proposals table and the dates of validity of facts (ADR 11);
+# version 4 the document_links table (issue #39). Every change so far only adds
+# tables or nullable columns, so an older file is upgraded in place by the
+# schema script and _ADDED_COLUMNS.
+SCHEMA_VERSION = 4
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (
@@ -63,6 +64,16 @@ CREATE TABLE IF NOT EXISTS document_chunks (
     PRIMARY KEY (document_id, position)
 );
 CREATE INDEX IF NOT EXISTS document_chunks_chunk ON document_chunks (chunk_id);
+-- Outgoing explicit links of a document (store/links.py). The target is kept
+-- as the link names it, so dangling links resolve once their target exists.
+CREATE TABLE IF NOT EXISTS document_links (
+    document_id INTEGER NOT NULL REFERENCES documents (id) ON DELETE CASCADE,
+    position INTEGER NOT NULL,
+    kind TEXT NOT NULL,
+    target TEXT NOT NULL,
+    PRIMARY KEY (document_id, position)
+);
+CREATE INDEX IF NOT EXISTS document_links_target ON document_links (kind, target);
 CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fts USING fts5 (
     text, content='chunks', content_rowid='id', tokenize='unicode61 remove_diacritics 2'
 );

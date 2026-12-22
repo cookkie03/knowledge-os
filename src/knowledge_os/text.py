@@ -49,3 +49,31 @@ def preview(text, limit):
     if space > limit // 2:
         cut = cut[:space]
     return cut + "…"
+
+
+NOTION_ID = re.compile(r"([0-9a-f]{8})-?([0-9a-f]{4})-?([0-9a-f]{4})-?([0-9a-f]{4})-?([0-9a-f]{12})")
+
+
+# The Notion page id in a URL or id string, as 32 lowercase hex digits, or
+# None. In a URL only the path counts: a "#..." fragment names a block
+# inside the page, and the page id is the last id before it.
+def notion_id(value):
+    value = str(value or "").lower()
+    value = value.split("#", 1)[0].split("?", 1)[0]
+    matches = NOTION_ID.findall(value)
+    if not matches:
+        return None
+    return "".join(matches[-1])
+
+
+# The lookup key of a wikilink or of a file path: forward slashes, no
+# leading slash, no ".md" extension, lowercase. None for an empty name or one
+# with a ".." part.
+def wikilink_key(name):
+    name = name.strip().replace("\\", "/").strip("/")
+    if name.lower().endswith(".md"):
+        name = name[:-3]
+    parts = [part for part in name.split("/") if part not in ("", ".")]
+    if not parts or ".." in parts:
+        return None
+    return "/".join(parts).lower()
