@@ -4,10 +4,12 @@ Every function takes a read-only connection (store.db.open_store_readonly)
 and returns plain dicts. Search goes through search.search, the same function
 as the CLI and MCP, so the dashboard holds no ranking logic of its own. Text
 is returned here (docs/specs/dashboard-v2.md, decision 1); it was scrubbed at
-ingest. Queries are never stored or logged.
+ingest. Queries are never stored or logged, and neither are the search
+diagnostics of v4: they describe only the request that asked for them.
 """
 
 import threading
+import time
 
 from .. import memory
 from ..embedding import EmbeddingError
@@ -74,29 +76,67 @@ def _matching_facts(db, query):
 # so keyword searches never build one. A failing embedder turns a semantic
 # search into a keyword search with a notice instead of an error, and sets
 # `fallback` so the page can show plainly that embeddings were not used.
+# The answer carries `diagnostics` for this search only (spec v4 section 4).
 def search_view(config, db, get_embedder, query, mode=None, k=None, sources=None, kinds=None, since=None):
     query, mode, k = _search_arguments(query, mode, k, config["search"]["default_k"])
     filters = {"sources": sources or None, "kinds": kinds or None, "since": since or None}
     if not _search_slots.acquire(blocking=False):
         raise BusyError("two searches are already running; try again in a moment")
     try:
+        started = time.perf_counter()
         notice = ""
         fallback = False
         hits = None
+        trace = {}
+        failed_stages = []
         if mode == "semantic":
             try:
-                hits = search(db, get_embedder(), config, query, k=k, mode="semantic", context=1, **filters)
+                hits = search(db, get_embedder(), config, query, k=k, mode="semantic", context=1,
+                              trace=trace, **filters)
             except EmbeddingError as error:
                 mode = "keyword"
                 fallback = True
                 notice = (f"Embeddings unavailable ({scrub(str(error))}): these are keyword matches, "
                           "not semantic results.")
+                failed_stages = [{"name": "embed query (failed)",
+                                  "ms": round((time.perf_counter() - started) * 1000, 2)}]
+                trace = {}
         if hits is None:
-            hits = search(db, None, config, query, k=k, mode="keyword", context=1, **filters)
+            hits = search(db, None, config, query, k=k, mode="keyword", context=1, trace=trace, **filters)
+        diagnostics = _diagnostics(trace, hits, mode, fallback, failed_stages, started)
         return {"query": query, "mode": mode, "fallback": fallback, "notice": notice, "hits": hits,
-                "facts": _matching_facts(db, query)}
+                "facts": _matching_facts(db, query), "diagnostics": diagnostics}
     finally:
         _search_slots.release()
+
+
+# Shape the trace of search.search for the page: stages with their times,
+# the size of the search, and one row per hit with its rank, dense score,
+# whether the identifier boost raised it and how many documents hold it.
+def _diagnostics(trace, hits, mode, fallback, failed_stages, started):
+    dense_scores = trace.get("dense_scores") or {}
+    boosted = set(trace.get("boosted") or [])
+    rows = []
+    for rank, hit in enumerate(hits, start=1):
+        dense = dense_scores.get(hit["chunk_id"])
+        rows.append({
+            "rank": rank,
+            "chunk_id": hit["chunk_id"],
+            "score": hit["score"],
+            "dense_score": round(dense, 4) if dense is not None else None,
+            "boosted": hit["chunk_id"] in boosted,
+            "documents": len(hit["sources"]),
+        })
+    return {
+        "mode": mode,
+        "fallback": fallback,
+        "stages": failed_stages + list(trace.get("stages") or []),
+        "total_ms": round((time.perf_counter() - started) * 1000, 2),
+        "candidates": trace.get("candidates", 0),
+        "searched_chunks": trace.get("searched_chunks"),
+        "identifiers": list(trace.get("identifiers") or []),
+        "hits": rows,
+    }
 
 
 # Turn a query parameter into a bounded whole number, or raise ValueError.

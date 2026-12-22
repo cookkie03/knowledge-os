@@ -12,6 +12,7 @@ score is low. ``mode="keyword"`` exposes pure BM25 for exact lookups.
 
 import datetime
 import re
+import time
 
 import numpy as np
 
@@ -114,45 +115,83 @@ def _build_hits(db, ranked, k, max_per_document, context):
     return hits
 
 
+# Diagnostics of one search, filled only when the caller passes a `trace`
+# dict: the time of each stage, how many chunks were searched, the
+# identifiers found and, per chunk, its dense score and whether the
+# identifier boost raised it. Nothing here is stored or logged; the dashboard
+# shows it next to the hits of the same request (docs/specs/dashboard-v4.md).
+class _Trace:
+    def __init__(self, target):
+        self.target = target
+        self.last = time.perf_counter()
+        if target is not None:
+            target.update({"stages": [], "candidates": 0, "searched_chunks": None, "identifiers": [],
+                           "dense_scores": {}, "boosted": []})
+
+    # Close the stage that started at the previous mark.
+    def stage(self, name):
+        now = time.perf_counter()
+        if self.target is not None:
+            self.target["stages"].append({"name": name, "ms": round((now - self.last) * 1000, 2)})
+        self.last = now
+
+    # Record one diagnostic value.
+    def set(self, key, value):
+        if self.target is not None:
+            self.target[key] = value
+
+
 # Search the store.
 #
 # Arguments: `query` text; `k` hits wanted; optional filters `sources`,
 # `kinds` (lists) and `since` (ISO date); `mode` "semantic" (default) or
 # "keyword"; `context` = number of neighbouring chunks of the same document
-# to attach to each hit.
+# to attach to each hit; `trace`, an optional dict filled with diagnostics
+# (see _Trace) without changing the hits.
 # Returns a list of hits ordered by score, each with chunk text, score and the
 # full provenance list (every document that contains the chunk).
 def search(db, embedder, config, query, k=None, sources=None, kinds=None, since=None,
-           mode="semantic", context=0):
+           mode="semantic", context=0, trace=None):
     settings = config["search"]
     k = int(k or settings["default_k"])
     query = (query or "").strip()
     if not query or k <= 0:
         return []
     check_since(since)
+    tracer = _Trace(trace)
     allowed = documents.filtered_chunk_ids(db, sources=sources, kinds=kinds, since=since)
+    tracer.stage("filter")
+    if trace is not None:
+        trace["searched_chunks"] = len(allowed) if allowed is not None else documents.chunk_count(db)
     if allowed is not None and not allowed:
         return []
     candidates = k * 4 + 10
+    tracer.set("candidates", candidates)
     if mode == "keyword":
         ranked = []
         for row in documents.keyword_search(db, query, candidates, allowed):
             # BM25 ranks are negative (lower is better); expose a positive score.
             ranked.append((row["chunk_id"], -row["rank"]))
-        return _build_hits(db, ranked, k, settings["max_per_document"], context)
+        tracer.stage("keyword match")
+        hits = _build_hits(db, ranked, k, settings["max_per_document"], context)
+        tracer.stage("build hits")
+        return hits
     if mode != "semantic":
         raise ValueError("mode must be 'semantic' or 'keyword'")
 
     query_vector = embedder.embed_query(query)
+    tracer.stage("embed query")
     index = vectors.load(db, config["data_dir"], embedder.dimensions)
+    tracer.stage("load index")
     scores = {}
     for chunk_id, score in vectors.nearest(index, query_vector, candidates, allowed):
         scores[chunk_id] = score
+    tracer.stage("nearest")
 
     boost = float(settings["identifier_boost"])
     identifiers = extract_identifiers(query)
+    boosted = set()
     if identifiers and boost > 0:
-        boosted = set()
         for identifier in identifiers:
             for chunk_id in documents.phrase_matches(db, identifier):
                 if allowed is None or chunk_id in allowed:
@@ -164,12 +203,19 @@ def search(db, embedder, config, query, k=None, sources=None, kinds=None, since=
         if missing:
             for chunk_id, score in _score_chunks(index, query_vector, missing):
                 scores[chunk_id] = score
-        for chunk_id in boosted:
-            if chunk_id in scores:
-                scores[chunk_id] += boost
+    if trace is not None:
+        trace["identifiers"] = identifiers
+        trace["dense_scores"] = dict(scores)
+    for chunk_id in boosted:
+        if chunk_id in scores:
+            scores[chunk_id] += boost
+    tracer.set("boosted", sorted(chunk_id for chunk_id in boosted if chunk_id in scores))
+    tracer.stage("identifier boost")
 
     ranked = sorted(scores.items(), key=_by_score_desc)
-    return _build_hits(db, ranked, k, settings["max_per_document"], context)
+    hits = _build_hits(db, ranked, k, settings["max_per_document"], context)
+    tracer.stage("build hits")
+    return hits
 
 
 # Sort key for (chunk_id, score) pairs: highest score first, then lowest id

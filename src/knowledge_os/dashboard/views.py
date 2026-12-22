@@ -198,6 +198,7 @@ def health(config, db):
         "embedder": dict(_embedder_info(config), queries=embedding_queries(config)),
         "backup": _backup_info(config),
         "hooks": _hook_errors(config),
+        "mcp_processes": system.mcp_processes(),
     }
 
 

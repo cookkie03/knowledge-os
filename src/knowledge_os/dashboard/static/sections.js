@@ -132,6 +132,18 @@ function queriesRow(q, row) {
   return row("Query embeddings", q.stale ? "" : "ok", "working, last ", ago(q.last_ok_at), q.last_ok_seconds != null ? " in " + q.last_ok_seconds + " s" : "");
 }
 
+// The running `kos mcp` servers: one per open agent session plus the HTTP
+// one. Those started before the latest code change still run the old code.
+function mcpRow(processes, row) {
+  if (!processes) return null;
+  if (!processes.length) return row("MCP servers", "", h("span", { class: "muted" }, "none running"));
+  const stdio = processes.filter((p) => p.transport === "stdio").length;
+  const stale = processes.filter((p) => p.older_than_code).length;
+  const parts = [processes.length + " running (" + stdio + " agent sessions" + (processes.length > stdio ? ", " + (processes.length - stdio) + " shared" : "") + ")"];
+  if (stale) parts.push(h("div", { class: "warn-text" }, stale + " started before the latest code change: restart those sessions (or kos-mcp) to load it"));
+  return row("MCP servers", stale ? "warn" : "ok", ...parts);
+}
+
 function healthTable(health) {
   const e = health.embedder;
   const fresh = health.published_generation === health.generation;
@@ -144,7 +156,8 @@ function healthTable(health) {
     row("Disk", health.disk_free_bytes / health.disk_total_bytes < 0.05 ? "warn" : "ok", bytes(health.disk_free_bytes) + " free"),
     row("Backup", health.backup.last ? "ok" : "warn", health.backup.last ? ago(health.backup.last) : "none", " · " + health.backup.count + " kept (keep " + health.backup.keep + ")"),
     row("Hook errors", health.hooks.errors_24h ? "warn" : "ok", health.hooks.errors_24h + " in the last 24 h",
-      health.hooks.last_error ? h("span", { class: "muted" }, " \u00B7 last ", ago(health.hooks.last_error)) : null));
+      health.hooks.last_error ? h("span", { class: "muted" }, " \u00B7 last ", ago(health.hooks.last_error)) : null),
+    mcpRow(health.mcp_processes, row));
 }
 
 // The latest documents written to the store: titles and sources only.

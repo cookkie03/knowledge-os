@@ -426,6 +426,15 @@ shown as *lost*.
 filters by source and kind; each hit shows its text and links to its
 document. If the embedder does not answer, the search falls back to keywords
 and says so with a warning banner and a "fallback: no embeddings" label.
+Under the hits, "Diagnostics" shows where the time went (embedding the query,
+loading the index, finding the nearest chunks...), how many chunks were
+searched, and for each hit its dense score and whether the identifier boost
+raised it. They belong to that search only and are never stored.
+
+**MCP servers.** The Health card counts the running `kos mcp` processes: one
+per open Claude Code or Codex session, plus the shared `kos-mcp` server. After
+an upgrade it says how many still run the old code; restart those sessions
+to load the new one.
 
 **Embedding indicator.** The side bar always shows whether query embeddings
 work. It reflects the real outcome of the latest query embedding made by the

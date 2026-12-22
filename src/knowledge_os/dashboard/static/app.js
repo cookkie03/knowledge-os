@@ -7,7 +7,7 @@ const SECTIONS = ["overview", "search", "sources", "documents", "facts", "duplic
 const LOG_NAMES = ["journal-capture", "journal-sync", "hooks", "capture", "dashboard-jobs", "journal-mcp", "journal-dashboard"];
 const view = {
   section: "overview", factStatus: "candidate", factText: "", logName: "journal-capture", near: false,
-  search: { q: "", mode: "semantic", source: "", kind: "", result: null, error: "", loading: false },
+  search: { q: "", mode: "semantic", source: "", kind: "", result: null, error: "", loading: false, diagnostics: false },
   docs: { source: "", kind: "", title: "", since: "", sort: "updated", offset: 0 },
   embedding: null,
 };
