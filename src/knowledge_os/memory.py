@@ -8,12 +8,14 @@ change over time. Lifecycle (issues #3 and #8):
 - ``candidate``: stated by an agent without confirmation. Visible in recall
   but flagged. Promoted to ``active`` when it is confirmed, when the user
   states it, or when independent restatements (on different days) bring its
-  ``evidence`` to ``memory.promote_evidence``. A candidate that resembles an
-  active fact is reported for review, never merged automatically, because a
-  near-identical sentence may be its negation;
+  ``evidence`` to ``memory.promote_evidence``;
 - ``active``: trusted;
 - ``superseded``: replaced by a newer fact (``superseded_by`` points to it);
 - ``retired``: withdrawn without replacement.
+
+A fact may also say from when to when it holds in the world (validity.py).
+A new fact that conflicts with a live one opens a proposal at once, and both
+are *contested* until somebody decides (ADR 11, resolution.py, review.py).
 
 Nothing is ever deleted: every transition is appended to ``fact_events``, so
 the history of what was believed and when stays inspectable.
@@ -21,50 +23,16 @@ the history of what was believed and when stays inspectable.
 
 import numpy as np
 
+from . import resolution, validity
 from .scrub import scrub
+from .store import facts
 from .store.db import run_in_transaction
+from .store.facts import LIVE_STATUSES, FactError, known_at, scope_applies
 from .text import content_hash, now_iso
 
-LIVE_STATUSES = ("active", "candidate")
-
-
-class FactError(ValueError):
-    """Raised for invalid memory operations (unknown fact, bad transition)."""
-
-
-# Convert a facts row into a plain dict.
-def _fact_dict(row, score=None):
-    fact = {
-        "id": row["id"],
-        "text": row["text"],
-        "category": row["category"],
-        "scope": row["scope"],
-        "status": row["status"],
-        "origin": row["origin"],
-        "evidence": row["evidence"],
-        "superseded_by": row["superseded_by"],
-        "created_at": row["created_at"],
-        "updated_at": row["updated_at"],
-    }
-    if score is not None:
-        fact["score"] = round(float(score), 4)
-    return fact
-
-
-# Record a fact event row.
-def _event(db, fact_id, event, detail=""):
-    db.execute(
-        "INSERT INTO fact_events (fact_id, event, detail, at) VALUES (?, ?, ?, ?)",
-        (fact_id, event, detail, now_iso()),
-    )
-
-
-# Fetch a fact row by id.
-def _get(db, fact_id):
-    row = db.execute("SELECT * FROM facts WHERE id = ?", (fact_id,)).fetchone()
-    if row is None:
-        raise FactError(f"fact {fact_id} does not exist")
-    return row
+# known_at and scope_applies are part of this module's interface too.
+__all__ = ["FactError", "confirm", "conflict_note", "fact_hash", "history", "known_at", "list_facts", "recall",
+           "remember", "retire", "scope_applies", "supersede"]
 
 
 # Identity of a fact: like chunk hashes, but case-insensitive, because
@@ -83,46 +51,12 @@ def _clean(text):
     return text
 
 
-# True when a fact with `scope` applies to work in `where`: global facts apply
-# everywhere, a directory scope applies to that directory and below it.
-def scope_applies(scope, where):
-    if scope == "global" or not where or where == "global":
-        return True
-    return where == scope or where.startswith(scope.rstrip("/") + "/")
-
-
-# Live facts visible from a scope: global ones plus those whose scope
-# contains it.
-def _live_rows(db, scope=None, include_candidates=True):
-    statuses = ["active"]
-    if include_candidates:
-        statuses.append("candidate")
-    query = "SELECT * FROM facts WHERE status IN (" + ",".join("?" * len(statuses)) + ")"
-    rows = []
-    for row in db.execute(query, statuses):
-        if scope_applies(row["scope"], scope):
-            rows.append(row)
-    return rows
-
-
-# Score live facts against a normalized vector; returns [(row, score)] best first.
-def _similar(rows, vector, dimensions):
-    if not rows:
-        return []
-    matrix = np.zeros((len(rows), dimensions), dtype=np.float32)
-    for index, row in enumerate(rows):
-        matrix[index] = np.frombuffer(row["vector"], dtype=np.float32, count=dimensions)
-    scores = matrix @ vector
-    pairs = []
-    for index, row in enumerate(rows):
-        pairs.append((row, float(scores[index])))
-    pairs.sort(key=_by_score_desc)
-    return pairs
-
-
-# Sort key for descending score.
-def _by_score_desc(pair):
-    return (-pair[1], pair[0]["id"])
+# Fact dicts by id, with their open conflicts.
+def _load(db, fact_ids):
+    result = []
+    for fact_id in fact_ids:
+        result.append(facts.fact_dict(facts.get(db, fact_id)))
+    return facts.add_conflicts(db, result)
 
 
 # True when `origin` already restated or created this fact today. Repeating a
@@ -136,58 +70,103 @@ def _restated_today(db, fact_id, origin):
     return row is not None
 
 
+# The live fact that says the same thing in the same scope, or None. A
+# statement about a separate period ("again since 2026") is another fact.
+def _same_statement(db, new):
+    for row in db.execute(
+        "SELECT * FROM facts WHERE hash = ? AND scope = ? AND status IN ('active', 'candidate') ORDER BY id",
+        (new["hash"], new["scope"]),
+    ):
+        if not validity.disjoint(row, new):
+            return row
+    return None
+
+
+# Restate a live fact: count independent evidence, promote it when that is
+# enough or the statement is confirmed, and fill in dates it did not have.
+def _reinforce(db, existing, new):
+    fact_id = existing["id"]
+    evidence = existing["evidence"]
+    if not _restated_today(db, fact_id, new["origin"]):
+        evidence += 1
+    status = existing["status"]
+    action = "reinforced"
+    if status == "candidate" and (new["status"] == "active" or evidence >= new["promote_at"]):
+        status = "active"
+        action = "promoted"
+    db.execute("UPDATE facts SET evidence = ?, status = ?, updated_at = ? WHERE id = ?",
+               (evidence, status, now_iso(), fact_id))
+    how = facts.CONFIRMED_RESTATEMENT if new["status"] == "active" else "restated"
+    facts.event(db, fact_id, action, f"{how} by {new['origin']}")
+    if new["status"] == "active":
+        _fill_dates(db, existing, new)
+        resolution.reconsider_fact(db, fact_id)
+    return action
+
+
+# Take over dates the stored fact lacks. A date it already has is never
+# overwritten: a different one is a correction, made with `kos review` or
+# `supersede`. Dates that would not form a period are ignored.
+def _fill_dates(db, existing, new):
+    start = existing["valid_from"] or new["valid_from"]
+    stop = existing["valid_to"] or new["valid_to"]
+    if start and stop and start >= stop:
+        return
+    facts.set_period(db, existing["id"], start, stop, new["origin"])
+
+
 # Body of `remember`, run inside the caller's transaction. Returns
-# (fact_id, action, similar).
-def _remember_in(db, text, digest, vector, category, scope, origin, status, threshold, promote_at, dimensions):
-    existing = db.execute(
-        "SELECT * FROM facts WHERE hash = ? AND scope = ? AND status IN ('active', 'candidate')",
-        (digest, scope),
-    ).fetchone()
+# (fact_id, action, similar), where similar is a list of fact dicts.
+def _remember_in(db, new):
+    existing = _same_statement(db, new)
     if existing is not None:
-        evidence = existing["evidence"]
-        if not _restated_today(db, existing["id"], origin):
-            evidence += 1
-        new_status = existing["status"]
-        action = "reinforced"
-        if new_status == "candidate" and (status == "active" or evidence >= promote_at):
-            new_status = "active"
-            action = "promoted"
-        db.execute(
-            "UPDATE facts SET evidence = ?, status = ?, updated_at = ? WHERE id = ?",
-            (evidence, new_status, now_iso(), existing["id"]),
-        )
-        _event(db, existing["id"], action, f"restated by {origin}")
-        return existing["id"], action, []
+        return existing["id"], _reinforce(db, existing, new), []
     similar = []
-    for row, score in _similar(_live_rows(db, scope), vector, dimensions):
-        if score < threshold:
+    for row, score in facts.similar(facts.live_rows(db, new["scope"]), new["vector"], new["dimensions"]):
+        if score < new["threshold"]:
             break
-        similar.append(_fact_dict(row, score))
+        similar.append(facts.fact_dict(row, score))
     stamp = now_iso()
     row = db.execute(
         """
         INSERT INTO facts (text, hash, category, scope, status, origin, evidence, created_at,
-                           updated_at, vector)
-        VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?) RETURNING id
+                           updated_at, vector, valid_from, valid_to)
+        VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?) RETURNING id
         """,
-        (text, digest, category or "general", scope, status, origin, stamp, stamp,
-         np.asarray(vector, dtype=np.float32).tobytes()),
+        (new["text"], new["hash"], new["category"], new["scope"], new["status"], new["origin"], stamp, stamp,
+         np.asarray(new["vector"], dtype=np.float32).tobytes(), new["valid_from"], new["valid_to"]),
     ).fetchone()
-    _event(db, row["id"], "created", f"{status} by {origin}")
+    facts.event(db, row["id"], "created", f"{new['status']} by {new['origin']}")
     return row["id"], "created", similar
 
 
+# `_remember_in` plus the search for conflicts of a new fact.
+def _remember_and_compare(db, new):
+    fact_id, action, similar = _remember_in(db, new)
+    outcome = {"proposed": [], "replaced": []}
+    if action == "created":
+        outcome = resolution.detect(db, fact_id, new["threshold"], new["dimensions"])
+    return fact_id, action, similar, outcome["replaced"]
+
+
 # Validate and embed a fact outside any transaction (embedding is slow).
-# Returns the arguments `_remember_in` needs.
-def _prepare_fact(embedder, config, text, category, scope, origin, status):
+# Dates given by the caller win over dates written in the text ("... since
+# 2026-05-01"). Returns the dict `_remember_in` needs.
+def _prepare_fact(embedder, config, text, category, scope, origin, status, valid_from=None, valid_to=None):
     if status not in LIVE_STATUSES:
         raise FactError("status must be 'active' or 'candidate'")
     text = _clean(text)
-    scope = (scope or "global").strip() or "global"
-    vector = embedder.embed_documents([text])[0]
-    return (text, fact_hash(text), vector, category, scope, origin, status,
-            float(config["memory"]["near_duplicate"]), int(config["memory"]["promote_evidence"]),
-            embedder.dimensions)
+    written = validity.from_text(text)
+    valid_from = validity.parse_day(valid_from) or written["valid_from"]
+    valid_to = validity.parse_day(valid_to) or written["valid_to"]
+    validity.check_period(valid_from, valid_to)
+    return {
+        "text": text, "hash": fact_hash(text), "vector": embedder.embed_documents([text])[0],
+        "category": category or "general", "scope": (scope or "global").strip() or "global",
+        "origin": origin, "status": status, "valid_from": valid_from, "valid_to": valid_to,
+        "threshold": float(config["memory"]["near_duplicate"]),
+        "promote_at": int(config["memory"]["promote_evidence"]), "dimensions": embedder.dimensions,
+    }
 
 
 # Remember a fact.
@@ -195,29 +174,33 @@ def _prepare_fact(embedder, config, text, category, scope, origin, status):
 # `status` is "active" for statements the user made or explicitly confirmed,
 # "candidate" for an agent's own inference. Re-stating a live fact (same
 # normalized text and scope) reinforces it instead of duplicating it.
-# Returns {"fact", "action" ("created" | "reinforced" | "promoted"), "similar"}
-# where "similar" lists live facts that look like near-duplicates or
-# contradictions the caller may want to supersede.
+# `valid_from` / `valid_to` say when the statement holds in the world; without
+# them, dates written in the text are used, and otherwise they stay unknown.
+# Returns {"fact", "action" ("created" | "reinforced" | "promoted"), "similar",
+# "replaced"}: "similar" lists live facts that look like near-duplicates or
+# contradictions, the fact's own "conflicts" those already waiting for review,
+# and "replaced" the facts the automatic rule superseded.
 def remember(db, embedder, config, text, category="general", scope="global", origin="user",
-             status="active"):
-    prepared = _prepare_fact(embedder, config, text, category, scope, origin, status)
-    fact_id, action, similar = run_in_transaction(db, _remember_in, *prepared)
-    return {"fact": _fact_dict(_get(db, fact_id)), "action": action, "similar": similar}
+             status="active", valid_from=None, valid_to=None):
+    new = _prepare_fact(embedder, config, text, category, scope, origin, status, valid_from, valid_to)
+    fact_id, action, similar, replaced = run_in_transaction(db, _remember_and_compare, new)
+    return {"fact": _load(db, [fact_id])[0], "action": action, "similar": similar, "replaced": _load(db, replaced)}
 
 
 # Recall live facts relevant to a query, best first. Candidates are included
-# by default and marked by their status so the caller can weigh them.
+# by default and marked by their status so the caller can weigh them. A
+# contested fact carries the facts it conflicts with.
 def recall(db, embedder, query, k=5, scope=None, include_candidates=True, min_score=0.0):
     query = (query or "").strip()
     if not query:
         return []
     vector = embedder.embed_query(query)
     result = []
-    for row, score in _similar(_live_rows(db, scope, include_candidates), vector, embedder.dimensions):
+    for row, score in facts.similar(facts.live_rows(db, scope, include_candidates), vector, embedder.dimensions):
         if score < min_score or len(result) >= k:
             break
-        result.append(_fact_dict(row, score))
-    return result
+        result.append(facts.fact_dict(row, score))
+    return facts.add_conflicts(db, result)
 
 
 # List facts, newest first, optionally filtered by status, category and a
@@ -239,116 +222,78 @@ def list_facts(db, status=None, category=None, limit=100, text=None):
     params.append(int(limit))
     result = []
     for row in db.execute(query, params):
-        result.append(_fact_dict(row))
-    return result
+        result.append(facts.fact_dict(row))
+    return facts.add_conflicts(db, result)
 
 
 # Confirm a candidate (it becomes active). Confirming an active fact is a no-op.
 def confirm(db, fact_id, origin="user"):
-    # Confirm a candidate fact.
+    # Confirm a candidate fact, then see whether its conflicts are now settled.
     def work(db):
-        row = _get(db, fact_id)
+        row = facts.get(db, fact_id)
         if row["status"] == "active":
             return
         if row["status"] != "candidate":
             raise FactError(f"fact {fact_id} is {row['status']} and cannot be confirmed")
         db.execute("UPDATE facts SET status = 'active', updated_at = ? WHERE id = ?", (now_iso(), fact_id))
-        _event(db, fact_id, "confirmed", f"by {origin}")
+        facts.event(db, fact_id, "confirmed", f"by {origin}")
+        resolution.reconsider_fact(db, fact_id)
 
     run_in_transaction(db, work)
-    return _fact_dict(_get(db, fact_id))
+    return _load(db, [fact_id])[0]
 
 
 # Withdraw a fact without replacement.
 def retire(db, fact_id, reason="", origin="user"):
-    # Retire a fact.
-    def work(db):
-        row = _get(db, fact_id)
-        if row["status"] not in LIVE_STATUSES:
-            raise FactError(f"fact {fact_id} is already {row['status']}")
-        db.execute("UPDATE facts SET status = 'retired', updated_at = ? WHERE id = ?", (now_iso(), fact_id))
-        _event(db, fact_id, "retired", f"by {origin}: {reason}".strip())
-
-    run_in_transaction(db, work)
-    return _fact_dict(_get(db, fact_id))
+    run_in_transaction(db, facts.mark_retired, fact_id, origin, reason)
+    return _load(db, [fact_id])[0]
 
 
 # Replace a fact with a corrected one. The new fact is active, inherits the
 # category and scope, and the old one points to it through superseded_by.
 def supersede(db, embedder, config, fact_id, new_text, origin="user"):
-    old = _get(db, fact_id)
-    prepared = _prepare_fact(embedder, config, new_text, old["category"], old["scope"], origin, "active")
+    old = facts.get(db, fact_id)
+    new = _prepare_fact(embedder, config, new_text, old["category"], old["scope"], origin, "active")
 
     # One transaction: the replacement and the retirement of the old fact
-    # commit together, after re-checking the old fact is still live.
+    # commit together, after re-checking the old fact is still live. The old
+    # fact is closed first, so it is not reported as a conflict of the new one.
     def work(db):
-        current = _get(db, fact_id)
+        current = facts.get(db, fact_id)
         if current["status"] not in LIVE_STATUSES:
             raise FactError(f"fact {fact_id} is {current['status']} and cannot be superseded")
-        new_id, action, similar = _remember_in(db, *prepared)
+        new_id, action, similar = _remember_in(db, new)
         if new_id != fact_id:
-            db.execute(
-                "UPDATE facts SET status = 'superseded', superseded_by = ?, updated_at = ? WHERE id = ?",
-                (new_id, now_iso(), fact_id),
-            )
-            _event(db, fact_id, "superseded", f"by fact {new_id} ({origin})")
+            facts.mark_superseded(db, fact_id, new_id, origin)
+        if action == "created":
+            resolution.detect(db, new_id, new["threshold"], new["dimensions"])
         return new_id, action, similar
 
     new_id, action, similar = run_in_transaction(db, work)
-    result = {"fact": _fact_dict(_get(db, new_id)), "action": action, "similar": similar}
+    result = {"fact": _load(db, [new_id])[0], "action": action, "similar": similar}
     if new_id != fact_id:
-        result["superseded"] = _fact_dict(_get(db, fact_id))
+        result["superseded"] = _load(db, [fact_id])[0]
     return result
 
 
 # Event history of one fact, oldest first.
 def history(db, fact_id):
-    _get(db, fact_id)
+    facts.get(db, fact_id)
     events = []
     for row in db.execute("SELECT event, detail, at FROM fact_events WHERE fact_id = ? ORDER BY id", (fact_id,)):
         events.append({"event": row["event"], "detail": row["detail"], "at": row["at"]})
     return events
 
 
-# Nightly consolidation ("dreaming"), deterministic and LLM-free:
-# 1. candidates with enough independent evidence become active;
-# 2. candidates resembling an active fact, and pairs of similar active facts,
-#    are reported as possible duplicates or contradictions to resolve with
-#    `confirm`, `retire` or `supersede`. Nothing is merged on similarity.
-# Returns a report dict; only step 1 changes data.
-def dream(db, config, dimensions):
-    threshold = float(config["memory"]["near_duplicate"])
-    promote_at = int(config["memory"]["promote_evidence"])
-    report = {"promoted": [], "review": []}
-
-    # Promote eligible candidate facts.
-    def work(db):
-        rows = db.execute(
-            "SELECT * FROM facts WHERE status = 'candidate' AND evidence >= ?", (promote_at,)
-        ).fetchall()
-        for row in rows:
-            db.execute("UPDATE facts SET status = 'active', updated_at = ? WHERE id = ?", (now_iso(), row["id"]))
-            _event(db, row["id"], "promoted", f"evidence {row['evidence']} >= {promote_at}")
-            report["promoted"].append(row["id"])
-
-    run_in_transaction(db, work)
-
-    active = db.execute("SELECT * FROM facts WHERE status = 'active' ORDER BY id").fetchall()
-    candidates = db.execute("SELECT * FROM facts WHERE status = 'candidate' ORDER BY id").fetchall()
-    for row in candidates:
-        _report_similar(report, row, active, threshold, dimensions, "candidate resembles active fact")
-    for index, row in enumerate(active):
-        _report_similar(report, row, active[index + 1:], threshold, dimensions, "similar active facts")
-    return report
-
-
-# Append to the review list every fact in `others` (same scope) at least
-# `threshold` similar to `row`.
-def _report_similar(report, row, others, threshold, dimensions, reason):
-    vector = np.frombuffer(row["vector"], dtype=np.float32, count=dimensions)
-    for other, score in _similar(others, vector, dimensions):
-        if score < threshold:
-            break
-        if other["scope"] != row["scope"]:
-            continue
-        report["review"].append({"facts": [row["id"], other["id"]], "score": round(score, 4), "reason": reason})
+# The status of open conflicts for display: "" or a short sentence naming the
+# facts on the other side. Used where only one line per fact is shown.
+def conflict_note(fact):
+    if not fact.get("conflicts"):
+        return ""
+    others = []
+    for conflict in fact["conflicts"]:
+        other = conflict["fact"]
+        since = f", valid from {other['valid_from']}" if other["valid_from"] else ""
+        others.append(f"fact {other['id']} \"{other['text']}\" (from {other['origin']}, "
+                      f"recorded {other['created_at'][:10]}{since})")
+    return "contested by " + " and ".join(others)

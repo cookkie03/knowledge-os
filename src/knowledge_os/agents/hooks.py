@@ -69,11 +69,20 @@ def _session_facts(db, cwd, limit=12):
     facts = memory.list_facts(db, status="active", limit=200)
     selected = []
     for fact in facts:
-        if memory.scope_applies(fact["scope"], cwd):
+        # A fact whose dates say it is over, or not yet true, is not presented
+        # as current; `recall` still returns it with its dates.
+        if fact["applies_now"] and memory.scope_applies(fact["scope"], cwd):
             selected.append(fact)
         if len(selected) >= limit:
             break
     return selected
+
+
+# What follows a contested fact: the facts against it, so that an agent never
+# reads one side of a conflict as certain (ADR 11).
+def _conflict_suffix(fact):
+    note = memory.conflict_note(fact)
+    return f" [{preview(note, 400)}; do not treat as certain]" if note else ""
 
 
 # Build the session-start context string.
@@ -88,7 +97,7 @@ def session_start(runtime, payload):
     if facts:
         lines.append("Active facts:")
         for fact in facts:
-            lines.append(f"- [{fact['category']}] {preview(fact['text'], 240)}")
+            lines.append(f"- [{fact['category']}] {preview(fact['text'], 240)}{_conflict_suffix(fact)}")
     return "\n".join(lines)
 
 
@@ -134,7 +143,9 @@ def prompt_context(runtime, payload):
     lines = ["<knowledge-os>", heading]
     for fact in facts:
         status = "" if fact["status"] == "active" else " (unconfirmed)"
-        lines.append(f"- fact{status}: {preview(fact['text'], snippet)}")
+        if not fact["applies_now"]:
+            status += f" (valid from {fact['valid_from'] or 'unknown'} to {fact['valid_to'] or 'open'}, not today)"
+        lines.append(f"- fact{status}: {preview(fact['text'], snippet)}{_conflict_suffix(fact)}")
     for hit in hits:
         origin = hit["sources"][0]
         date = (origin.get("date") or "")[:10]

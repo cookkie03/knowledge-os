@@ -1,0 +1,59 @@
+"""`kos review`: list proposals and decide on them (ADR 11)."""
+
+import sys
+
+from .. import review
+from ..text import preview
+from .output import print_json
+
+
+# One line per fact of a proposal.
+def _print_fact(label, fact):
+    if fact is None:
+        return
+    period = ""
+    if fact["valid_from"] or fact["valid_to"]:
+        period = f", valid {fact['valid_from'] or '?'} to {fact['valid_to'] or 'now'}"
+    print(f"  {label} #{fact['id']} [{fact['status']}] {preview(fact['text'], 200)}")
+    print(f"        from {fact['origin']}, recorded {fact['created_at'][:10]}{period}, scope {fact['scope']}")
+
+
+# Print one proposal for a person to read.
+def _print_proposal(proposal):
+    print(f"proposal {proposal['id']} [{proposal['status']}] {proposal['kind']}: {proposal['reason']}")
+    _print_fact("older", proposal["older"])
+    _print_fact("newer", proposal["newer"])
+    if proposal["status"] == "open":
+        print(f"  suggested: {proposal['resolution'] or 'none, choose with --resolution'}")
+    elif proposal["decision"] or proposal["decided_by"]:
+        print(f"  decided {proposal['decided_at'][:10]} by {proposal['decided_by']}: {proposal['decision']}")
+
+
+# List, show, accept or reject proposals.
+def cmd_review(args, runtime):
+    db = runtime["db"]
+    if args.action == "list":
+        status = None if args.status == "all" else args.status
+        found = review.queue(db, status, args.limit)
+        if args.json:
+            print_json(found)
+            return 0
+        if not found:
+            print("nothing to review")
+        for proposal in found:
+            _print_proposal(proposal)
+        return 0
+    if args.proposal_id is None:
+        print("this action needs a proposal id", file=sys.stderr)
+        return 2
+    if args.action == "show":
+        proposal = review.show(db, args.proposal_id)
+    elif args.action == "accept":
+        proposal = review.accept(db, args.proposal_id, resolution=args.resolution, date=args.date)
+    else:
+        proposal = review.reject(db, args.proposal_id, reason=args.reason)
+    if args.json:
+        print_json(proposal)
+    else:
+        _print_proposal(proposal)
+    return 0

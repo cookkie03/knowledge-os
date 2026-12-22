@@ -74,7 +74,8 @@ def build_server(runtime=None):
         uri, date). `sources` and `kinds` filter by source name or document kind
         (conversation, note, document, page, transcript, memory, record...), `since` is an
         ISO date, `mode` is "semantic" (default, meaning-based) or "keyword" (exact words),
-        and `context` adds that many neighbouring chunks from the same document.
+        and `context` adds that many neighbouring chunks from the same document. A fact with
+        contested=true disagrees with the facts in its `conflicts`: weigh both.
         """
         with lock:
             k = max(1, min(int(k), 50))
@@ -109,6 +110,10 @@ def build_server(runtime=None):
         """Recall stored facts (preferences, decisions, rules) relevant to a query.
 
         Facts with status "candidate" are unconfirmed and should be treated with care.
+        A fact with contested=true disagrees with the facts listed in its `conflicts`:
+        weigh both, with their origin and dates, and do not state either as certain.
+        `valid_from` and `valid_to` say when a fact holds, and applies_now=false marks one
+        that does not hold today.
         """
         with lock:
             return memory.recall(db, embedder, query, k=max(1, min(int(k), 20)), scope=scope)
@@ -119,8 +124,10 @@ def build_server(runtime=None):
         """Store a durable fact about the user or their projects.
 
         Set confirmed=true only when the user explicitly stated or approved it; otherwise
-        it is stored as a candidate. `scope` can be "global" or a project path. Returns the
-        fact and any similar existing facts, which may need `update_fact` (supersede).
+        it is stored as a candidate. `scope` can be "global" or a project path. When the
+        fact holds from a known day, end the text with "since YYYY-MM-DD" (or "until
+        YYYY-MM-DD"). Returns the fact, any similar existing facts, which may need
+        `update_fact` (supersede), and the older facts it `replaced`.
         """
         with lock:
             status = "active" if confirmed else "candidate"

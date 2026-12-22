@@ -425,7 +425,7 @@ The lifecycle:
 
 ```text
 candidate ──(confirmation, a user statement, or restatements on different days)──► active
-active ──(supersede)──► superseded, linked to its replacement
+active ──(supersede, or an accepted conflict)──► superseded, linked to its replacement
 any ──(retire)──► retired
 ```
 
@@ -434,9 +434,58 @@ agent writes starts as a candidate. An agent repeating its own guess never
 promotes it; independent evidence does. Nothing is overwritten: every change
 is recorded in the fact's history.
 
-`kos dream` runs every night. It promotes candidates that have enough evidence
-and lists pairs of nearly identical facts for you to review. It never merges
-them, because two sentences that look alike can say opposite things.
+### Facts that change over time
+
+A fact can say from when, or until when, it holds. End (or start) the sentence
+with the date:
+
+```bash
+kos remember "The API port is 9090 since 2026-05-01"
+kos remember "Deploys are frozen until 2026-06-01"
+```
+
+Knowledge OS keeps these dates (`valid_from`, `valid_to`) apart from the day you
+told it. Without a date they stay unknown. A fact that does not hold today is
+still found by `kos recall`, marked `applies_now: false`, and is left out of the
+facts listed when an agent session starts.
+
+### Conflicts and review
+
+When a new fact conflicts with one you already have, both are kept and both
+become **contested**: `recall`, `search` and the context hooks show each with the
+other, its origin and its dates, until you decide.
+
+Only one case is settled without you: both facts have the form "subject is
+value" with the same subject and scope, the values differ only in their numbers,
+the new one says since when it holds, that day has come, and you stated or
+confirmed it. The old fact then becomes superseded and its history is kept.
+
+Everything else waits for you:
+
+```bash
+kos review                        # what is waiting, with a suggestion
+kos review show 3
+kos review accept 3               # do what is suggested
+kos review accept 3 --resolution keep-both --date 2026-05-01
+kos review reject 3 --reason "two different servers"
+kos review --status all           # decisions already taken
+```
+
+| `--resolution` | Effect |
+|---|---|
+| `supersede` | the newer fact replaces the older one |
+| `keep-both` | both stay active; with `--date`, the older ends and the newer starts that day |
+| `retire-older`, `retire-newer` | one of them is withdrawn |
+| `duplicate` | the older fact stays and takes over the evidence of the newer one |
+
+Rejecting means "no conflict": both facts stay as they are, and the pair is not
+proposed again.
+
+`kos dream` runs every night. It promotes candidates that have enough evidence,
+compares the facts that changed since the previous night, and settles updates
+whose date has come. It uses no language model and never merges or deletes a
+fact. If it is interrupted, the next run continues where it stopped. Each run
+leaves a report in `~/.local/share/knowledge-os/dreams/`.
 
 ## 8. Duplicates
 

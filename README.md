@@ -62,9 +62,12 @@ through three surfaces:
   statement, or restatements on different days. One agent repeating itself
   never promotes its own guess. Corrections *supersede* instead of overwrite,
   and every transition is kept in an event history. A nightly, LLM-free `dream`
-  pass promotes well-evidenced candidates and reports near-identical facts for
-  review instead of merging them, because a near-identical sentence may be the
-  fact's negation.
+  pass promotes well-evidenced candidates and never merges similar facts, because
+  a near-identical sentence may be the fact's negation.
+- **Facts change over time.** A fact can say since when it holds, apart from when
+  it was recorded. Conflicting facts are shown together as *contested* until
+  `kos review` settles them; only a dated, confirmed change of a number replaces
+  the old value by itself.
 - **Archives stay archives.** Claude Code prunes old transcripts and a fresh
   chat export lacks what was deleted upstream; documents of these archive
   sources survive the loss of their original. Mirror sources (folders, Drive,
@@ -224,7 +227,8 @@ kos search QUERY [-k N] [--source S] [--kind K] [--since DATE] [--keyword] [--co
 kos show DOCUMENT_ID
 kos remember TEXT [--category C] [--scope PATH] [--candidate]
 kos recall QUERY | kos facts [list|confirm|retire|supersede|history] [ID] [TEXT]
-kos dream | kos duplicates [--near] | kos backup | kos reindex
+kos dream | kos review [list|show|accept|reject] [ID] [--resolution R] [--date DAY]
+kos duplicates [--near] | kos backup | kos reindex
 kos status | kos doctor | kos mcp [--transport streamable-http]
 kos install claude-code|codex [--context] | kos uninstall claude-code|codex
 kos capture [TRANSCRIPT|URI...] [--source S] | kos hook EVENT
@@ -245,9 +249,10 @@ kos capture [TRANSCRIPT|URI...] [--source S] | kos hook EVENT
   credentials); there is no entropy-based detection of unlabelled secrets yet.
 - Backups are rotated on the same disk as the database; copying the backup
   directory off the machine is left to the user's own backup tooling.
-- Facts record when they were stated and changed, not a separate validity
-  interval; near-duplicate detection compares embeddings pairwise rather than
-  with MinHash clusters.
+- Conflicts between facts are found by similarity and sentence form; two facts
+  that contradict each other in very different words are not detected.
+- Near-duplicate detection compares embeddings pairwise rather than with MinHash
+  clusters.
 - The HTTP MCP transport has no authentication and only binds to loopback;
   use stdio (the default) or a proxy limited to your own devices, whose host
   names go in `mcp.allowed_hosts`.
@@ -277,7 +282,9 @@ src/knowledge_os/
   ingest/           pipeline, chunking, file conversion
     sources/        one adapter per source type (scan + load)
   search.py         dense retrieval, identifier boost, same-document context
-  memory.py         facts lifecycle and nightly consolidation
+  memory.py         facts: remember, recall, confirm, retire, supersede
+  dreaming.py       nightly consolidation; conflicts.py, validity.py: its rules
+  review.py         decisions on proposed changes
   maintenance.py    duplicate reports, backups, re-indexing
   store/            SQLite schema and queries, memory-mapped vector snapshot
   embedding.py      Ollama adapter + deterministic test adapter

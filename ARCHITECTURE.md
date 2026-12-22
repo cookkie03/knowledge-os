@@ -8,17 +8,21 @@ Terms are defined in [docs/GLOSSARY.md](docs/GLOSSARY.md); decisions are in
 
 | Module | Purpose |
 |---|---|
-| `cli/` | The `kos` command: `parser.py` (subcommands), `commands.py` (runtime commands), `setup_commands.py` (`init`, `doctor`), `output.py`, `__init__.py` (`main`, dispatch) |
+| `cli/` | The `kos` command: `parser.py` (subcommands), `commands.py` (runtime commands), `review_commands.py` (`review`), `setup_commands.py` (`init`, `doctor`), `output.py`, `__init__.py` (`main`, dispatch) |
 | `agents/` | What agent clients talk to: `mcp_server.py` (MCP tools), `hooks.py` (session-start, prompt and session-end hooks), `integrations.py` (register the server and hooks with Claude Code and Codex) |
 | `dashboard/` | The optional browser dashboard (`kos dashboard`, ADR 4-6): `server.py` (HTTP server, routing), `security.py` (request checks), `views.py` (read model), `browse.py` (search with its diagnostics, document browsing), `routes.py` (API paths), `actions.py` (fact actions), `jobs.py` (start, cancel, retry jobs; audit log), `sources.py` (source management, secrets, uploads), `locations.py` (folder browser and the folders a source may use), `events.py` (live updates), `system.py` (`systemctl`/`journalctl`, running MCP processes), `static/` (the page) |
 | `ingest/` | Sources to indexed documents: `pipeline.py` (scan, load, scrub, chunk, embed, write, deletion guard, lock), `chunking.py`, `convert.py` (files to text), `source_types.py` (settings of each source type) |
 | `ingest/sources/` | One adapter per source type (`scan`, `load`, optional `prepare`); `conversations.py` holds rendering, JSON Lines reading and session scanning shared by the conversation sources; the Notion adapter is `notion.py` (scan, load) over `notion_workspace.py` (discovery, chosen areas), `notion_api.py` (requests) and `notion_text.py` (rendering) |
 | `search.py` | Dense retrieval over the vector snapshot, identifier boost, same-document context |
-| `memory.py` | Facts: lifecycle, history, recall and nightly consolidation |
+| `memory.py` | Facts: lifecycle, history and recall |
+| `validity.py`, `conflicts.py` | Pure rules: dates of validity, and whether two facts conflict and how (ADR 11, 15) |
+| `resolution.py` | Finds the conflicts of one fact, opens proposals, applies the automatic rule |
+| `dreaming.py` | The nightly cycle: promotion, comparison of changed facts, checkpoint, report |
+| `review.py` | Decisions on proposals (`kos review`) |
 | `maintenance.py` | Duplicate reports, backups, re-indexing |
 | `restore.py`, `purge.py` | `kos restore` (ADR 8); deleting a removed source's documents (`python -m knowledge_os.purge`, ADR 9) |
 | `jobrun.py` | Runs a long command as a recorded job: progress, SIGTERM as cancel (ADR 7) |
-| `store/` | Persistent state: `db.py` (schema, connection, transactions, generation, embedding identity), `documents.py` (documents, chunks, provenance, lexical search), `runs.py` (run status, counts), `vectors.py` (memory-mapped vector snapshot), `jobs.py` (jobs table), `sources.py` (sources table) |
+| `store/` | Persistent state: `db.py` (schema, connection, transactions, generation, embedding identity), `documents.py` (documents, chunks, provenance, lexical search), `facts.py` (facts, events, what was known at a past moment), `proposals.py` (proposals table, contested facts), `runs.py` (run status, counts), `vectors.py` (memory-mapped vector snapshot), `jobs.py` (jobs table), `sources.py` (sources table) |
 | `embedding.py` | Ollama embedder and the deterministic offline embedder |
 | `scrub.py` | Secret scrubber applied before anything is stored or embedded |
 | `config.py`, `runtime.py`, `text.py` | Configuration, wiring of config + database + embedder, text hashing and timestamps |
@@ -29,7 +33,7 @@ Terms are defined in [docs/GLOSSARY.md](docs/GLOSSARY.md); decisions are in
 Imports point from the outside in, never back:
 
 ```text
-cli, purge  ->  agents, dashboard  ->  search, memory, maintenance, restore, jobrun, ingest  ->  store  ->  text, config
+cli, purge  ->  agents, dashboard  ->  search, dreaming, review, memory, maintenance, restore, jobrun, ingest  ->  store  ->  text, config, validity
                                          \-> embedding, scrub
 ```
 
@@ -63,10 +67,18 @@ every chunk in the memory-mapped snapshot, add chunks that contain an
 identifier from the query, then attach provenance (every document holding the
 chunk) and optional neighbouring chunks of the same document.
 
-**Memory** (`kos remember`, MCP `remember` / `update_fact`, `kos dream`).
-Facts are embedded and stored with a status; every transition is appended to
-`fact_events`. Dreaming promotes candidates with enough independent evidence
-and only reports similar facts.
+**Memory** (`kos remember`, MCP `remember` / `update_fact`). Facts are embedded
+and stored with a status and, when stated, their dates of validity; every
+transition is appended to `fact_events`. In the same transaction a new fact is
+compared with the live facts of its scope (`resolution.detect`): a conflict opens
+a row in `proposals`, which makes both facts contested, or is settled by the
+automatic rule. `recall` attaches the open conflicts to each fact.
+
+**Dreaming** (`kos dream`, after the nightly ingest). Promote candidates with
+enough evidence; compare every fact with events after the checkpoint
+(`meta.dream_fact_event`), moving the checkpoint in the same transaction as the
+result; look again at open conflicts. A report goes to `<data_dir>/dreams/`.
+`kos review` then accepts or rejects what is open.
 
 ## Invariants
 
@@ -74,6 +86,8 @@ and only reports similar facts.
   the vectors of its new chunks commit together.
 - No source of a piece of content is ever lost: identical text is one chunk
   linked to every document that contains it.
+- An active fact changes without a person only through the automatic
+  supersession rule; every other suggestion is a proposal, one per pair of facts.
 - Secrets are scrubbed before chunking, so they never reach the database, the
   embedder or an agent.
 - Database writes use `BEGIN IMMEDIATE`; other files are written to a temporary

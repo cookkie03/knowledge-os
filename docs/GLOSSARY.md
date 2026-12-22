@@ -36,9 +36,37 @@ identifier found in the query (UUID, path, file name, error code, e-mail).
 status: `candidate`, `active`, `superseded` or `retired`, an evidence count and a
 full event history.
 
+**Valid time**: from when to when a fact holds in the world (`valid_from`, the
+first day; `valid_to`, the first day it no longer holds). Empty means unknown.
+
+**Record time**: when Knowledge OS learned or changed something: `created_at` and
+the event history of a fact. It never stands in for valid time.
+
+**Confirmed fact**: a fact the owner stated or confirmed, or an agent stored with
+`confirmed=true`. A candidate promoted only by repeated evidence is active but
+not confirmed.
+
+**Proposal**: a suggested change to memory, with its evidence, waiting for a
+decision or recording one (`proposals` table). Its status is `open`, `accepted`,
+`rejected` or `obsolete` (a fact it is about is no longer live).
+
+**Conflict kinds**: *contradiction* (two incompatible statements), *update* (a new
+value from a stated day), *supersession* (a later confirmed value without a
+day), *retraction* (the older statement no longer holds), *duplicate* (the same
+statement in other words).
+
+**Contested fact**: a live fact with an open conflict proposal. It is always
+returned together with the fact that contradicts it. Contested is derived, not a
+status.
+
+**Automatic supersession**: the only change to an active fact made without a
+person: same subject and scope, an explicit later start that has arrived, and a
+confirmed source (ADR 11, ADR 15).
+
 **Dreaming**: the nightly, deterministic consolidation of facts: promote
-candidates with enough independent evidence and report similar facts for
-review. Nothing is merged on similarity.
+candidates with enough independent evidence, compare the facts that changed since
+the last cycle, and open proposals for conflicts. It resumes from a checkpoint and
+writes a **dream report** for each cycle in `<data_dir>/dreams/`.
 
 **Session source**: a source holding agent sessions (Claude Code, Codex,
 OpenCode). `kos capture` refreshes these.

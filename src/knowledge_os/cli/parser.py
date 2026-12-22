@@ -3,7 +3,10 @@
 import argparse
 
 from .. import __version__
+from ..review import RESOLUTIONS
+from ..store import proposals
 from . import commands
+from .review_commands import cmd_review
 from .setup_commands import cmd_doctor, cmd_init
 
 
@@ -78,8 +81,20 @@ def build_parser():
     sub.add_argument("--json", action="store_true")
     sub.set_defaults(func=commands.cmd_facts)
 
-    sub = subcommands.add_parser("dream", help="consolidate memory: promote confirmed candidates, report similar facts")
+    sub = subcommands.add_parser("dream", help="consolidate memory: promote confirmed candidates, find conflicting facts")
     sub.set_defaults(func=commands.cmd_dream)
+
+    sub = subcommands.add_parser("review", help="decide on proposed changes to memory (conflicts, duplicates)")
+    sub.add_argument("action", choices=["list", "show", "accept", "reject"], nargs="?", default="list")
+    sub.add_argument("proposal_id", type=int, nargs="?")
+    sub.add_argument("--resolution", choices=list(RESOLUTIONS), help="accept: what to do (default: the suggestion)")
+    sub.add_argument("--date", help="accept: the day the change happened, YYYY-MM-DD")
+    sub.add_argument("--reason", default="", help="reject: why, kept in the history")
+    sub.add_argument("--status", choices=list(proposals.STATUSES) + ["all"], default=proposals.OPEN,
+                     help="list: which proposals (default: open)")
+    sub.add_argument("--limit", type=int, default=50)
+    sub.add_argument("--json", action="store_true")
+    sub.set_defaults(func=cmd_review)
 
     sub = subcommands.add_parser("duplicates", help="report duplicated information across sources")
     sub.add_argument("--near", action="store_true", help="also report near-duplicate chunks (slow)")

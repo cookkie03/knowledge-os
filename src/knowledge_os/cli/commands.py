@@ -3,7 +3,7 @@
 import sys
 from pathlib import Path
 
-from .. import maintenance, memory, restore
+from .. import dreaming, maintenance, memory, restore
 from ..agents import hooks, integrations
 from ..ingest import pipeline
 from ..ingest.sources import SESSION_TYPES
@@ -123,6 +123,7 @@ def cmd_search(args, runtime):
         return 0
     for fact in facts:
         print(f"* fact #{fact['id']} [{fact['status']}] {preview(fact['text'], 200)}")
+        _print_conflicts(fact)
     if not hits:
         print("no results")
     _print_hits(hits)
@@ -155,7 +156,20 @@ def cmd_remember(args, runtime):
     print(f"{result['action']} fact #{fact['id']} [{fact['status']}]")
     for similar in result["similar"]:
         print(f"  similar: #{similar['id']} ({similar['score']}) {preview(similar['text'], 120)}")
+    for replaced in result["replaced"]:
+        print(f"  replaced: #{replaced['id']} {preview(replaced['text'], 120)}")
+    _print_conflicts(fact)
     return 0
+
+
+# Below a contested fact, show what contradicts it and the review to run.
+def _print_conflicts(fact):
+    for conflict in fact["conflicts"]:
+        other = conflict["fact"]
+        since = f", valid from {other['valid_from']}" if other["valid_from"] else ""
+        print(f"  ! {conflict['kind']} with #{other['id']} [{other['status']}] {preview(other['text'], 160)} "
+              f"(from {other['origin']}, recorded {other['created_at'][:10]}{since}; "
+              f"see `kos review show {conflict['proposal']}`)")
 
 
 # Recall facts matching a query.
@@ -166,6 +180,7 @@ def cmd_recall(args, runtime):
         return 0
     for fact in facts:
         print(f"#{fact['id']} [{fact['status']}] ({fact['score']}) {fact['text']}")
+        _print_conflicts(fact)
     return 0
 
 
@@ -198,11 +213,13 @@ def cmd_facts(args, runtime):
     return 0
 
 
-# Promote and review candidate facts.
+# Run one dreaming cycle.
 def cmd_dream(args, runtime):
-    report = memory.dream(runtime["db"], runtime["config"], runtime["embedder"].dimensions)
+    report = dreaming.dream(runtime["db"], runtime["config"], runtime["embedder"].dimensions,
+                            progress=_progress(args))
     print_json(report)
-    _summary(args, f"{len(report['promoted'])} promoted, {len(report['review'])} to review")
+    _summary(args, f"{len(report['promoted'])} promoted, {len(report['superseded'])} superseded, "
+                   f"{len(report['review'])} to review")
     return 0
 
 
