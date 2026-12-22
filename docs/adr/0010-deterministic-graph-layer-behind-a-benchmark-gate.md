@@ -116,3 +116,25 @@ an improvement to try, not a requirement.
   0.376 (identifiers alone: 0.000); the graph adds nothing to recall there
   and named projects add 0.021. The fallback of point 7 therefore starts as
   BM25 over the prompt's words, which needs no graph.
+- Explicit links measured (2026-12-22, issue #39; same 16 reviewed
+  multi-target queries and the same gate as above). The links were rebuilt
+  read-only from the stored text with the ingest code, and resolved in
+  memory: about 5,200 links stored, 1,308 resolved, 1,156 linked document
+  pairs. Notion relation properties are not in the stored text, so only
+  mentions and page links count for Notion. Recall@10 / nDCG@10, queries
+  better / worse than dense search (baseline 0.697 / 0.720):
+  - links alone: 0.665 / 0.690 (2 / 5);
+  - doc edges: 0.690 / 0.714 (2 / 2);
+  - doc + project: 0.717 / 0.732 (6 / 5), the best variant, +0.020 Recall@10;
+  - doc + project + links: 0.691 / 0.710 (6 / 7);
+  - all edges + links: 0.650 / 0.685 (5 / 8).
+  Explicit links make every combination worse, so **the gate is still not
+  passed** (+0.05 Recall@10 needed) and graph-assisted search stays off.
+  Latency was measured on a loaded machine and does not count; the graph
+  with links costs no more than the graph without them, since the 1,156
+  pairs add about one edge in a hundred. Without embeddings, links add
+  nothing to keyword search either (Recall@10 0.356 with and without links;
+  document and project edges 0.366; with named projects 0.387). Only 1,308
+  of 5,200 links resolve and the stored text has no Notion relations, so
+  the corpus is probably too sparsely linked to help; this is a measured
+  result, not proof that links never help. The graph layer is not built.
