@@ -1,6 +1,6 @@
-"""Dreaming: the nightly consolidation of facts, deterministic and LLM-free (ADR 11).
+"""Dreaming: the nightly consolidation of facts (ADR 11).
 
-One cycle has three steps:
+One cycle has three deterministic steps:
 
 1. candidates with enough independent evidence become active;
 2. every fact that changed since the last cycle is compared with the live
@@ -8,6 +8,10 @@ One cycle has three steps:
    rule;
 3. open conflicts are looked at again, because a start date in the future may
    have arrived.
+
+Then, only when the configuration turns it on, the local model classifies
+conflicts (ADR 12, classifier.py). It can neither fail the cycle nor change a
+fact.
 
 The cycle is incremental and resumable. `fact_events` ids only grow, so the
 checkpoint in ``meta`` is the last event taken into account. It moves in the same
@@ -25,7 +29,8 @@ import tempfile
 import time
 from pathlib import Path
 
-from . import resolution
+from . import classifier, llm, resolution
+from .nightshift import Shift
 from .store import facts, proposals
 from .store.db import get_meta, run_in_transaction, set_meta
 from .text import now_iso
@@ -57,8 +62,11 @@ def _prune_reports(folder):
 
 
 # Run one cycle and return its report. `progress(stage, done, total)`, when
-# given, hears about each fact (ADR 7).
-def dream(db, config, dimensions, progress=None):
+# given, hears about each fact (ADR 7). `may_continue()` checks the machine's
+# resources before every question to the local model, and returns "" or a
+# reason to stop; without it no model is ever used. `model` replaces the
+# configured provider in tests.
+def dream(db, config, dimensions, progress=None, may_continue=None, model=None):
     started = time.monotonic()
     stamp = datetime.datetime.now(datetime.UTC).strftime("%Y%m%d-%H%M%S-%f")
     path = Path(config["data_dir"]) / "dreams" / f"dream-{stamp}.json"
@@ -66,13 +74,14 @@ def dream(db, config, dimensions, progress=None):
     report = {
         "process": PROCESS, "rules": resolution.RULES, "status": "running", "started_at": now_iso(),
         "finished_at": None, "seconds": None, "checkpoint": {"from": checkpoint, "to": checkpoint},
-        "facts_examined": [], "promoted": [], "proposed": [], "superseded": [], "review": [], "error": "",
+        "facts_examined": [], "promoted": [], "proposed": [], "superseded": [], "review": [], "model": {"status": "off"}, "error": "",
     }
     _write_report(path, report)
     try:
         run_in_transaction(db, _promote, int(config["memory"]["promote_evidence"]), report)
         _compare_changed(db, config, dimensions, report, progress)
         _reconsider_open(db, report)
+        report["model"] = _model_step(db, config, dimensions, progress, may_continue, model)
         report["review"] = _review_list(db)
         report["status"] = "ok"
     except BaseException as error:
@@ -133,6 +142,26 @@ def _reconsider_open(db, report):
         replaced = run_in_transaction(db, resolution.reconsider, proposal["id"])
         if replaced is not None:
             report["superseded"].append(replaced)
+
+
+# The optional model step. Whatever goes wrong with the model is written in
+# the report, and the results of the deterministic steps stand.
+def _model_step(db, config, dimensions, progress, may_continue, model):
+    if not llm.enabled(config, "conflicts"):
+        classifier.skip(db)
+        return {"status": "off"}
+    if may_continue is None:
+        return {"status": "skipped", "reason": "no check of the machine's memory is available"}
+    settings = config["llm"]
+    shift = Shift(model or llm.make_model(config), may_continue, settings["budget_minutes"] * 60, settings["timeout"])
+    if progress is not None:
+        progress("classifying conflicts", 0, 0)
+    try:
+        outcome = classifier.run(db, config, dimensions, shift)
+    finally:
+        shift.close()
+    return {"status": "stopped" if outcome["stopped"] else "ok", "name": shift.model.name,
+            "process": classifier.PROCESS, "calls": shift.calls, "conflicts": outcome}
 
 
 # Everything waiting for a decision, in the form `kos dream` has always

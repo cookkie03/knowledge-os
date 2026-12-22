@@ -68,6 +68,15 @@ candidates with enough independent evidence, compare the facts that changed sinc
 the last cycle, and open proposals for conflicts. It resumes from a checkpoint and
 writes a **dream report** for each cycle in `<data_dir>/dreams/`.
 
+**Local model**: an optional small language model served by Ollama, used only by
+nightly jobs and off by default (`[llm]`, ADR 12).
+
+**Opinion**: what the local model says about an open proposal. It can change the
+suggested resolution, never the facts or their contested state.
+
+**Shift**: the bounded part of a night in which jobs may question the local model:
+a time budget and a check of the machine's resources before every question.
+
 **Session source**: a source holding agent sessions (Claude Code, Codex,
 OpenCode). `kos capture` refreshes these.
 

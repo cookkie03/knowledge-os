@@ -101,6 +101,29 @@ def _finding(older, newer, kind, reason, resolution="", automatic=False):
             "automatic": automatic}
 
 
+# True when two facts could conflict at all: same scope, and periods that are
+# not known to be separate.
+def comparable(first, second):
+    return first["scope"] == second["scope"] and not validity.disjoint(first, second)
+
+
+# The finding for a pair that something else (the local model) judged to be in
+# conflict, or to be the same statement (`same`). Dates still decide the kind.
+def describe(first, second, same):
+    if same:
+        return _finding(first, second, DUPLICATE, "different wording", "duplicate")
+    older, newer = _world_order(first, second)
+    return _changed_value(older, newer, True, False, "")
+
+
+# Two facts ordered by when they started to hold, when both say so; otherwise
+# in the given order, which is that of recording.
+def _world_order(first, second):
+    if first["valid_from"] and second["valid_from"] and second["valid_from"] < first["valid_from"]:
+        return second, first
+    return first, second
+
+
 # Compare two live facts, given in the order they were recorded. Each is a dict
 # with id, text, scope, status, created_at, valid_from, valid_to and
 # `confirmed` (stated or confirmed by the owner, or by an agent for the owner).
@@ -112,7 +135,7 @@ def _finding(older, newer, kind, reason, resolution="", automatic=False):
 # an old export imported today is older), `kind`, `reason`, the suggested
 # `resolution` ("" when only a person can choose) and `automatic`.
 def compare(first, second, similar, today):
-    if first["scope"] != second["scope"] or validity.disjoint(first, second):
+    if not comparable(first, second):
         return None
     older, newer = first, second
     old_core = validity.from_text(first["text"])["core"]
@@ -141,9 +164,7 @@ def compare(first, second, similar, today):
     if _is_refinement(old_words, new_words) or _is_refinement(new_words, old_words):
         return _finding(older, newer, DUPLICATE, "one statement adds detail to the other", "duplicate")
 
-    # Order by the world when both facts say when they started.
-    if first["valid_from"] and second["valid_from"] and second["valid_from"] < first["valid_from"]:
-        older, newer = second, first
+    older, newer = _world_order(first, second)
     return _changed_value(older, newer, same_subject,
                           same_subject and _same_kind_of_number(old_split[1], new_split[1]), today)
 
