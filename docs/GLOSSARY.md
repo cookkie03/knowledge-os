@@ -186,6 +186,18 @@ model step of a dream). It runs in small units that wait for room (ADR 13).
 
 **Waiting job**: a running job that has no room to go on; its stage says why.
 
+**Remote folder**: a folder of another computer that its browser sends through
+the dashboard (ADR 17).
+
+**Listing**: the description of a remote folder sent by the page: path, size,
+date and hash of every file.
+
+**Manifest**: the last committed listing of a remote folder; the ingest reads
+only what it names.
+
+**Folder sync**: one exchange of listing, missing contents and commit, shown as
+a job of kind `folder-sync`.
+
 **Embedding-free fallback**: the search path used when the embedder is
 unavailable: keyword and identifier hits, plus projects named in the query,
 seed PPR over the document and project edges (ADR 10).
