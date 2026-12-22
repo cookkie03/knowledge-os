@@ -76,18 +76,20 @@ def process_mb(pid):
     return total // 1024
 
 
-# Process ids of the model runners Ollama has started.
-def runner_pids():
+# Process ids whose command line contains `text`: a model runner is recognised
+# by its weights file, so other loaded models are not measured by mistake.
+def pids_running(text):
     pids = set()
     for name in os.listdir("/proc"):
         if not name.isdigit():
             continue
         try:
-            with open(f"/proc/{name}/comm", encoding="utf-8") as handle:
-                if handle.read().strip() == "llama-server":
-                    pids.add(int(name))
-        except (FileNotFoundError, ProcessLookupError):
+            with open(f"/proc/{name}/cmdline", "rb") as handle:
+                command = handle.read().decode("utf-8", "replace")
+        except (FileNotFoundError, ProcessLookupError, PermissionError):
             continue
+        if "llama-server" in command and text in command:
+            pids.add(int(name))
     return pids
 
 

@@ -39,6 +39,14 @@ def capabilities(model):
     return call("/api/show", {"model": model}).get("capabilities", [])
 
 
+# File that holds the weights of a model, as named by its Modelfile.
+def weights_file(model):
+    for line in call("/api/show", {"model": model})["modelfile"].splitlines():
+        if line.startswith("FROM /"):
+            return line.split(" ", 1)[1].strip()
+    raise OllamaError(f"no weights file listed for {model}")
+
+
 # Options that make a run repeatable. The penalties are reset because some
 # models ship with defaults meant for chat, which damage structured output.
 def options(num_ctx, num_predict):
@@ -52,19 +60,13 @@ def encode_file(path):
         return base64.b64encode(handle.read()).decode("ascii")
 
 
-# Ask a generative model. With `schema`, the reply is constrained to it.
-# Returns the text and whether the model stopped by itself (not cut off).
-def chat(model, system, user, schema=None, files=(), num_ctx=4096, num_predict=512, thinking=False):
-    message = {"role": "user", "content": user}
-    if files:
-        message["images"] = [encode_file(path) for path in files]
-    messages = [message]
-    if system:
-        messages.insert(0, {"role": "system", "content": system})
-    payload = {"model": model, "messages": messages, "stream": False, "keep_alive": "10m",
+# Ask a generative model about files (images, or one recording). Text-only
+# questions go through knowledge_os.llm instead. Returns the text and whether
+# the model stopped by itself (not cut off).
+def chat(model, prompt, files=(), num_ctx=4096, num_predict=600, thinking=False):
+    message = {"role": "user", "content": prompt, "images": [encode_file(path) for path in files]}
+    payload = {"model": model, "messages": [message], "stream": False, "keep_alive": "10m",
                "options": options(num_ctx, num_predict)}
-    if schema is not None:
-        payload["format"] = schema
     if thinking:
         # The model can reason before answering; the benchmark keeps that off.
         payload["think"] = False

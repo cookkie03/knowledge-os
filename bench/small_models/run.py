@@ -15,6 +15,9 @@ import os
 import subprocess
 import time
 
+from knowledge_os import classifier
+from knowledge_os.llm import BadAnswer, OllamaModel
+
 from . import machine, media, ollama, scoring, tasks
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -31,13 +34,30 @@ def load_cases(name):
 # --- One function per task. Each takes the model (a dict with its name and
 # whether it can reason) and a case, and returns the fields to store. ---
 
-# Generate facts from a passage.
+# Ask a generative model through the provider Knowledge OS uses, so that the
+# numbers apply to it. An unusable answer is returned as None with the reason.
+def ask(model, prompt, schema, num_predict=700):
+    provider = OllamaModel(ollama.URL, model["name"], options=ollama.options(4096, num_predict))
+    try:
+        return provider.ask(prompt, schema, 1800), ""
+    except BadAnswer as error:
+        return None, str(error)
+
+
+# Generate facts from a passage. A fact whose quotation is not in the passage
+# is dropped, as a job must do to keep the link to its source.
 def run_facts(model, case):
-    text, complete = ollama.chat(model["name"], tasks.FACTS_PROMPT, tasks.numbered(case["lines"]),
-                                 tasks.FACTS_SCHEMA, thinking=model["thinking"])
-    answer = tasks.parse(text, tasks.FACTS_SCHEMA)
-    score = scoring.score_facts(answer["facts"] if answer else [], case["facts"])
-    return {"valid": complete and answer is not None, "raw": text, **score}
+    answer, error = ask(model, tasks.FACTS_PROMPT + tasks.numbered(case["lines"]), tasks.FACTS_SCHEMA)
+    kept = []
+    invented = 0
+    for fact in answer["facts"] if answer else []:
+        line = tasks.line_of(fact["quote"], case["lines"])
+        if line is None:
+            invented += 1
+        else:
+            kept.append({"line": line, "statement": fact["statement"]})
+    return {"valid": answer is not None, "raw": answer or error, "invented": invented,
+            **scoring.score_facts(kept, case["facts"])}
 
 
 # Select the lines that hold a fact, without generating anything.
@@ -49,12 +69,51 @@ def run_gate(model, case):
     return {"valid": True, "pairs": pairs, **scoring.score_lines(probabilities, case["facts"])}
 
 
-# Classify a pair of facts by generating one constrained word.
+class DirectShift:
+    """Stands in for nightshift.Shift: the benchmark has its own memory checks and no time budget."""
+
+    # Count the questions, because the classifier asks one to three per pair.
+    def __init__(self, model):
+        self.model = OllamaModel(ollama.URL, model["name"], options=ollama.options(4096, 300))
+        self.calls = 0
+
+    # Same contract as Shift.ask.
+    def ask(self, prompt, schema):
+        self.calls += 1
+        return self.model.ask(prompt, schema, 1800)
+
+
+# The classifier of Knowledge OS itself (issue #12) on a pair.
+def run_judge(model, case):
+    shift = DirectShift(model)
+    try:
+        verdict, error = classifier.judge(shift, {"text": case["older"]}, {"text": case["newer"]}), ""
+    except BadAnswer as bad:
+        verdict, error = None, str(bad)
+    return {"valid": verdict is not None, "label": case["label"], "answer": verdict, "raw": error,
+            "calls": shift.calls}
+
+
+# The same decision with a decision model: same questions, both orders.
+def run_judge_decision(model, case):
+    def relation(first, second):
+        state = {"statement_1": first, "statement_2": second}
+        return ollama.decide(model["name"], state, tasks.judge_questions())
+    forward = relation(case["older"], case["newer"])
+    backward = relation(case["newer"], case["older"])
+    if forward["same_thing"]["choice"] == "no":
+        verdict = "different"
+    elif forward["relation"]["choice"] != backward["relation"]["choice"]:
+        verdict = "unsure"
+    else:
+        verdict = forward["relation"]["choice"]
+    return {"valid": True, "label": case["label"], "answer": verdict, "raw": [forward, backward]}
+
+
+# Classify a pair into the five classes with one generated word.
 def run_conflicts(model, case):
-    text, complete = ollama.chat(model["name"], tasks.CONFLICT_PROMPT, tasks.pair_text(case), tasks.CONFLICT_SCHEMA,
-                                 num_predict=40, thinking=model["thinking"])
-    answer = tasks.parse(text, tasks.CONFLICT_SCHEMA)
-    return {"valid": complete and answer is not None, "raw": text, "label": case["label"],
+    answer, error = ask(model, tasks.CONFLICT_PROMPT + tasks.pair_text(case), tasks.CONFLICT_SCHEMA, 40)
+    return {"valid": answer is not None, "raw": error, "label": case["label"],
             "answer": answer["relation"] if answer else None}
 
 
@@ -74,18 +133,17 @@ def run_conflict_steps(model, case):
 
 # Generate entities and relations from a sentence.
 def run_entities(model, case):
-    text, complete = ollama.chat(model["name"], tasks.ENTITIES_PROMPT, case["text"], tasks.ENTITIES_SCHEMA,
-                                 thinking=model["thinking"])
-    answer = tasks.parse(text, tasks.ENTITIES_SCHEMA) or {"entities": [], "relations": []}
-    return {"valid": complete and tasks.parse(text, tasks.ENTITIES_SCHEMA) is not None, "raw": text,
-            "entities": scoring.score_entities(answer["entities"], case["entities"]),
-            "relations": scoring.score_relations(answer["relations"], case["relations"])}
+    answer, error = ask(model, tasks.ENTITIES_PROMPT + case["text"], tasks.ENTITIES_SCHEMA)
+    found = answer or {"entities": [], "relations": []}
+    return {"valid": answer is not None, "raw": answer or error,
+            "entities": scoring.score_entities(found["entities"], case["entities"]),
+            "relations": scoring.score_relations(found["relations"], case["relations"])}
 
 
 # Read the text of a page.
 def run_pages(model, case):
     prompt = "Text Recognition:" if model["name"].startswith("glm-ocr") else tasks.READ_PROMPT
-    text, complete = ollama.chat(model["name"], "", prompt, files=[case["file"]], thinking=model["thinking"])
+    text, complete = ollama.chat(model["name"], prompt, files=[case["file"]], thinking=model["thinking"])
     expected = "\n".join(case["lines"])
     return {"valid": complete, "raw": text, "style": case["style"],
             "cer": scoring.character_error_rate(text, expected), "wer": scoring.word_error_rate(text, expected)}
@@ -93,7 +151,7 @@ def run_pages(model, case):
 
 # Describe a scene in Italian; scored by the words it must mention.
 def run_scenes(model, case):
-    text, complete = ollama.chat(model["name"], "", tasks.DESCRIBE_PROMPT, files=[case["file"]],
+    text, complete = ollama.chat(model["name"], tasks.DESCRIBE_PROMPT, files=[case["file"]],
                                  thinking=model["thinking"])
     found = sum(scoring.mentions(text, [group]) for group in case["must"])
     return {"valid": complete, "raw": text, "hits": found, "expected": len(case["must"])}
@@ -107,7 +165,7 @@ def run_image_kind(model, case):
 
 # Transcribe a recording with a generative model that accepts audio.
 def run_speech(model, case):
-    text, complete = ollama.chat(model["name"], "", tasks.LISTEN_PROMPT, files=[case["file"]],
+    text, complete = ollama.chat(model["name"], tasks.LISTEN_PROMPT, files=[case["file"]],
                                  thinking=model["thinking"])
     return {"valid": complete, "raw": text, "style": case["style"],
             "wer": scoring.word_error_rate(text, case["text"])}
@@ -151,6 +209,8 @@ def speech_cases():
 TASKS = {
     "facts": (run_facts, lambda: load_cases("facts")["cases"]),
     "gate": (run_gate, lambda: load_cases("facts")["cases"]),
+    "judge": (run_judge, lambda: load_cases("conflicts")["cases"]),
+    "judge_decision": (run_judge_decision, lambda: load_cases("conflicts")["cases"]),
     "conflicts": (run_conflicts, lambda: load_cases("conflicts")["cases"]),
     "conflict_choice": (run_conflict_choice, lambda: load_cases("conflicts")["cases"]),
     "conflict_steps": (run_conflict_steps, lambda: load_cases("conflicts")["cases"]),
@@ -204,21 +264,21 @@ def run_model(name, task_names, patience):
         # The weights are read into memory; the rest is context and buffers.
         free = machine.wait_for_room(int(size * 1.1), patience)
         print(f"{name}: {size} MB on disk, {free} MB available", flush=True)
-        others = machine.runner_pids()
+        weights = ollama.weights_file(name)
         try:
             for task_name in task_names:
-                run_task(model, task_name, path, done, others)
+                run_task(model, task_name, path, done, weights)
         finally:
             ollama.unload(name)
 
 
 # Run one task, recording load time, peak memory and one row per case.
-def run_task(model, task_name, path, done, others):
+def run_task(model, task_name, path, done, weights):
     function, cases = TASKS[task_name]
     todo = [case for case in cases() if (task_name, case["id"]) not in done]
     if not todo:
         return
-    with machine.MemoryWatch(lambda: machine.runner_pids() - others) as watch:
+    with machine.MemoryWatch(lambda: machine.pids_running(weights)) as watch:
         started = time.monotonic()
         function(model, todo[0])
         first = time.monotonic() - started

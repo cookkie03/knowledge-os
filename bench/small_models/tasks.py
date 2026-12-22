@@ -1,6 +1,6 @@
 """The questions asked to the models: prompts, answer schemas and validation."""
 
-import json
+from knowledge_os.text import normalize
 
 LABELS = {
     "contradiction": "Both facts give different values for the same thing in the same context, "
@@ -20,9 +20,10 @@ FACTS_SCHEMA = {
     "type": "object",
     "properties": {"facts": {"type": "array", "maxItems": 6, "items": {
         "type": "object",
-        "properties": {"line": {"type": "integer"}, "kind": {"type": "string", "enum": list(KINDS)},
-                       "statement": {"type": "string"}},
-        "required": ["line", "kind", "statement"]}}},
+        "properties": {"quote": {"type": "string", "minLength": 1, "maxLength": 300},
+                       "kind": {"type": "string", "enum": list(KINDS)},
+                       "statement": {"type": "string", "minLength": 1, "maxLength": 300}},
+        "required": ["quote", "kind", "statement"]}}},
     "required": ["facts"],
 }
 CONFLICT_SCHEMA = {
@@ -50,20 +51,25 @@ A durable fact is something the user states about themselves, their preferences,
 decisions or dates, and that will still be useful in a future conversation.
 Do not extract: questions, requests for the current task, thanks, general knowledge, suggestions the user did not
 accept, hypothetical remarks. Most conversations contain few facts, and many contain none: then return an empty list.
-Write each statement as one complete sentence, in the language of its line, and give the number of the line.
+For each fact, first copy into quote the exact words of the conversation that state it, then write the statement as
+one complete sentence in the same language.
 
 Example:
 1. User: Il mio editor è Helix. Mi apri il file?
 2. Assistant: Fatto.
-Answer: {"facts": [{"line": 1, "kind": "preference", "statement": "L'utente usa l'editor Helix."}]}
+Answer: {"facts": [{"quote": "Il mio editor è Helix", "kind": "preference",
+"statement": "L'utente usa l'editor Helix."}]}
 
 Example:
 1. User: How do I sort a list?
 2. Assistant: Use sorted().
-Answer: {"facts": []}"""
+Answer: {"facts": []}
+
+Conversation:
+"""
 
 CONFLICT_PROMPT = "You compare two facts from a memory, in Italian or English. Say how the newer one relates to " \
-                  "the older one:\n" + "\n".join(f"- {label}: {text}" for label, text in LABELS.items())
+                  "the older one:\n" + "\n".join(f"- {label}: {text}" for label, text in LABELS.items()) + "\n\n"
 
 ENTITIES_PROMPT = """You extract named entities, and the relations the text states between them.
 Entity types: person, organization, project (software or work project), tool (software or language), place.
@@ -72,7 +78,10 @@ the old one). Use only proper names written in the text. If there are none, retu
 
 Example: "Il progetto Libeccio usa Redis."
 Answer: {"entities": [{"name": "Libeccio", "type": "project"}, {"name": "Redis", "type": "tool"}],
-"relations": [{"subject": "Libeccio", "predicate": "uses", "object": "Redis"}]}"""
+"relations": [{"subject": "Libeccio", "predicate": "uses", "object": "Redis"}]}
+
+Text:
+"""
 
 READ_PROMPT = "Transcribe all the text in this image exactly as written, line by line. Output only the text."
 DESCRIBE_PROMPT = "Descrivi questa immagine in italiano in due o tre frasi: che cosa mostra e quali scritte contiene."
@@ -95,28 +104,13 @@ def pair_text(case):
     return f"Older fact: {case['older']}\nNewer fact: {case['newer']}"
 
 
-# Decode a reply and check it by hand against its schema: a model can be cut
-# off, and the benchmark must count that as invalid. Returns None if invalid.
-def parse(text, schema):
-    try:
-        value = json.loads(text)
-    except json.JSONDecodeError:
-        return None
-    return value if _fits(value, schema) else None
-
-
-# The small part of JSON Schema used above.
-def _fits(value, schema):
-    kind = schema["type"]
-    if kind == "object":
-        if not isinstance(value, dict):
-            return False
-        return all(key in value and _fits(value[key], schema["properties"][key]) for key in schema["required"])
-    if kind == "array":
-        return isinstance(value, list) and all(_fits(item, schema["items"]) for item in value)
-    if kind == "integer":
-        return isinstance(value, int) and not isinstance(value, bool)
-    return isinstance(value, str) and ("enum" not in schema or value in schema["enum"])
+# The number of the line a quotation comes from, or None when it is invented.
+def line_of(quote, lines):
+    wanted = normalize(quote).casefold().strip(" .")
+    for number, line in enumerate(lines, 1):
+        if wanted and wanted in normalize(line).casefold():
+            return number
+    return None
 
 
 # One yes/no question per line: does it hold a durable fact?
@@ -171,3 +165,18 @@ def relation_from_steps(answers):
 # Which kind of image is it? Used to choose between reading and describing.
 def image_question():
     return {"kind": {"type": "choice", "instructions": "What does the image show?", "criteria": dict(IMAGE_KINDS)}}
+
+
+# The two questions of knowledge_os.classifier for a decision model, which
+# picks an option instead of writing JSON.
+def judge_questions():
+    return {
+        "same_thing": {"type": "choice",
+                       "instructions": "Do the two statements describe the same property of the same thing?",
+                       "criteria": {"yes": "Same property of the same thing.",
+                                    "no": "Different things, places, projects or properties."}},
+        "relation": {"type": "choice", "instructions": "How do the two statements relate?",
+                     "criteria": {"same": "They say the same thing in other words.",
+                                  "compatible": "They say different things that can both be true at the same time.",
+                                  "incompatible": "They cannot both be true at the same time."}},
+    }
