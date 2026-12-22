@@ -53,7 +53,8 @@ first. ADR 12 asks for a resource check before the local model and left it open.
    a process, is always below `MemoryMax`, which kills it. The measured nightly
    peak is about 1.4 GB, file cache included; the limits are 2G and 3G, with one
    core of CPU. After an out-of-memory kill the sync unit still goes on to the
-   dream and the backup. The MCP server has only a `MemoryMax`, because it
+   dream. The backup has a unit and timer of its own (issue #29), so a sync
+   that waits for memory never holds it up. The MCP server has only a `MemoryMax`, because it
    answers searches. Ollama is another service, with limits of its own.
 
 ## Interface
@@ -91,9 +92,8 @@ and contains no resource check. A `ShiftOver` stops the model step, not the cycl
 
 - Background work is slower on purpose: resting alone adds half of the working
   time by default. `rest = 0` removes it.
-- On a machine that never has room, a nightly job waits for days and the
-  backup behind it waits too. The job says so, and Cancel lets the unit go on
-  to its next step.
+- On a machine that never has room, a nightly job waits for days. The job says
+  so, and Cancel stops it. Backups go on every night all the same.
 - The checks are estimates: another program can take the memory right after
   one. Small units, the systemd limits and the checkpoints cover that case.
 - Without `/proc` (macOS) the memory checks are skipped; turns, priority to

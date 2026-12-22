@@ -77,6 +77,8 @@ DEFAULTS = {
     },
     "backup": {
         "keep": 7,
+        # Folder on another disk, such as a mounted NAS share; "" for none.
+        "target": "",
     },
     "dashboard": {
         "host": "127.0.0.1",
@@ -228,6 +230,19 @@ def _validate_background(section):
             raise ConfigError(f"background.{key} {value!r} must be a number, 0 or more")
 
 
+# Validate the [backup] table. The target is not resolved or looked at here:
+# every command loads the configuration, and none but the backup should wait
+# for a network share that does not answer.
+def _validate_backup(section):
+    if not isinstance(section, dict):
+        raise ConfigError("[backup] must be a table")
+    target = section.get("target")
+    if not isinstance(target, str):
+        raise ConfigError("backup.target must be a folder path")
+    if target and not os.path.isabs(os.path.expanduser(os.path.expandvars(target))):
+        raise ConfigError(f"backup.target {target!r} must be an absolute path")
+
+
 # Validate the [history] table (ADR 14); returns an error message or "".
 def _history_error(section):
     if not isinstance(section, dict):
@@ -279,6 +294,7 @@ def load_config(path=None):
     _validate_dashboard(config["dashboard"])
     _validate_llm(config["llm"])
     _validate_background(config["background"])
+    _validate_backup(config["backup"])
     _validate_allowed_hosts(config["mcp"]["allowed_hosts"])
     problem = _history_error(config["history"])
     if problem:

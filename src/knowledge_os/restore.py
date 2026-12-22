@@ -84,7 +84,7 @@ def resolve_backup(config, name):
 
 # Open a backup read-only. Nothing is ever written to a backup, so it is
 # opened as immutable: SQLite then creates no -shm or -wal file next to it.
-def _open_backup(path):
+def open_backup(path):
     uri = "file:" + urllib.parse.quote(str(path)) + "?mode=ro&immutable=1"
     db = sqlite3.connect(uri, uri=True)
     db.row_factory = sqlite3.Row
@@ -95,7 +95,7 @@ def _open_backup(path):
 # confirmation the owner sees before a restore.
 def backup_details(config, name):
     path = resolve_backup(config, name)
-    db = _open_backup(path)
+    db = open_backup(path)
     try:
         return {
             "name": name,
@@ -113,7 +113,7 @@ def backup_details(config, name):
 # Refuse a backup that is damaged, newer than this program, or built with
 # another embedding model. Runs before anything changes.
 def _check_backup(db, path):
-    source = _open_backup(path)
+    source = open_backup(path)
     try:
         try:
             verdict = source.execute("PRAGMA integrity_check").fetchone()[0]
@@ -182,7 +182,7 @@ def restore(db, config, name, log=print):
         staged = sqlite3.connect(str(staged_path), isolation_level=None)
         try:
             staged.row_factory = sqlite3.Row
-            source = _open_backup(path)
+            source = open_backup(path)
             try:
                 source.backup(staged)
             finally:

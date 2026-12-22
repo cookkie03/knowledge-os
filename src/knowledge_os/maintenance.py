@@ -7,6 +7,7 @@ from pathlib import Path
 
 import numpy as np
 
+from .backups import remove_stale_partials
 from .ingest.pipeline import IngestLock
 from .store import documents, vectors
 from .store.db import bump_generation, generation, get_meta, run_in_transaction, set_embedding_identity, set_meta
@@ -140,6 +141,7 @@ def backup(db, config, keep=None):
     keep = int(config["backup"]["keep"] if keep is None else keep)
     folder = Path(config["data_dir"]) / "backups"
     folder.mkdir(parents=True, exist_ok=True)
+    remove_stale_partials(folder)
     moment = datetime.datetime.now()
     stamp = moment.strftime("%Y%m%d-%H%M%S")
     while (folder / f"kos-{stamp}.db").exists():

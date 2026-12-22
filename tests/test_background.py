@@ -400,7 +400,7 @@ def _unit(name):
 
 def test_unit_limits_slow_a_job_down_before_they_kill_it():
     sizes = {"M": 1, "G": 1024}
-    for name in ("kos-sync.service", "kos-capture.service", "kos-dashboard.service"):
+    for name in ("kos-sync.service", "kos-capture.service", "kos-backup.service", "kos-dashboard.service"):
         unit = _unit(name)
         high, limit = unit["MemoryHigh"], unit["MemoryMax"]
         assert int(high[:-1]) * sizes[high[-1]] < int(limit[:-1]) * sizes[limit[-1]]

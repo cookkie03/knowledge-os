@@ -3,10 +3,10 @@
 "use strict";
 
 const JOB_INFO = {
-  ingest: ["systemctl --user start kos-sync.service", "The nightly sync, now: ingest of all sources, then dream, then backup. Takes the ingest lock; usually several minutes. Progress shows under Jobs."],
+  ingest: ["systemctl --user start kos-sync.service", "The nightly sync, now: ingest of all sources, then dream. Takes the ingest lock; usually several minutes. Progress shows under Jobs."],
   capture: ["systemctl --user start kos-capture.service", "Targeted run over session sources. No lock, no deletions."],
   dream: ["kos dream", "Promotes candidate facts with enough evidence and reports similar facts. Result under Jobs."],
-  backup: ["kos backup", "Writes a consistent copy of the database and prunes old copies."],
+  backup: ["kos backup", "Writes a consistent copy of the database and prunes old copies. With a backup target it is also copied there."],
 };
 
 const card = (title, ...content) => h("div", { class: "card" }, h("h2", {}, title), ...content);
@@ -113,7 +113,7 @@ function factsTable(facts) {
 }
 
 function unitsTable(units) {
-  return table(["Unit", "Last", "Result", "Next"], ["sync", "capture", "mcp"].map((key) => {
+  return table(["Unit", "Last", "Result", "Next"], ["sync", "capture", "backup", "mcp"].map((key) => {
     const unit = units[key] || {};
     const service = unit.service;
     const state = service ? (service.active_state === "active" || service.active_state === "activating" ? service.active_state : service.result || service.active_state) : "unknown";

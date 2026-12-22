@@ -1,0 +1,12 @@
+[Unit]
+Description=Back up the Knowledge OS database every night
+
+[Timer]
+# Normally after the sync has finished. When it has not, the backup is still
+# consistent and holds everything committed so far.
+OnCalendar=*-*-* 05:30:00
+RandomizedDelaySec=15min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

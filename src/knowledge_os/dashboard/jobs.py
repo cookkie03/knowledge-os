@@ -116,7 +116,7 @@ def _spawn(config, kind, args):
     return {"started": kind, "message": f"started kos {kind}"}
 
 
-# Start ingest or capture through its systemd unit (v1 behaviour).
+# Start ingest, capture or backup through its systemd unit (v1 behaviour).
 def _start_unit(config, kind):
     _read(config, lambda db: _check_not_running(db, kind))
     service = system.STARTABLE[kind]
@@ -212,7 +212,8 @@ def cancel(config, job_id):
     if job["status"] != "running":
         raise JobError(409, f"job {job_id} is {job['status']}, not running")
     if job["origin"] == "systemd":
-        service = system.STARTABLE["capture"] if job["kind"] == "capture" else system.STARTABLE["ingest"]
+        # The sync unit runs both ingest and dream.
+        service = system.STARTABLE.get(job["kind"], system.STARTABLE["ingest"])
         ok, message = system.stop(service)
         if not ok:
             raise JobError(409, message)
@@ -246,7 +247,7 @@ def retry(config, job_id):
     for item in job["args"]:
         args.append(str(item))
     if job["kind"] in system.STARTABLE and not args:
-        # A full ingest or capture goes through its unit again (spec v3 section 4).
+        # A full ingest, a capture or a backup goes through its unit again (spec v3 section 4).
         return start(config, job["kind"], {})
     with _lock:
         _read(config, lambda db: _check_not_running(db, job["kind"]))

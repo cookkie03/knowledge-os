@@ -4,6 +4,7 @@ import sys
 
 from .. import background, memory
 from ..agents import integrations
+from ..backups import BackupTargetError
 from ..embedding import EmbeddingError
 from ..ingest import pipeline
 from ..jobrun import origin, tracked
@@ -97,6 +98,6 @@ def main(argv=None):
         print(f"postponed: {error}", file=sys.stderr)
         return POSTPONED_STATUS
     except (pipeline.IngestError, EmbeddingError, StoreError, memory.FactError,
-            integrations.IntegrationError, RestoreError, ValueError) as error:
+            integrations.IntegrationError, RestoreError, BackupTargetError, ValueError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1

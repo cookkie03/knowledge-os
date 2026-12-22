@@ -236,9 +236,11 @@ kos capture [TRANSCRIPT|URI...] [--source S] | kos hook EVENT
 
 ## Operations
 
-- `deploy/systemd/kos-sync.timer` runs `ingest`, `dream` and `backup` every night;
+- `deploy/systemd/kos-sync.timer` runs `ingest` and `dream` every night;
+  `kos-backup.timer` backs up the database afterwards, on its own schedule;
   `kos-capture.timer` saves new agent sessions every 15 minutes (`install.sh`
-  enables both). Backups use SQLite's online backup API and rotate.
+  enables all three). Backups use SQLite's online backup API and rotate;
+  `[backup] target` adds a copy on another disk, such as a mounted NAS share.
 - `kos doctor` exits non-zero when something is broken, so it can gate scripts.
 - Changing the embedding model is detected (`kos doctor`, `kos ingest` refuse to
   mix vectors); `kos reindex` re-embeds everything.
@@ -247,8 +249,7 @@ kos capture [TRANSCRIPT|URI...] [--source S] | kos hook EVENT
 
 - Secret scrubbing is pattern-based (known token formats, labelled
   credentials); there is no entropy-based detection of unlabelled secrets yet.
-- Backups are rotated on the same disk as the database; copying the backup
-  directory off the machine is left to the user's own backup tooling.
+- Backups stay on the same disk as the database unless `[backup] target` is set.
 - Conflicts between facts are found by similarity and sentence form; two facts
   that contradict each other in very different words are not detected.
 - Near-duplicate detection compares embeddings pairwise rather than with MinHash
@@ -285,6 +286,7 @@ src/knowledge_os/
   memory.py         facts: remember, recall, confirm, retire, supersede
   dreaming.py       nightly consolidation; conflicts.py, validity.py: its rules
   review.py         decisions on proposed changes
+  backups.py        copy to the backup target, check of the newest backup
   maintenance.py    duplicate reports, backups, re-indexing
   store/            SQLite schema and queries, memory-mapped vector snapshot
   embedding.py      Ollama adapter + deterministic test adapter
