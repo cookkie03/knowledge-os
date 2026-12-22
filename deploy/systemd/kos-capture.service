@@ -5,6 +5,18 @@ Description=Knowledge OS session capture (Claude Code, Codex, OpenCode)
 Type=oneshot
 Nice=10
 IOSchedulingClass=idle
+# Second line of defence (ADR 13): kos already waits for memory and rests
+# between units of work. MemoryHigh slows the job down well before MemoryMax
+# kills it; a run usually peaks below 50M. CPUQuota is
+# one of the machine's cores, CPUWeight lets everything else go first, and the
+# kernel prefers this job as a victim over a program in use. Embedding runs
+# inside Ollama and is not covered by these limits.
+CPUQuota=100%
+CPUWeight=20
+MemoryHigh=1G
+MemoryMax=2G
+MemorySwapMax=512M
+OOMScoreAdjust=500
 Environment=PATH=@PATH@
 # Recorded as the origin of the jobs this unit runs (ADR 7).
 Environment=KOS_JOB_ORIGIN=systemd

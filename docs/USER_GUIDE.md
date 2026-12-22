@@ -240,7 +240,13 @@ skipped without being read.
 
 The first run is the slow one, because every passage has to be embedded on the
 CPU. Expect about 1–4 seconds per chunk on a small machine. An interrupted run
-loses nothing: start it again and it continues.
+loses nothing: start it again and it continues, even in the middle of a long
+document.
+
+Indexing is deliberately calm. It waits when the machine is short of memory,
+gives way to searches and rests between passages, so it can run while you work.
+`kos status` says when a job is waiting and why. See "Running on a small
+machine" in section 9 to change this.
 
 There are two guards:
 
@@ -518,8 +524,9 @@ Only facts recorded after you turn it on are read. If the model is missing, slow
 or answers nonsense, the result of the rules stands. The outcome is in the
 `model` part of the dream report.
 
-The model runs only behind a check of the machine's free memory. This version
-does not include that check yet, so the report says `skipped`.
+Before each question Knowledge OS checks that the model fits in the free memory
+and unloads the embedding model. If there is no room for 10 minutes, the step
+stops, the report says why, and the next night goes on from there.
 
 ## 8. Duplicates
 
@@ -567,7 +574,33 @@ the restored data at once. The dashboard's Jobs section offers the same.
 
 **Changing the embedding model.** Edit `[embedding] model` and `dimensions`.
 `kos ingest` then refuses to mix vectors from two models. Run `kos reindex`
-to embed everything again.
+to embed everything again. If it is interrupted, run it again and it continues.
+
+### Running on a small machine
+
+Ingest, capture, reindex and the nightly model questions wait instead of
+failing when there is no room, and use one model at a time (ADR 13):
+
+```toml
+[background]
+min_available_mb = 1000      # memory to leave to other programs
+max_memory_pressure = 20     # % of time programs may be stuck waiting for memory
+rest = 0.5                   # pause after each step, as a share of its duration
+```
+
+Raise `rest` for a cooler, quieter machine; set it to `0` for a first import on
+a machine nobody is using. A waiting job shows `waiting: ...` in `kos status`
+and in the dashboard. A capture started at the end of a session gives up after 10
+minutes (exit status 75) and the capture timer saves the session later.
+
+The systemd units also carry limits, in case something goes wrong: the nightly
+sync may use one CPU core, is slowed down above 2 GB of memory and killed at 3
+GB, and continues the next night. To change them, use
+`systemctl --user edit kos-sync.service`. Re-run `./install.sh` after an upgrade
+to install new unit files.
+
+Ollama is a separate service. On a machine with little memory, two settings of
+its own help: `OLLAMA_MAX_LOADED_MODELS=1` and `OLLAMA_NUM_PARALLEL=1`.
 
 ### Dashboard
 
@@ -674,6 +707,7 @@ the words of the prompt instead, without facts, and notes the fallback in
 | `kos doctor`: Ollama not reachable | start Ollama (`systemctl start ollama` or `ollama serve`) and pull the model in `[embedding] model` |
 | A session is missing from search | run `kos capture` and check `journalctl --user -u kos-capture.service`; the source must be in the configuration |
 | The prompt hook adds nothing | nothing cleared `min_score`, or Ollama was busy with an ingest past `timeout`; see `hooks.log` |
+| A job shows `waiting: ...` | it goes on by itself when there is room; close something, or lower `[background] min_available_mb` |
 | `another ingest is already running` | wait for it to finish (`kos status`), or check `systemctl --user list-units 'kos*'` |
 | `source ... would delete N of M documents` | a disk is unmounted or a token expired; fix the source, or pass `--allow-mass-delete` if the deletion is intended |
 | Drive: `rateLimitExceeded` | use your own rclone client ID (section 3) and run again; finished files are kept |

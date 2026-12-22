@@ -277,13 +277,14 @@ def snapshot(db):
     return {"running": stored.list_jobs(db, status="running"), "recent": stored.list_jobs(db, limit=RECENT_LIMIT)}
 
 
-# Cheap value that changes when a job starts, makes progress or ends (for
+# Cheap value that changes when a job starts, makes progress, waits or ends (for
 # live updates).
 def fingerprint(db):
     row = db.execute(
         "SELECT COALESCE(MAX(id), 0), "
         "(SELECT COALESCE(SUM(done), 0) FROM jobs WHERE status = 'running'), "
         "(SELECT COUNT(*) FROM jobs WHERE status = 'running'), "
+        "(SELECT COALESCE(GROUP_CONCAT(stage), '') FROM jobs WHERE status = 'running'), "
         "(SELECT COALESCE(MAX(finished_at), '') FROM jobs) FROM jobs"
     ).fetchone()
     return tuple(row)

@@ -172,6 +172,11 @@ validity) with its evidence, waiting for review with `kos review`.
 **Local model tasks**: the opt-in nightly uses of the local model
 (`conflicts`, `facts`, `graph`), each switched on by the owner (ADR 12).
 
+**Background work**: work nobody waits for (ingest, capture, reindex, the
+model step of a dream). It runs in small units that wait for room (ADR 13).
+
+**Waiting job**: a running job that has no room to go on; its stage says why.
+
 **Embedding-free fallback**: the search path used when the embedder is
 unavailable: keyword and identifier hits, plus projects named in the query,
 seed PPR over the document and project edges (ADR 10).

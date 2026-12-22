@@ -23,6 +23,12 @@ url = "http://127.0.0.1:11434"
 model = "qwen3-embedding:0.6b"
 dimensions = 512
 
+# Indexing waits for free memory and rests between passages.
+# [background]
+# min_available_mb = 1000
+# max_memory_pressure = 20
+# rest = 0.5
+
 # One [[sources]] table per source. Types: chatgpt-export, claude-export,
 # claude-code, codex, opencode, files, gdrive, jsonl, notion.
 

@@ -7,6 +7,10 @@ Type=simple
 ExecStart=@KOS@ mcp --transport streamable-http --host 127.0.0.1 --port 8743
 Restart=on-failure
 RestartSec=5
+# Only a guard against a leak: searches need low latency, so there is no CPU
+# limit and no MemoryHigh. The vector snapshot takes about 220 MB per 100,000
+# passages. A server killed for memory is started again.
+MemoryMax=2G
 
 [Install]
 WantedBy=default.target

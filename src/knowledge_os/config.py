@@ -70,6 +70,11 @@ DEFAULTS = {
         "mass_delete_ratio": 0.5,
         "mass_delete_min_documents": 20,
     },
+    "background": {
+        "min_available_mb": 1000,
+        "max_memory_pressure": 20,
+        "rest": 0.5,
+    },
     "backup": {
         "keep": 7,
     },
@@ -204,6 +209,17 @@ def _validate_llm(section):
         raise ConfigError("llm.enabled needs llm.model, the name of an installed Ollama model")
 
 
+# Validate the [background] table (ADR 13): three numbers, none negative. A
+# text value would otherwise fail in the middle of a nightly job.
+def _validate_background(section):
+    if not isinstance(section, dict):
+        raise ConfigError("[background] must be a table")
+    for key in ("min_available_mb", "max_memory_pressure", "rest"):
+        value = section.get(key)
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value < float("inf"):
+            raise ConfigError(f"background.{key} {value!r} must be a number, 0 or more")
+
+
 # Validate mcp.allowed_hosts: plain host names only. A scheme, path, port or
 # wildcard would silently never match the Host header the server compares it to.
 def _validate_allowed_hosts(hosts):
@@ -233,6 +249,7 @@ def load_config(path=None):
     _validate_sources(config["sources"])
     _validate_dashboard(config["dashboard"])
     _validate_llm(config["llm"])
+    _validate_background(config["background"])
     _validate_allowed_hosts(config["mcp"]["allowed_hosts"])
     data_dir = os.environ.get("KOS_DATA_DIR") or config["data_dir"]
     config["data_dir"] = str(expand_path(data_dir))

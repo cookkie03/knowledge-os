@@ -23,6 +23,14 @@ import urllib.request
 import numpy as np
 
 from . import embedding_status
+from .background import note_interactive
+
+# Background work sends few texts per request, because a search that arrives
+# meanwhile has to wait for the request in progress.
+BACKGROUND_BATCH = 2
+# It also outlasts a restart of Ollama: 12 attempts wait about 6 minutes.
+BACKGROUND_ATTEMPTS = 12
+MAX_RETRY_DELAY = 60
 
 
 class EmbeddingError(RuntimeError):
@@ -60,6 +68,9 @@ class OllamaEmbedder:
         # Data directory where each query's outcome is recorded for the
         # dashboard (see embedding_status); None records nothing.
         self.status_dir = status_dir
+        # A background.Background when this process does background work; then
+        # every request waits for room and is followed by a rest (ADR 13).
+        self.background = None
 
     # POST one batch. Transient failures (connection reset, 5xx while the model
     # loads) are retried with backoff; a 4xx means a bad request and is final.
@@ -96,7 +107,7 @@ class OllamaEmbedder:
                 # HTTPException covers a reply cut short (IncompleteRead).
                 last_error = EmbeddingError(f"cannot reach Ollama at {self.url}: {error}")
             if attempt + 1 < attempts:
-                time.sleep(2 ** attempt)
+                time.sleep(min(2 ** attempt, MAX_RETRY_DELAY))
         raise last_error
 
     # Embed a list of documents into vectors.
@@ -104,8 +115,14 @@ class OllamaEmbedder:
         if not texts:
             return np.zeros((0, self.dimensions), dtype=np.float32)
         rows = []
-        for start in range(0, len(texts), self.batch_size):
-            rows.extend(self._post(texts[start:start + self.batch_size], self.timeout))
+        if self.background is None:
+            for start in range(0, len(texts), self.batch_size):
+                rows.extend(self._post(texts[start:start + self.batch_size], self.timeout))
+            return normalize_rows(rows, self.dimensions)
+        size = min(self.batch_size, BACKGROUND_BATCH)
+        for start in range(0, len(texts), size):
+            with self.background.step(self.model, self.url):
+                rows.extend(self._post(texts[start:start + size], self.timeout, attempts=BACKGROUND_ATTEMPTS))
         return normalize_rows(rows, self.dimensions)
 
     # Queries get the model's instruction prefix; documents do not. A query is
@@ -117,6 +134,7 @@ class OllamaEmbedder:
         if self._last_query is not None and self._last_query[0] == text:
             return self._last_query[1]
         started = time.monotonic()
+        note_interactive(self.status_dir)
         try:
             rows = self._post([self.query_instruction + text], self.query_timeout, attempts=1)
             vector = normalize_rows(rows, self.dimensions)[0]
@@ -153,6 +171,7 @@ class HashEmbedder:
         self.model = model
         self.dimensions = int(dimensions)
         self.query_timeout = None
+        self.background = None
 
     # Compute a hash vector for text.
     def _vector(self, text):
