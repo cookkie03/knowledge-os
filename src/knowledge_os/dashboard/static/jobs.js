@@ -24,7 +24,7 @@ function progressBar(job) {
   // A <progress> element: inline styles are refused by the page's CSP.
   const bar = job.total > 0 ? h("progress", { max: String(job.total), value: String(Math.min(job.done, job.total)) }) : null;
   const count = job.total > 0 ? " · " + number(job.done) + " / " + number(job.total) : "";
-  return h("div", {}, bar, h("span", { class: "muted" }, (job.stage || "starting") + count));
+  return h("div", {}, job.waiting ? pill("waiting", "warn") : null, bar, h("span", { class: "muted" }, (job.stage || "starting") + count));
 }
 
 function cancelButton(job) {

@@ -14,8 +14,11 @@ Properties:
 - *incremental*: unchanged documents are skipped by fingerprint, and
   unchanged text inside a changed document is never re-embedded (content
   addressing), so renames and moves cost zero embedding calls;
-- *resumable*: every document commits on its own; an interrupted run simply
-  continues where it stopped next time;
+- *resumable*: every document commits on its own, and a long one saves the
+  chunks embedded so far; an interrupted run simply continues where it
+  stopped next time;
+- *patient*: with a ``Background`` it waits for memory instead of failing, and
+  gives way to searches (ADR 13);
 - *exclusive*: an advisory lock file allows one ingest at a time;
 - *fail-soft per document*: a file that cannot be converted is logged and
   counted, and the run goes on. Embedding failures (Ollama down) and an
@@ -28,6 +31,7 @@ import os
 import time
 from pathlib import Path
 
+from ..background import Postponed
 from ..embedding import EmbeddingError
 from ..scrub import scrub
 from ..store import documents, runs, vectors
@@ -41,6 +45,10 @@ from .sources.errors import SourceUnavailable
 # log before the work starts: on a CPU it can take hours, and the periodic
 # progress line only comes every 25 documents.
 LARGE_DOCUMENT_CHUNKS = 200
+
+# New chunks of one document embedded between two checkpoints: at most this
+# much embedding is lost when a run is killed.
+CHECKPOINT_CHUNKS = 32
 
 
 class IngestError(RuntimeError):
@@ -120,9 +128,16 @@ def _embed_and_write(db, embedder, source_name, doc, fingerprint, digest, chunks
         log(f"{source_name}: embedding {len(pending)} new chunks for one document; this may take a while")
     if pending:
         hashes = list(pending)
-        matrix = embedder.embed_documents([pending[value] for value in hashes])
-        for row, value in enumerate(hashes):
-            new_vectors[value] = matrix[row].tobytes()
+        for start in range(0, len(hashes), CHECKPOINT_CHUNKS):
+            part = hashes[start:start + CHECKPOINT_CHUNKS]
+            matrix = embedder.embed_documents([pending[value] for value in part])
+            saved = []
+            for row, value in enumerate(part):
+                new_vectors[value] = matrix[row].tobytes()
+                saved.append({"hash": value, "text": pending[value]})
+            # The last part commits together with the document.
+            if start + CHECKPOINT_CHUNKS < len(hashes):
+                documents.store_chunks(db, saved, new_vectors)
     documents.write_document(db, source_name, doc, fingerprint, digest, chunks, new_vectors)
     return len(new_vectors)
 
@@ -174,9 +189,10 @@ def _no_progress(stage, done=0, total=0):
 # limits it to the items with those file paths or URIs. `limit` caps how many
 # documents are loaded. All three make the run deliberately partial.
 # `progress(stage, done, total)`, when given, is told what the run is doing
-# (ADR 7); it is called between transactions, never inside one.
+# (ADR 7); it is called between transactions, never inside one. `background`,
+# when given, makes each load wait for free memory (ADR 13).
 def ingest_source(db, embedder, config, source, log, force=False, allow_mass_delete=False,
-                  targeted=False, only=None, limit=None, progress=None):
+                  targeted=False, only=None, limit=None, progress=None, background=None):
     name = source["name"]
     adapter = adapter_for(source)
     stats = {"scanned": 0, "added": 0, "updated": 0, "unchanged": 0, "deleted": 0, "empty": 0,
@@ -239,6 +255,8 @@ def ingest_source(db, embedder, config, source, log, force=False, allow_mass_del
             if limit is not None and processed >= limit:
                 break
             processed += 1
+            if background is not None:
+                background.wait_for_room()
             try:
                 doc = adapter.load(source, ref)
             except (EmbeddingError, SourceUnavailable):
@@ -292,11 +310,6 @@ def ingest_source(db, embedder, config, source, log, force=False, allow_mass_del
                     gone.append(uri)
             check_mass_delete(name, len(existing), len(gone), config, allow_mass_delete)
             stats["deleted"] = documents.delete_documents(db, name, gone)
-        if full_run:
-            # Only full runs collect orphaned chunks (an updated document
-            # leaves its old ones behind): a targeted run may race a full run
-            # that is about to reuse them.
-            documents.collect_garbage(db)
         stats["seconds"] = round(time.monotonic() - started, 1)
         if full_run:
             runs.record_source_run(db, name, "ok", stats)
@@ -313,7 +326,7 @@ def ingest_source(db, embedder, config, source, log, force=False, allow_mass_del
 # is reported and the next one still runs; the call returns
 # {source name: stats or {"error": message}}.
 def run(db, embedder, config, names=None, log=print, force=False, allow_mass_delete=False,
-        targeted=False, only=None, limit=None, progress=None):
+        targeted=False, only=None, limit=None, progress=None, background=None):
     check_embedding_identity(db, embedder.model, embedder.dimensions)
     selected = []
     for source in config["sources"]:
@@ -337,19 +350,29 @@ def run(db, embedder, config, names=None, log=print, force=False, allow_mass_del
     if not targeted:
         lock.acquire()
     results = {}
+    unfinished = False
     try:
         for source in selected:
             try:
                 results[source["name"]] = ingest_source(
                     db, embedder, config, source, log, force=force, allow_mass_delete=allow_mass_delete,
                     targeted=targeted, only=only, limit=limit, progress=progress,
+                    background=background,
                 )
                 log(f"{source['name']}: done {results[source['name']]}")
-            except KeyboardInterrupt:
+            except (KeyboardInterrupt, Postponed):
                 raise
             except Exception as error:
+                unfinished = unfinished or isinstance(error, EmbeddingError)
                 results[source["name"]] = {"error": str(error)}
                 log(f"{source['name']}: FAILED: {error}")
+        if not targeted and not unfinished:
+            # Only full runs collect orphaned chunks (an updated document
+            # leaves its old ones behind): a targeted run may race a full run
+            # that is about to reuse them. It is done once, after every
+            # source, and not when the embedder gave out: orphans can also be
+            # the checkpoint of a long document, which the next run reuses.
+            documents.collect_garbage(db)
         vectors.refresh(db, config["data_dir"], embedder.dimensions)
     finally:
         lock.release()

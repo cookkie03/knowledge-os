@@ -45,6 +45,21 @@ def existing_chunk_hashes(db, hashes):
     return found
 
 
+# Checkpoint of a long document: store some of its chunks before the document
+# itself, so that an interrupted run does not embed them again (ADR 13). Until
+# the document is written they belong to no document: searches skip them and
+# collect_garbage removes them.
+def store_chunks(db, chunks, vectors):
+    return run_in_transaction(db, _store_chunks, chunks, vectors)
+
+
+# Insert chunks that are not stored yet. A concurrent capture may have added one.
+def _store_chunks(db, chunks, vectors):
+    for chunk in chunks:
+        db.execute("INSERT OR IGNORE INTO chunks (hash, text, vector) VALUES (?, ?, ?)",
+                   (chunk["hash"], chunk["text"], vectors[chunk["hash"]]))
+
+
 # Insert or replace one document with its ordered chunks.
 #
 # `chunks` is a list of {"hash", "text"} in reading order. `vectors` maps the

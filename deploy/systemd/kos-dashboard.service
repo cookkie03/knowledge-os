@@ -7,6 +7,11 @@ Type=simple
 ExecStart=@KOS@ dashboard
 Restart=on-failure
 RestartSec=5
+# A guard against a leak. Jobs started from the page run inside this unit: one
+# of them being killed for memory must not take the page down with it.
+MemoryHigh=2G
+MemoryMax=3G
+OOMPolicy=continue
 
 [Install]
 WantedBy=default.target

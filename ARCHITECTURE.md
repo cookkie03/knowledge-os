@@ -19,11 +19,12 @@ Terms are defined in [docs/GLOSSARY.md](docs/GLOSSARY.md); decisions are in
 | `resolution.py` | Finds the conflicts of one fact, opens proposals, applies the automatic rule |
 | `dreaming.py` | The nightly cycle: promotion, comparison of changed facts, checkpoint, report |
 | `review.py` | Decisions on proposals (`kos review`) |
-| `llm.py`, `nightshift.py` | The optional local model (ADR 12): provider and answer checking; the limits of a night (time budget, resource check) |
+| `llm.py`, `nightshift.py` | The optional local model (ADR 12): provider and answer checking; the limits of a night (time budget; the resource check is `background.py`) |
 | `classifier.py` | Conflict classification with that model, called by `dreaming.py` when `[llm] conflicts` is on |
 | `maintenance.py` | Duplicate reports, backups, re-indexing |
 | `restore.py`, `purge.py` | `kos restore` (ADR 8); deleting a removed source's documents (`python -m knowledge_os.purge`, ADR 9) |
 | `jobrun.py` | Runs a long command as a recorded job: progress, SIGTERM as cancel (ADR 7) |
+| `background.py` | Room for background work (ADR 13): wait for memory, give way to searches, one heavy model at a time, rest |
 | `store/` | Persistent state: `db.py` (schema, connection, transactions, generation, embedding identity), `documents.py` (documents, chunks, provenance, lexical search), `facts.py` (facts, events, what was known at a past moment), `proposals.py` (proposals table, contested facts), `runs.py` (run status, counts), `vectors.py` (memory-mapped vector snapshot), `jobs.py` (jobs table), `sources.py` (sources table) |
 | `embedding.py` | Ollama embedder and the deterministic offline embedder |
 | `scrub.py` | Secret scrubber applied before anything is stored or embedded |
@@ -36,7 +37,7 @@ Imports point from the outside in, never back:
 
 ```text
 cli, purge  ->  agents, dashboard  ->  search, dreaming, review, memory, maintenance, restore, jobrun, ingest  ->  store  ->  text, config, validity
-                                         \-> embedding, scrub
+                                         \-> embedding, scrub, background
 ```
 
 `store` knows nothing about source types, search or agents: it stores source rows as plain settings. There are no import
@@ -53,8 +54,8 @@ transaction. Items a scan found but could not read (an unparsable record, a
 file over `max_bytes`) come back as *problem entries*: they are logged and
 counted, their documents are kept, and a problem of unknown identity skips
 deletions for that run. Mirror sources then delete vanished documents behind
-the mass-deletion guard, orphan chunks are collected, and the vector snapshot
-is refreshed. An archive document is never replaced by an empty one. An adapter
+the mass-deletion guard. At the end of the run orphan chunks are collected and the
+vector snapshot is refreshed. An archive document is never replaced by an empty one. An adapter
 whose listing can be incomplete (Notion, ADR 16) gets the indexed uris and
 confirms each absence itself; one whose whole origin is out of reach aborts
 its source.
@@ -63,6 +64,14 @@ its source.
 `python -m knowledge_os capture <transcript>`; the timer runs `kos capture`.
 Both are *targeted* runs of the same pipeline over session sources: no lock,
 no deletions, no garbage collection, so they can run next to a full ingest.
+
+**Background work** (ingest, capture, reindex, the model step of a dream; ADR
+13). The CLI gives each of these jobs a `Background`. Before every small unit
+(two texts to embed, one file to load, one model question) it waits until there
+is memory, no search is running and no other job uses a model; afterwards it
+rests. A waiting job shows the reason as its stage. A long document saves its
+embedded chunks as it goes and a reindex saves its position, so a killed job
+continues where it was.
 
 **Search** (`kos search`, MCP `search`, prompt hook). Embed the query, score
 every chunk in the memory-mapped snapshot, add chunks that contain an
@@ -88,13 +97,15 @@ rules found nothing about. Every question goes through a `Shift`, which stops at
 the time budget or when `may_continue` reports too few resources. The position
 (`meta.dream_classifier`) is saved with each answer. The model can add a proposal
 or an opinion; it cannot change a fact, and its failure does not fail the cycle.
-Without a resource check the step does not run: `kos dream` passes none yet, so
-it reports `skipped`.
+`kos dream` passes the check of `background.py`; without one the step does not
+run and reports `skipped`.
 
 ## Invariants
 
 - Every chunk has a vector of the recorded embedding identity; a document and
-  the vectors of its new chunks commit together.
+  the vectors of its new chunks commit together. A chunk without a document is
+  a checkpoint of unfinished work: it is never returned by a search, and only a
+  full run in which embedding never failed collects it.
 - No source of a piece of content is ever lost: identical text is one chunk
   linked to every document that contains it.
 - An active fact changes without a person only through the automatic

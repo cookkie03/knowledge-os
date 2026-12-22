@@ -22,6 +22,9 @@ STATUSES = ("running", "ok", "failed", "cancelled", "lost")
 END_STATUSES = ("ok", "failed", "cancelled", "lost")
 KEEP_JOBS = 1000
 MAX_TEXT_CHARS = 2000
+# A running job that waits for memory or for its turn says so in its stage
+# (ADR 13); readers get the reason in the `waiting` field of the job.
+WAITING_PREFIX = "waiting: "
 
 
 # True while a process with this id exists on this machine. A process owned
@@ -45,6 +48,9 @@ def _job_dict(row):
     job["args"] = json.loads(job["args"] or "[]")
     if job["status"] == "running" and not is_alive(job["pid"]):
         job["status"] = "lost"
+    job["waiting"] = ""
+    if job["status"] == "running" and job["stage"].startswith(WAITING_PREFIX):
+        job["waiting"] = job["stage"][len(WAITING_PREFIX):]
     return job
 
 
