@@ -5,6 +5,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+from .. import backups, restore
 from ..agents import integrations
 from ..config import config_path, database_path, load_config
 from ..embedding import EmbeddingError, make_embedder
@@ -28,6 +29,10 @@ dimensions = 512
 # min_available_mb = 1000
 # max_memory_pressure = 20
 # rest = 0.5
+
+# A second copy of every backup, on another disk (a mounted NAS share).
+# [backup]
+# target = "/mnt/nas/knowledge-os"
 
 # One [[sources]] table per source. Types: chatgpt-export, claude-export,
 # claude-code, codex, opencode, files, gdrive, jsonl, notion.
@@ -95,23 +100,25 @@ def cmd_doctor(args):
         except EmbeddingError as error:
             checks.append(("FAIL", str(error)))
     file_sources = list(config["sources"])
+    totals = None
     try:
         db = open_store(database_path(config))
         attach_sources(config, db)
         if file_sources:
             checks.append(("warn", f"config.toml still lists {len(file_sources)} sources; they now live in the "
                                    "database (ADR 9): delete the [[sources]] tables from the file"))
+        totals = runs.totals(db)
         model = get_meta(db, "embedding_model")
         if model and (model != embedder.model or int(get_meta(db, "embedding_dimensions")) != embedder.dimensions):
             checks.append(("FAIL", f"index built with {model}; run `kos reindex`"))
         else:
-            totals = runs.totals(db)
             checks.append(("ok", f"database {database_path(config)}: {totals['documents']} documents, {totals['chunks']} chunks, {totals['live_facts']} facts"))
         if get_meta(db, "reindex_in_progress"):
             checks.append(("FAIL", "an interrupted reindex was detected: run `kos reindex` again"))
         db.close()
     except Exception as error:
         checks.append(("FAIL", f"database: {error}"))
+    checks.extend(_check_backups(config, totals))
     for source in config["sources"]:
         try:
             adapter_for(source)
@@ -131,6 +138,23 @@ def cmd_doctor(args):
             problems += 1
         print(f"{status:4} {message}")
     return 1 if problems else 0
+
+
+# Whether the newest local backup, and the newest one on `backup.target`, could
+# be restored. `live` holds the totals of the live database, None when it
+# cannot be read: that is when the backups matter most.
+def _check_backups(config, live):
+    status, message = backups.check_newest(restore.backups_folder(config), live)
+    checks = [(status, f"backup: {message}")]
+    try:
+        folder = backups.target_folder(config)
+    except backups.BackupTargetError as error:
+        checks.append(("FAIL", str(error)))
+        return checks
+    if folder is not None:
+        status, message = backups.check_newest(folder, live)
+        checks.append((status, f"backup target: {message}"))
+    return checks
 
 
 # Whether the dashboard answers on its configured address. A dashboard that

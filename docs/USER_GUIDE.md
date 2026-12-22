@@ -539,16 +539,18 @@ Use it to find the same notes copied across Drive, Notion and chats.
 
 ## 9. Operations
 
-`install.sh` enables two timers. Both catch up after a reboot.
+`install.sh` enables three timers. They catch up after a reboot.
 
 | Timer | When | What |
 |---|---|---|
-| `kos-sync.timer` | every night at 03:17 | `ingest`, then `dream`, then `backup`; a failed ingest does not stop the backup |
+| `kos-sync.timer` | every night at 03:17 | `ingest`, then `dream` |
+| `kos-backup.timer` | every night at 05:30 | `backup`, even when the sync failed or is still waiting |
 | `kos-capture.timer` | every 15 minutes | `kos capture`: saves new agent sessions |
 
 ```bash
 systemctl --user list-timers 'kos-*'
 journalctl --user -u kos-sync.service -n 50
+journalctl --user -u kos-backup.service -n 20
 journalctl --user -u kos-capture.service -n 20
 ```
 
@@ -563,6 +565,31 @@ journalctl --user -u kos-capture.service -n 20
 | `~/.local/share/knowledge-os/embedding_status.json` | when the last query embedding worked or failed (hooks, MCP, dashboard); read by the dashboard |
 
 You can move the data with `KOS_DATA_DIR` or `data_dir` in the configuration.
+
+**A copy on another machine.** Backups are written next to the database, so
+they do not survive a broken disk. Give a folder on a mounted network share or
+another disk to keep a second copy of each one:
+
+```toml
+[backup]
+keep = 7                             # how many to keep, in both places; 0 keeps all
+target = "/mnt/nas/knowledge-os"     # create this folder yourself
+```
+
+The folder must be on another disk than the data directory and the system. That
+is how an unmounted share is noticed: `kos backup` then keeps the local copy,
+says what is wrong and exits with status 1. Use one folder for each machine,
+because old copies in it are deleted. The copies are not encrypted, and hold
+everything you indexed.
+
+`kos doctor` opens the newest backup in each place, runs SQLite's integrity
+check and compares its totals with the live database. It fails on a damaged or
+empty backup or a missing target, and warns when the newest one is older than
+48 hours or much smaller than the database. Over a slow network this can take
+some minutes.
+
+To restore from the target, copy the file into
+`~/.local/share/knowledge-os/backups/` and restore it as below.
 
 **Restoring a backup.** `kos restore kos-20261217-031700.db` shows the backup
 next to the live database and changes nothing; add `--yes` to restore. It
