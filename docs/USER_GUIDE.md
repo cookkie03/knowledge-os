@@ -253,7 +253,14 @@ There are two guards:
 
 Secrets are removed before indexing: API keys, tokens, private keys, labelled
 passwords and credentials in URLs. They never reach the database, the embedder
-or an agent.
+or an agent. A key pasted with no label at all is recognised by how random it
+looks (20 or more characters mixing letters and digits). Hexadecimal keys are
+the exception: they look exactly like checksums, commit ids and UUIDs, which
+stay searchable, so an unlabelled one is not removed.
+
+A change to these rules applies to documents indexed from then on. To apply it
+to a source already indexed, run `kos ingest SOURCE --force`: it reads every
+document again, but only text that changed is embedded again.
 
 ## 5. Save your agent sessions and connect your agents
 
