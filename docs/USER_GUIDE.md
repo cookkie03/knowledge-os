@@ -655,6 +655,15 @@ loading the index, finding the nearest chunks...), how many chunks were
 searched, and for each hit its dense score and whether the identifier boost
 raised it. They belong to that search only and are never stored.
 
+**Query history (optional, off by default).** With `[history] enabled = true`
+in `config.toml` (then restart the dashboard and `kos-mcp`), searches from the
+dashboard, `kos search` and the MCP `search` tool are kept in
+`<data_dir>/query-history.jsonl`, readable only by you, for `days` (default
+30) and up to `max_mb` (default 5). The prompt hook is never recorded. The
+History section lists them with their problems (no results, keyword fallback,
+low score, slow) and has "Delete history". Queries are scrubbed of secrets but
+are otherwise your own words on disk, and they are not part of backups (ADR 14).
+
 **MCP servers.** The Health card counts the running `kos mcp` processes: one
 per open Claude Code or Codex session, plus the shared `kos-mcp` server. After
 an upgrade it says how many still run the old code; restart those sessions

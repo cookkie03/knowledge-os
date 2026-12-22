@@ -92,6 +92,14 @@ DEFAULTS = {
     "mcp": {
         "allowed_hosts": [],
     },
+    # Optional query history (ADR 14): off unless the owner switches it on.
+    "history": {
+        "enabled": False,
+        "days": 30,
+        "max_mb": 5,
+        "low_score": 0.5,
+        "slow_ms": 2000,
+    },
     "sources": [],
 }
 
@@ -235,6 +243,27 @@ def _validate_backup(section):
         raise ConfigError(f"backup.target {target!r} must be an absolute path")
 
 
+# Validate the [history] table (ADR 14); returns an error message or "".
+def _history_error(section):
+    if not isinstance(section, dict):
+        return "[history] must be a table"
+    if not isinstance(section.get("enabled"), bool):
+        return "history.enabled must be true or false"
+    days = section.get("days")
+    if isinstance(days, bool) or not isinstance(days, int) or not 1 <= days <= 3650:
+        return f"history.days {days!r} must be a whole number of days between 1 and 3650"
+    size = section.get("max_mb")
+    if isinstance(size, bool) or not isinstance(size, (int, float)) or not 0 < size <= 1024:
+        return f"history.max_mb {size!r} must be a number of megabytes above 0 and at most 1024"
+    low = section.get("low_score")
+    if isinstance(low, bool) or not isinstance(low, (int, float)) or not 0 <= low <= 1:
+        return f"history.low_score {low!r} must be a number between 0 and 1"
+    slow = section.get("slow_ms")
+    if isinstance(slow, bool) or not isinstance(slow, (int, float)) or slow <= 0:
+        return f"history.slow_ms {slow!r} must be a positive number of milliseconds"
+    return ""
+
+
 # Validate mcp.allowed_hosts: plain host names only. A scheme, path, port or
 # wildcard would silently never match the Host header the server compares it to.
 def _validate_allowed_hosts(hosts):
@@ -267,6 +296,9 @@ def load_config(path=None):
     _validate_background(config["background"])
     _validate_backup(config["backup"])
     _validate_allowed_hosts(config["mcp"]["allowed_hosts"])
+    problem = _history_error(config["history"])
+    if problem:
+        raise ConfigError(problem)
     data_dir = os.environ.get("KOS_DATA_DIR") or config["data_dir"]
     config["data_dir"] = str(expand_path(data_dir))
     config["config_path"] = str(path)

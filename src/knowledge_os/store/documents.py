@@ -4,6 +4,7 @@ import json
 
 from ..text import now_iso
 from .db import MissingVectorError, bump_generation, run_in_transaction
+from .links import replace_links
 
 
 # Map uri -> fingerprint for one source. The ingest compares these with the
@@ -113,6 +114,8 @@ def _write_document(db, source, doc, fingerprint, content_hash, chunks, vectors)
             "INSERT INTO document_chunks (document_id, position, chunk_id) VALUES (?, ?, ?)",
             (document_id, position, found["id"]),
         )
+    # The document's explicit links (issue #39), replaced with it.
+    replace_links(db, document_id, doc.get("links"))
     bump_generation(db)
     return document_id
 

@@ -9,7 +9,7 @@ before any part of it is used.
 import re
 from pathlib import Path
 
-from .. import restore
+from .. import query_history, restore
 from ..ingest import source_types
 from . import actions, browse, jobs, sources, views
 
@@ -52,6 +52,8 @@ def api_get(server, path, query, read):
     if LOG_PATH.match(path):
         name = LOG_PATH.match(path).group(1)
         return views.logs(config, name, int(param(query, "lines", "200")))
+    if path == "/api/history":
+        return query_history.read(config, problems_only=param(query, "problems") == "1")
     if path == "/api/embedding":
         return views.embedding_state(config)
     if path == "/api/search":
@@ -104,6 +106,8 @@ def api_post(config, path, body):
         return jobs.retry(config, int(control.group(1)))
     if path == "/api/sources":
         return sources.create(config, body)
+    if path == "/api/history/delete":
+        return delete_history(config, body)
     if source:
         name, action = source.groups()
         if action is None:
@@ -114,3 +118,13 @@ def api_post(config, path, body):
             return sources.set_secret(config, name, body)
         return sources.test_connection(config, name)
     raise views.NotFound("not found")
+
+
+# Delete the query history (ADR 14). The page asks the owner to type
+# "delete"; the request must carry it. The audit log records the count only.
+def delete_history(config, body):
+    if body.get("confirm") != "delete":
+        raise ValueError('type "delete" to confirm')
+    count = query_history.delete(config)
+    jobs.record(config, f"query history deleted ({count} entries)")
+    return {"deleted": count}

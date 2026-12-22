@@ -38,6 +38,7 @@ from ..store import documents, runs, vectors
 from ..store.db import MissingVectorError, check_embedding_identity
 from ..text import content_hash
 from . import chunking
+from .links import extract_links
 from .sources import adapter_for, keeps_missing
 from .sources.errors import SourceUnavailable
 
@@ -284,6 +285,9 @@ def ingest_source(db, embedder, config, source, log, force=False, allow_mass_del
                 stats["incomplete"] += 1
                 parts = ", ".join(f"{count} {kind}" for kind, count in missing.items())
                 log(f"{name}: {uri} indexed without: {parts}")
+            # Links come from scrubbed text, like the chunks: a secret in a
+            # link target must never reach the store.
+            doc["links"] = extract_links(source.get("type"), dict(doc, text=scrub(doc.get("text") or "")))
             embedded = index_document(db, embedder, config, name, doc, ref["fingerprint"], log=log)
             stats["embedded_chunks"] += embedded
             if previous is None:

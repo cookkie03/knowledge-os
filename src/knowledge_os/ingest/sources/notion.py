@@ -204,6 +204,7 @@ def load(source, ref):
     body, missing = _page_markdown(token, page, bool(source.get("include_transcripts")))
     title = page_title(page)
     lines = []
+    relations = []
     if is_row:
         for name, prop in sorted((page.get("properties") or {}).items()):
             if prop.get("type") == "title":
@@ -212,6 +213,7 @@ def load(source, ref):
                 prop = _whole_property(token, page, prop)
             except NotionRefused:
                 missing["property values"] = missing.get("property values", 0) + 1
+            relations.extend(_relation_ids(prop))
             value = strip_signatures(property_text(prop, context["titles"])).strip()
             if value:
                 lines.append(f"{name}: {value}")
@@ -246,4 +248,18 @@ def load(source, ref):
         "created_at": page.get("created_time"),
         "updated_at": page.get("last_edited_time"),
         "meta": meta,
+        # Related pages, for explicit-link edges (issue #39); not stored as meta.
+        "relations": relations,
     }
+
+
+# Ids of the pages named by one relation property (none for other types).
+# Called on the property with all its values, so a long relation is whole.
+def _relation_ids(prop):
+    ids = []
+    if prop.get("type") != "relation":
+        return ids
+    for item in prop.get("relation") or []:
+        if isinstance(item, dict) and item.get("id"):
+            ids.append(item["id"])
+    return ids

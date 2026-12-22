@@ -16,10 +16,9 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import ToolAnnotations
 
-from .. import __version__, maintenance, memory
+from .. import __version__, maintenance, memory, query_history
 from ..config import is_loopback
 from ..runtime import open_runtime
-from ..search import search as run_search
 from ..store import documents, runs
 
 INSTRUCTIONS = """\
@@ -83,8 +82,9 @@ def build_server(runtime=None):
             facts = []
             if mode == "semantic":
                 facts = memory.recall(db, embedder, query, k=3, min_score=config["hooks"]["min_score"])
-            hits = run_search(db, embedder, config, query, k=k, sources=_as_list(sources), kinds=_as_list(kinds),
-                              since=since, mode=mode, context=context)
+            hits = query_history.search_and_record("mcp", db, embedder, config, query, k=k,
+                                                   sources=_as_list(sources), kinds=_as_list(kinds),
+                                                   since=since, mode=mode, context=context)
             return {"facts": facts, "hits": hits}
 
     # Read tool: return a document by id.
