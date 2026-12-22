@@ -178,6 +178,17 @@ def start(config, kind, body):
         return _spawn(config, kind, args)
 
 
+# Ingest one source whose files just arrived (ADR 17). `allow_mass_delete`
+# only when the owner confirmed the deletion on the page.
+def start_ingest_of(config, name, allow_mass_delete=False):
+    args = [name]
+    if allow_mass_delete:
+        args.append("--allow-mass-delete")
+    with _lock:
+        _read(config, lambda db: _check_not_running(db, "ingest"))
+        return _spawn(config, "ingest", args)
+
+
 # Look up a job or answer 404.
 def _job(config, job_id):
     job = _read(config, lambda db: stored.get(db, job_id))
@@ -219,6 +230,9 @@ def cancel(config, job_id):
         record(config, f"systemctl --user stop {service} by dashboard (job {job_id})")
         return {"cancelled": job_id, "message": message}
     pid = int(job["pid"])
+    if pid == os.getpid():
+        # Work of this very process (a folder sync): never signal it.
+        raise JobError(409, f"job {job_id} runs inside the dashboard")
     if not _is_kos_process(pid):
         raise JobError(409, f"process {pid} of job {job_id} is no longer Knowledge OS")
     try:
