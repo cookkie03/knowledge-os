@@ -126,7 +126,8 @@ TYPES = {
         "label": "Codex sessions",
         "help": "Your Codex threads.",
         "fields": [
-            _field("paths", "Rollout patterns", "paths", "", default=["~/.codex/sessions/**/rollout-*.jsonl"]),
+            _field("paths", "Rollout patterns", "paths", "Compressed copies (.jsonl.zst) are included.",
+                   default=["~/.codex/sessions/**/rollout-*.jsonl"]),
             MIN_MESSAGES, KEEP_MISSING,
         ],
     },

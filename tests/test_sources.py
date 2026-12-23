@@ -1,11 +1,14 @@
 import json
 import os
+import shutil
 import sqlite3
+import subprocess
 import zipfile
 
 import pytest
 
 from conftest import chatgpt_conversation, dump
+from knowledge_os.ingest import pipeline
 from knowledge_os.ingest.pipeline import split_problems
 from knowledge_os.ingest.sources import adapter_for, claude_code, codex, files, jsonl, notion, notion_api, opencode
 from knowledge_os.ingest.sources.exports import ExportError, chatgpt_adapter, chatgpt_messages, claude_adapter
@@ -255,6 +258,76 @@ def test_codex_rollout_keeps_only_conversation_and_skips_subagents(tmp_path):
     for unwanted in ("system rules", "environment_context", "AGENTS.md"):
         assert unwanted not in doc["text"]
     assert codex.load(source, refs["codex:rollout-b"]) is None
+
+
+# Write a rollout with one question and one answer, compressed by zstd.
+def _compressed_rollout(folder, name, question):
+    plain = folder / f"{name}.jsonl"
+    _write_jsonl(plain, [
+        {"type": "session_meta", "payload": {"cwd": "/home/user/app", "source": "cli", "thread_source": "user"}},
+        _codex_message("user", "input_text", question),
+        _codex_message("assistant", "output_text", "Done."),
+    ])
+    subprocess.run(["zstd", "-q", "--rm", str(plain)], check=True)
+    return folder / f"{name}.jsonl.zst"
+
+
+needs_zstd = pytest.mark.skipif(shutil.which("zstd") is None, reason="needs the zstd program")
+
+
+@needs_zstd
+def test_codex_reads_compressed_rollouts_under_the_same_uri(tmp_path):
+    _compressed_rollout(tmp_path, "rollout-old", "Rename the caf\u00e9 table")
+    _compressed_rollout(tmp_path, "rollout-both", "Compressed copy")
+    _write_jsonl(tmp_path / "rollout-both.jsonl", [_codex_message("user", "input_text", "Plain copy")])
+    (tmp_path / "other.zst").write_bytes(b"x")
+    for paths in ([str(tmp_path / "rollout-*.jsonl")], [str(tmp_path)]):
+        source = {"name": "codex", "paths": paths}
+        refs = {ref["uri"]: ref for ref in codex.scan(source, {})}
+        assert set(refs) == {"codex:rollout-old", "codex:rollout-both"}
+        assert refs["codex:rollout-both"]["path"].endswith(".jsonl")
+        doc = codex.load(source, refs["codex:rollout-old"])
+        assert "Rename the caf\u00e9 table" in doc["text"] and doc["uri"] == "codex:rollout-old"
+
+
+@needs_zstd
+def test_codex_damaged_compressed_rollout_is_an_error(tmp_path):
+    path = _compressed_rollout(tmp_path, "rollout-cut", "word " * 200)
+    path.write_bytes(path.read_bytes()[:-10])
+    source = {"name": "codex", "paths": [str(tmp_path / "rollout-*.jsonl")]}
+    with pytest.raises(ValueError, match="damaged"):
+        codex.load(source, codex.scan(source, {})[0])
+
+
+@needs_zstd
+def test_codex_compression_keeps_the_document_and_embeds_nothing(make_runtime, tmp_path):
+    folder = tmp_path / "sessions"
+    folder.mkdir()
+    compressed = _compressed_rollout(folder, "rollout-a", "Add a retry to the uploader")
+    subprocess.run(["zstd", "-dq", "--rm", str(compressed)], check=True)
+    rt = make_runtime(f'[[sources]]\nname = "cx"\ntype = "codex"\npaths = ["{folder}/rollout-*.jsonl"]\n')
+    first = pipeline.run(rt["db"], rt["embedder"], rt["config"], log=lambda message: None)["cx"]
+    subprocess.run(["zstd", "-q", "--rm", str(folder / "rollout-a.jsonl")], check=True)
+    second = pipeline.run(rt["db"], rt["embedder"], rt["config"], log=lambda message: None)["cx"]
+    assert first["added"] == 1 and first["embedded_chunks"] > 0
+    assert (second["added"], second["updated"], second["embedded_chunks"]) == (0, 1, 0)
+
+
+def test_codex_without_zstd_reports_compressed_rollouts_once(make_runtime, tmp_path, monkeypatch):
+    folder = tmp_path / "sessions"
+    folder.mkdir()
+    for name in ("a", "b"):
+        (folder / f"rollout-{name}.jsonl.zst").write_bytes(b"x")
+    monkeypatch.setattr(codex.shutil, "which", lambda name: None)
+    rt = make_runtime(f'[[sources]]\nname = "cx"\ntype = "codex"\npaths = ["{folder}/rollout-*.jsonl"]\n')
+    for only in (None, ["codex:rollout-a"]):
+        logs = []
+        stats = pipeline.run(rt["db"], rt["embedder"], rt["config"], log=logs.append, targeted=only is not None,
+                             only=only)["cx"]
+        assert stats["added"] == 0
+        if only is None:
+            assert stats["unreadable"] == 1
+            assert any("2 compressed rollouts need the zstd program" in line for line in logs)
 
 
 def test_opencode_reads_sessions_read_only(tmp_path):

@@ -34,17 +34,23 @@ def render_conversation(title, messages):
 # the numbers of the skipped lines are appended to it.
 def iter_json_lines(path, bad_lines=None):
     with open(path, encoding="utf-8", errors="replace") as handle:
-        for number, line in enumerate(handle, start=1):
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                value = json.loads(line)
-            except json.JSONDecodeError:
-                if bad_lines is not None:
-                    bad_lines.append(number)
-                continue
-            yield number, line, value
+        yield from parse_json_lines(handle, bad_lines)
+
+
+# The same for lines that are already open as text, such as the output of a
+# decompressor.
+def parse_json_lines(lines, bad_lines=None):
+    for number, line in enumerate(lines, start=1):
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            value = json.loads(line)
+        except json.JSONDecodeError:
+            if bad_lines is not None:
+                bad_lines.append(number)
+            continue
+        yield number, line, value
 
 
 # Scan session transcript files (one .jsonl per session) matching the

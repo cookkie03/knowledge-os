@@ -181,7 +181,7 @@ type = "opencode"
 | `chatgpt-export` | `conversations*.json` (sharded or not), current branch of each message tree | `update_time` + `current_node` |
 | `claude-export` | conversations, project instructions and documents, account memory, design chats | `updated_at` + message count |
 | `claude-code` | `~/.claude/projects/*/*.jsonl`: prompts and text replies only | size + mtime |
-| `codex` | `~/.codex/sessions/**/rollout-*.jsonl`: prompts and replies, without injected context or sub-agent threads | size + mtime |
+| `codex` | `~/.codex/sessions/**/rollout-*.jsonl`: prompts and replies, without injected context or sub-agent threads; older ones that Codex compressed (`.jsonl.zst`) need the `zstd` program | size + mtime |
 | `opencode` | `~/.local/share/opencode/opencode.db` (read-only): top-level sessions, prompts and reply text | session update time |
 | `files` | folders and globs: Markdown, text, code, PDF, Office, HTML, notebooks | size + mtime |
 | `gdrive` | `rclone sync` into a local mirror, then like `files` | size + mtime |
@@ -262,8 +262,8 @@ kos capture [TRANSCRIPT|URI...] [--source S] | kos hook EVENT
   is often half-written and is read whole on the next capture; a line that
   stays broken (a client crash) holds no recoverable text, and the indexed
   copy of a damaged session is kept.
-- Compressed Codex archives (`~/.codex/archived_sessions/*.jsonl.zst`) are not
-  read; sessions are captured before Codex archives them.
+- Threads archived in Codex (`~/.codex/archived_sessions`) are not read unless
+  that folder is added to the source's `paths`; one captured earlier is kept.
 - Google Drive through rclone's shared client ID is heavily rate-limited;
   configure your own OAuth client ID for large drives. Mirroring is
   incremental, so an interrupted first sync resumes.
