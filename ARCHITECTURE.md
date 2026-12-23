@@ -35,6 +35,7 @@ Terms are defined in [docs/GLOSSARY.md](docs/GLOSSARY.md); decisions are in
 | `embedding.py` | Ollama embedder and the deterministic offline embedder |
 | `scrub.py` | Secret scrubber applied before anything is stored or embedded |
 | `language.py` | Tells Italian from English by common words, to notice a translated statement |
+| `funnel.py` | Recognises requests from Tailscale Funnel, for the two servers without a login (ADR 5, 19) |
 | `config.py`, `runtime.py`, `text.py` | Configuration, wiring of config + database + embedder, text hashing, timestamps and link keys |
 | `logfiles.py` | Rotation and tail reading of the plain-text logs in the data directory |
 
@@ -43,7 +44,7 @@ Terms are defined in [docs/GLOSSARY.md](docs/GLOSSARY.md); decisions are in
 Imports point from the outside in, never back:
 
 ```text
-cli, purge  ->  agents, dashboard  ->  query_history -> search, dreaming, review, memory, maintenance, restore, jobrun, ingest  ->  store  ->  text, config, validity
+cli, purge  ->  agents, dashboard  ->  query_history -> search, dreaming, review, memory, maintenance, restore, jobrun, ingest  ->  store  ->  text, config, validity, funnel
                                          \-> embedding, scrub, background
 ```
 

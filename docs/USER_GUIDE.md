@@ -485,6 +485,10 @@ password protects everything it can read and write. Design and risks: ADR 19.
    Never publish the dashboard this way. It has no login, and refuses requests
    that come through Funnel.
 
+   This setup has been tested on one machine only, not yet with a real Funnel.
+   Before connecting anything, open `https://machine.my-tailnet.ts.net/mcp` from
+   a phone with Tailscale off: it must answer "Authentication required".
+
 5. In the client, add the address in `url` as a custom connector, leaving client
    ID and secret empty. A login page opens: check that the name and the callback
    host are the ones you expect, then enter the password.
@@ -515,7 +519,9 @@ rm ~/.local/share/knowledge-os/public-access.json
 ```
 
 **Turn it off, in this order.** Without the login the server is open, so the
-address must disappear first:
+address must disappear first. As a safety net, a server with public mode off
+answers 403 to requests that come through Funnel, but not to a raw TCP Funnel
+(`--tcp`), so do not rely on it:
 
 1. Stop publishing, and check that nothing is listed any more:
 

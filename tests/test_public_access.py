@@ -135,18 +135,50 @@ def advance(site, seconds):
 # --- off by default ------------------------------------------------------
 
 
-def test_public_mode_is_off_by_default_and_changes_nothing(runtime, monkeypatch):
-    assert DEFAULTS["public"]["enabled"] is False
+# Start `kos mcp` over HTTP without listening; returns (application, options).
+def _served(runtime, monkeypatch):
     calls = []
     monkeypatch.setattr(mcp_server, "open_runtime", lambda path: runtime)
-    monkeypatch.setattr(mcp_server.MCPServer, "run", lambda self, transport, **options: calls.append((transport, options)))
-    monkeypatch.setattr(mcp_server, "serve_public", lambda *args: pytest.fail("public mode started"))
+    monkeypatch.setattr("uvicorn.run", lambda app, **options: calls.append((app, options)))
     mcp_server.serve("streamable-http")
-    transport, options = calls[0]
-    assert transport == "streamable-http"
-    assert set(options) == {"host", "port", "streamable_http_path", "transport_security"}
-    app = mcp_server.build_server(runtime).streamable_http_app()
-    assert [route.path for route in app.routes] == ["/mcp"]
+    return calls[0]
+
+
+def test_public_mode_is_off_by_default(runtime, monkeypatch):
+    assert DEFAULTS["public"]["enabled"] is False
+    monkeypatch.setattr(mcp_server, "serve_public", lambda *args: pytest.fail("public mode started"))
+    app, options = _served(runtime, monkeypatch)
+    assert options["host"] == "127.0.0.1" and options["port"] == 8743
+    assert [route.path for route in app.app.routes] == ["/mcp"]
+
+
+# The headers are those `tailscale serve` and `tailscale funnel` add.
+def test_without_login_only_funnel_requests_are_refused(runtime, monkeypatch):
+    runtime["config"]["mcp"]["allowed_hosts"] = [HOST]
+    app, _ = _served(runtime, monkeypatch)
+    body = {"jsonrpc": "2.0", "id": 1, "method": "initialize",
+            "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "0"}}}
+    tailnet = {"Host": HOST, "X-Forwarded-For": "100.64.0.1", "X-Forwarded-Proto": "https",
+               "Tailscale-User-Login": "owner@example.com"}
+    with TestClient(app, base_url="http://127.0.0.1:8743") as http:
+        def status(headers):
+            return http.post("/mcp", json=body, headers={**MCP_HEADERS, **headers}).status_code
+
+        assert status({}) == 200
+        assert status({"Host": "localhost:8743"}) == 200
+        assert status(tailnet) == 200
+        for name in ("Tailscale-Funnel-Request", "tailscale-funnel-request"):
+            for value in ("?1", ""):
+                assert status({"Host": HOST, name: value}) == 403
+        # Every path and method, not only MCP calls.
+        assert http.get("/other", headers={"Tailscale-Funnel-Request": "?1"}).status_code == 403
+
+
+def test_public_mode_accepts_funnel_requests_with_a_token(site):
+    _, tokens = site.connect()
+    site.http.headers["Tailscale-Funnel-Request"] = "?1"
+    assert site.status(tokens["access_token"]) == 200
+    assert site.status(None) == 401
 
 
 def test_stdio_needs_no_login_in_public_mode(public_runtime, monkeypatch):

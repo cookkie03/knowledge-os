@@ -15,6 +15,8 @@ Each check returns None when the request passes, or (status, reason).
 import hmac
 import urllib.parse
 
+from ..funnel import FUNNEL_REFUSAL, came_through_funnel
+
 LOOPBACK_HOSTS = ("localhost", "127.0.0.1", "::1")
 MAX_BODY_BYTES = 16 * 1024
 CSRF_HEADER = "X-KOS-CSRF"
@@ -52,8 +54,8 @@ def host_name(value):
 
 # Checks 1 to 3, run for every request including /healthz (which skips 3).
 def check_common(headers, config, hosts, check_login=True):
-    if headers.get("Tailscale-Funnel-Request") is not None:
-        return 403, "requests through Tailscale Funnel are refused"
+    if came_through_funnel(headers):
+        return 403, FUNNEL_REFUSAL
     if host_name(headers.get("Host")) not in hosts:
         return 403, "unexpected Host header"
     logins = config["dashboard"]["allowed_logins"]

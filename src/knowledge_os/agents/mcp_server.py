@@ -18,9 +18,12 @@ from urllib.parse import urlsplit
 from mcp.server.mcpserver import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import ToolAnnotations
+from starlette.datastructures import Headers
+from starlette.responses import Response
 
 from .. import __version__, maintenance, memory, query_history
 from ..config import is_loopback
+from ..funnel import FUNNEL_REFUSAL, came_through_funnel
 from ..runtime import open_runtime
 from ..store import documents, fact_sources, runs
 
@@ -222,6 +225,27 @@ def transport_security(config, public_host=None):
                                      allowed_hosts=hosts, allowed_origins=origins)
 
 
+class RefuseFunnel:
+    """Refuses requests from the internet before the MCP library sees them. This
+    server has no login, so a mistaken `tailscale funnel` must not open it."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http" and came_through_funnel(Headers(scope=scope)):
+            await Response(FUNNEL_REFUSAL, status_code=403)(scope, receive, send)
+            return
+        await self.app(scope, receive, send)
+
+
+# The web application without a login, for this machine and the tailnet.
+def private_app(runtime, host, path):
+    app = build_server(runtime).streamable_http_app(
+        streamable_http_path=path, transport_security=transport_security(runtime["config"]), host=host)
+    return RefuseFunnel(app)
+
+
 # Serve with the login of public mode. PublicAccess raises when the setup is
 # incomplete, so there is no path from here to a server without a login.
 def serve_public(runtime, host, port, path):
@@ -242,15 +266,14 @@ def serve(transport="stdio", host="127.0.0.1", port=8743, path="/mcp", config_pa
             "bind to a loopback address and put an authenticating proxy in front for remote access"
         )
     runtime = open_runtime(config_path)
-    config = runtime["config"]
-    if transport == "streamable-http" and config["public"]["enabled"]:
-        serve_public(runtime, host, port, path)
-        return
-    server = build_server(runtime)
     if transport == "stdio":
-        server.run("stdio")
+        build_server(runtime).run("stdio")
+    elif transport == "streamable-http" and runtime["config"]["public"]["enabled"]:
+        serve_public(runtime, host, port, path)
     elif transport == "streamable-http":
-        server.run("streamable-http", host=host, port=int(port), streamable_http_path=path,
-                   transport_security=transport_security(config))
+        import uvicorn  # here, because stdio sessions start faster without it
+
+        # What the library's own `run` does, with RefuseFunnel around the application.
+        uvicorn.run(private_app(runtime, host, path), host=host, port=int(port), log_level="info")
     else:
         raise ValueError("transport must be stdio or streamable-http")
