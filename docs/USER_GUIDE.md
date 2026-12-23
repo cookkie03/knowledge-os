@@ -119,6 +119,11 @@ Options for the folder and Drive sources: `exclude = ["Archive"]`,
 `extensions = ["md", "pdf"]` and `max_bytes`. For `gdrive` there is also
 `rclone_args = [...]`.
 
+Technical folders are always left out, without any setting: `.git`,
+`node_modules`, `venv` and `.venv`, `__pycache__`, caches, trash, and the
+`@eaDir`, `#recycle` and `#snapshot` folders of a NAS. This also holds for
+Notion pages with such a name, which appear when a folder is imported there.
+
 ### Google Drive
 
 1. Create the remote with `rclone config`, using the Google Drive type.

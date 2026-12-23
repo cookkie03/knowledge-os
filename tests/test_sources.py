@@ -158,6 +158,16 @@ def test_is_excluded_matches_prefixes():
     assert not files.is_excluded("docs/x.md", ["build"])
 
 
+@pytest.mark.parametrize("folder", [".git", "venv", ".venv", "node_modules", "@eaDir", "#recycle"])
+def test_technical_folders_are_never_scanned(tmp_path, folder):
+    for place in (tmp_path / folder, tmp_path / "docs" / folder / "deep"):
+        place.mkdir(parents=True)
+        (place / "x.md").write_text("noise")
+    (tmp_path / "docs" / "venv notes.md").write_text("kept")
+    found = [ref["relative"] for ref in files.scan({"paths": [str(tmp_path)]}, {})]
+    assert found == ["docs/venv notes.md"]
+
+
 # -------------------------------------------------------------------- jsonl
 
 
