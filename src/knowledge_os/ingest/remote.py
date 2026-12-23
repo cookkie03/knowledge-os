@@ -33,6 +33,7 @@ from pathlib import PurePosixPath
 from . import openwhispr
 from .sources import files
 from .sources.remote_folder import folder_name, read_manifest, storage_path
+from .sources.skipped import SKIPPED_FOLDERS
 
 SOURCE_TYPE = "remote-folder"
 MAX_FILES = 10_000
@@ -43,8 +44,6 @@ MAX_LISTING_BYTES = 8 * 1024 * 1024
 # than the source's max_bytes.
 MAX_APP_BYTES = 512 * 1024 * 1024
 APP_FILES = (openwhispr.DATABASE, openwhispr.WAL)
-# Folders a client should not even walk into (the server ignores them anyway).
-SKIP_FOLDERS = ("node_modules", "__pycache__")
 # Never fill the disk that holds the database.
 MIN_FREE_BYTES = 1024 * 1024 * 1024
 # Contents no manifest uses are kept this long, so an interrupted sync can
@@ -66,11 +65,12 @@ class RemoteError(ValueError):
         self.message = message
 
 
-# What a client needs to choose the files worth listing.
+# What a client needs to choose the files worth listing. It does not even walk
+# into the skipped folders, which the server ignores anyway.
 def rules(source):
     allowed, exclude, max_bytes = files.read_settings(source)
     return {"extensions": sorted(allowed), "exclude": exclude, "max_bytes": max_bytes, "max_files": MAX_FILES,
-            "app_files": list(APP_FILES), "max_app_bytes": MAX_APP_BYTES, "skip_folders": list(SKIP_FOLDERS)}
+            "app_files": list(APP_FILES), "max_app_bytes": MAX_APP_BYTES, "skip_folders": list(SKIPPED_FOLDERS)}
 
 
 # True when the text has a control character or half a surrogate pair. Other

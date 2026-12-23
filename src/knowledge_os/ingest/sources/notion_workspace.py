@@ -3,7 +3,8 @@ areas chosen for a source, and the check of pages that seem to be gone."""
 
 from . import notion_api as api
 from .notion_api import NotionError, NotionRefused
-from .notion_text import page_id, plain
+from .notion_text import page_id, page_title, plain
+from .skipped import SKIPPED_FOLDERS
 
 
 # Ids of the pages listed in a setting; a wrong entry is an error, because
@@ -73,11 +74,32 @@ class Workspace:
                 self.parents[digits] = {}
         return self.parents[digits]
 
+    # Whether a page is, or lies under, a page named like a technical folder
+    # ("@eaDir"): importing a folder into Notion turns its sub-folders into
+    # pages. Only parents already listed are followed, so this costs no request.
+    def in_skipped_folder(self, digits):
+        seen = set()
+        pending = [digits]
+        while pending:
+            current = pending.pop()
+            if current in seen:
+                continue
+            seen.add(current)
+            page = self.pages.get(current)
+            name = page_title(page) if page else self.databases.get(current)
+            if name in SKIPPED_FOLDERS:
+                return True
+            for _, above in parent_ids(self.parents.get(current) or {}):
+                pending.append(above)
+        return False
+
     # Whether a page belongs to the areas chosen for this source.
     def is_selected(self, page):
         if page.get("in_trash") or page.get("archived"):
             return False
         if page.get("is_archived") and not self.archived:
+            return False
+        if self.in_skipped_folder(page_id(page["id"])):
             return False
         if not self.include and not self.exclude:
             return True

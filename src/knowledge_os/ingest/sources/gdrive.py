@@ -23,14 +23,11 @@ from pathlib import Path
 from ...config import expand_path
 from .. import convert
 from . import files
+from .skipped import SKIPPED_FOLDERS
 
 
 class DriveError(RuntimeError):
     """Raised when the rclone mirror cannot be updated."""
-
-
-# Folders never worth mirroring, whatever the source's own excludes say.
-_ALWAYS_EXCLUDED = [".git", "node_modules", ".trash", ".obsidian", ".venv", "__pycache__"]
 
 
 # Return the mirror directory path.
@@ -57,7 +54,7 @@ def rclone_command(source, config):
         "--max-delete", str(int(source.get("max_delete", 200))),
         "--stats-one-line", "--stats", "60s",
     ]
-    for pattern in _ALWAYS_EXCLUDED + list(source.get("exclude") or []):
+    for pattern in list(SKIPPED_FOLDERS) + list(source.get("exclude") or []):
         command.extend(["--filter", "- " + (pattern if "*" in pattern else pattern.rstrip("/") + "/**")])
     includes = source.get("include")
     if not includes:

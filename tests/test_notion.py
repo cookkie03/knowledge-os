@@ -280,6 +280,21 @@ def test_include_and_exclude_choose_areas_through_every_kind_of_parent(setup):
     assert titles(rt, "alpha") == ["Area", "Task row", "Under a toggle"]
 
 
+def test_pages_named_like_technical_folders_are_left_out(setup):
+    rt, (space,) = setup("alpha")
+    space.page(1, "Photos", "Kept.")
+    space.page(2, "Old folder", "Indexed first.", parent={"type": "page_id", "page_id": uid(1)})
+    space.page(3, "thumbnail.jpg", "Noise.", parent={"type": "page_id", "page_id": uid(2)})
+    space.database(30, 31, "Files", {"type": "page_id", "page_id": uid(2)})
+    space.page(4, "Row", "Noise too.", row_of=31)
+    ingest(rt)
+    assert len(titles(rt, "alpha")) == 4
+    space.pages[uid(2)]["properties"]["Name"]["title"][0]["plain_text"] = "@eaDir"
+    rt["config"]["ingest"]["mass_delete_ratio"] = 1.0
+    ingest(rt)
+    assert titles(rt, "alpha") == ["Photos"]
+
+
 def test_a_database_can_be_the_chosen_area(setup):
     rt, (space,) = setup("alpha", settings=f'include_pages = ["https://www.notion.so/{uid(30)}?v={uid(99)}"]')
     space.database(30, 31, "Tasks", {"type": "workspace", "workspace": True})
