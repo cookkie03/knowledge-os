@@ -6,6 +6,7 @@ from .. import __version__
 from ..review import CLI_RESOLUTIONS
 from ..store import proposals
 from . import commands
+from .page_commands import cmd_pages
 from .review_commands import cmd_review
 from .setup_commands import cmd_doctor, cmd_init
 
@@ -81,6 +82,13 @@ def build_parser():
     sub.add_argument("--limit", type=int, default=100)
     sub.add_argument("--json", action="store_true")
     sub.set_defaults(func=commands.cmd_facts)
+
+    sub = subcommands.add_parser("pages", help="show what is known about you or a project, with its sources")
+    sub.add_argument("scope", nargs="?", help="'global' or a project path (default: list the pages)")
+    sub.add_argument("--at", metavar="DATE", help="as known at the end of that day, YYYY-MM-DD")
+    sub.add_argument("--since", metavar="DATE", help="also list what changed after that day, YYYY-MM-DD")
+    sub.add_argument("--json", action="store_true")
+    sub.set_defaults(func=cmd_pages)
 
     sub = subcommands.add_parser("dream", help="consolidate memory: promote confirmed candidates, find conflicting facts")
     sub.set_defaults(func=commands.cmd_dream)

@@ -86,6 +86,13 @@ accepted; the fact's `sourced` event then names the proposal.
 **Source of a fact**: a citation in `fact_sources`: the document, the quotation and
 the date. It keeps its own copy, so it stays when the document is deleted (ADR 21).
 
+**Knowledge page**: what is known in one scope (`global` or a project folder),
+computed from the facts on each read: grouped by category, with doubts apart and the
+sources of each fact. It can be read as of a past day (ADR 22).
+
+**State of a source**: `current` when the document still contains the quotation,
+`changed` when it does not, `gone` when it is not indexed any more.
+
 **Cue**: words that announce a statement worth remembering ("abbiamo deciso", "I
 always use"). The rules propose only sentences that contain one (ADR 20).
 

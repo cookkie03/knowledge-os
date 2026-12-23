@@ -17,7 +17,7 @@ through three surfaces:
 
 | Surface | What it does |
 |---|---|
-| **MCP server** | `search`, `get_document`, `recall`, `remember`, `update_fact`, `list_facts`, `list_sources`, `find_duplicates` |
+| **MCP server** | `search`, `get_document`, `recall`, `remember`, `update_fact`, `list_facts`, `get_knowledge_page`, `list_sources`, `find_duplicates` |
 | **Session capture** (Claude Code, Codex, OpenCode) | every finished agent session is saved into the index: session-end hooks plus a 15-minute capture timer |
 | **Context hooks** (optional) | inject relevant facts and passages into each prompt (`kos install <client> --context`) |
 | **`kos` CLI** | ingest, search, inspect, manage memory, report duplicates, back up |
@@ -232,6 +232,7 @@ kos search QUERY [-k N] [--source S] [--kind K] [--since DATE] [--keyword] [--co
 kos show DOCUMENT_ID
 kos remember TEXT [--category C] [--scope PATH] [--candidate]
 kos recall QUERY | kos facts [list|confirm|retire|supersede|history] [ID] [TEXT] [--at DATE]
+kos pages [SCOPE] [--at DATE] [--since DATE] [--json]
 kos dream | kos review [list|show|accept|reject] [ID] [--resolution R] [--date DAY]
 kos duplicates [--near] | kos backup | kos reindex
 kos status | kos doctor | kos mcp [--transport streamable-http]
