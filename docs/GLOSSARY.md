@@ -74,10 +74,16 @@ nightly jobs and off by default (`[llm]`, ADR 12).
 **Opinion**: what the local model says about an open proposal. It can change the
 suggested resolution, never the facts or their contested state.
 
-**Proposed new fact**: a proposal of kind `new-fact`: a statement the local model
-found in the user's words of a new session, with the quotation and the documents it
-comes from. It becomes a fact only when accepted; the fact's `sourced` event then
-names the proposal.
+**Proposed new fact**: a proposal of kind `new-fact`: a statement found
+in the user's words of a new session, by the rules or by the local model, with the
+quotation, its position and the documents it comes from. It becomes a fact only when
+accepted; the fact's `sourced` event then names the proposal.
+
+**Source of a fact**: a citation in `fact_sources`: the document, the quotation and
+the date. It keeps its own copy, so it stays when the document is deleted (ADR 21).
+
+**Cue**: words that announce a statement worth remembering ("abbiamo deciso", "I
+always use"). The rules propose only sentences that contain one (ADR 20).
 
 **Shift**: the bounded part of a night in which jobs may question the local model:
 a time budget and a check of the machine's resources before every question.

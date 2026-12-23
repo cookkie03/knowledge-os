@@ -67,8 +67,13 @@ Run it again whenever you want: it is idempotent.
 To update an existing install:
 
 ```bash
+kos backup
 cd knowledge-os && git pull
 ```
+
+The backup is the way back: an update may upgrade the database the next time any `kos`
+command or timer runs, and an older version then refuses to open it (see section 9,
+"Going back to an older version").
 
 The package is installed in editable mode, so a pull is enough. Re-run
 `./install.sh` only when the dependencies change.
@@ -118,6 +123,11 @@ not contain the chats you deleted. Mirror sources (`files`, `gdrive`,
 Options for the folder and Drive sources: `exclude = ["Archive"]`,
 `extensions = ["md", "pdf"]` and `max_bytes`. For `gdrive` there is also
 `rclone_args = [...]`.
+
+Technical folders are always left out, without any setting: `.git`,
+`node_modules`, `venv` and `.venv`, `__pycache__`, caches, trash, and the
+`@eaDir`, `#recycle` and `#snapshot` folders of a NAS. This also holds for
+Notion pages with such a name, which appear when a folder is imported there.
 
 ### Google Drive
 
@@ -465,7 +475,7 @@ Agents call the same search through the MCP tools:
 |---|---|
 | `search` | query the index, optionally by source, kind or date |
 | `get_document` | read a whole document, page by page (`offset`, `max_chars`) |
-| `recall` | find the facts relevant to a query and a project |
+| `recall` | find the facts relevant to a query and a project, each with the passages it comes from |
 | `remember` | store a fact (it starts as a candidate unless `confirmed`) |
 | `update_fact` | confirm, retire or supersede a fact |
 | `list_facts`, `list_sources`, `find_duplicates` | inspect |
@@ -489,6 +499,7 @@ kos facts confirm 12
 kos facts supersede 12 "Use uv 0.9 or later, not pip"
 kos facts retire 12 "no longer true"
 kos facts history 12
+kos facts list --at 2026-05-01    # what Knowledge OS believed at the end of that day
 ```
 
 The lifecycle:
@@ -554,6 +565,7 @@ kos review --status all           # decisions already taken
 | `keep-both` | both stay active; with `--date`, the older ends and the newer starts that day |
 | `retire-older`, `retire-newer` | one of them is withdrawn |
 | `duplicate` | the older fact stays and takes over the evidence of the newer one |
+| `remember-in-project` | only for a proposed new fact: store it for the project folder of its session |
 
 Rejecting means "no conflict": both facts stay as they are, and the pair is not
 proposed again.
@@ -563,6 +575,32 @@ compares the facts that changed since the previous night, and settles updates
 whose date has come. By default it uses no language model, and it never merges or deletes a
 fact. If it is interrupted, the next run continues where it stopped. Each run
 leaves a report in `~/.local/share/knowledge-os/dreams/`.
+
+### Optional: learn from your sessions
+
+Knowledge OS can propose facts from what you write to your agents, without any
+model. It is off by default:
+
+```toml
+[memory]
+learn_from_sessions = true
+```
+
+Every night it reads the new sessions, only the parts you wrote, and picks the
+sentences that say something lasting in so many words: "Abbiamo deciso di...", "Uso
+sempre...", "Ricordati che...", "From now on...", "I prefer...". Each one waits in
+`kos review` (or in the dashboard) exactly as you wrote it, with its session. Nothing
+is remembered until you accept it:
+
+```bash
+kos review accept 7      # store it
+kos review reject 7      # never proposed again
+```
+
+It misses facts you state without such words, so keep using `kos remember` for what
+matters. When you say again something already stored, the session is added to the
+sources of that fact. Sessions from before you turned it on are not read. When 50 proposed facts
+are waiting it pauses, and goes on after you have decided on some.
 
 ### Optional: a local model at night
 
@@ -585,10 +623,11 @@ model = "name-of-an-installed-ollama-model"
 # options = { num_ctx = 4096, presence_penalty = 0 }
 ```
 
-**`conflicts` is not recommended yet.** In a test on synthetic facts, no small
-model found enough real conflicts. The question it asks has been changed since, but
-not measured again. The questions behind `facts` have not been measured with a real
-model either: read its proposals with care.
+**Neither task is recommended yet.** The memory Ollama takes grows with each
+question; the limits described below are new and have not been tried with a real
+model. On synthetic texts a 4B model found 14 of 24 real conflicts, with 2 false ones among 36 other
+pairs. For facts, its stored answers give 20 of 30 with the present questions, and
+nothing from the 12 texts without facts.
 
 Set `options` as shown. `num_ctx` limits the memory the model takes for its
 context. Some models come with a `presence_penalty` meant for chat, which pushes
@@ -604,6 +643,7 @@ accept it. `--date` then says since when it holds:
 ```bash
 kos review show 7
 kos review accept 7      # store it, valid in every project
+kos review accept 7 --resolution remember-in-project   # only in the project of that session
 kos review reject 7      # never proposed again
 ```
 
@@ -690,6 +730,13 @@ version or one built with another embedding model. It first writes a safety
 copy `pre-restore-<time>.db` next to the backups, so a restore can be undone
 the same way. Nothing has to be stopped: the MCP server and the dashboard see
 the restored data at once. The dashboard's Jobs section offers the same.
+
+**Going back to an older version.** `kos restore` upgrades what it restores, so it
+cannot do this. Run `kos backup` to keep the newer data, then stop everything that uses the database (`systemctl --user stop
+'kos-*.timer' 'kos-*.service'`, and close the agent sessions), go back to the older
+version of the code, delete `kos.db-wal` and `kos.db-shm` in
+`~/.local/share/knowledge-os/`, and copy the backup taken before the update over
+`kos.db`. What was indexed or remembered since is only in the newer backup. Then start the timers and services again.
 
 **Changing the embedding model.** Edit `[embedding] model` and `dimensions`.
 `kos ingest` then refuses to mix vectors from two models. Run `kos reindex`

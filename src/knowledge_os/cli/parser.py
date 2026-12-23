@@ -3,7 +3,7 @@
 import argparse
 
 from .. import __version__
-from ..review import PAIR_RESOLUTIONS
+from ..review import CLI_RESOLUTIONS
 from ..store import proposals
 from . import commands
 from .review_commands import cmd_review
@@ -76,6 +76,7 @@ def build_parser():
     sub.add_argument("fact_id", type=int, nargs="?")
     sub.add_argument("text", nargs="?", help="replacement text (supersede) or reason (retire)")
     sub.add_argument("--status", choices=["candidate", "active", "superseded", "retired"])
+    sub.add_argument("--at", metavar="DATE", help="list: what was believed at the end of that day, YYYY-MM-DD")
     sub.add_argument("--category")
     sub.add_argument("--limit", type=int, default=100)
     sub.add_argument("--json", action="store_true")
@@ -87,7 +88,7 @@ def build_parser():
     sub = subcommands.add_parser("review", help="decide on proposed changes to memory (conflicts, duplicates)")
     sub.add_argument("action", choices=["list", "show", "accept", "reject"], nargs="?", default="list")
     sub.add_argument("proposal_id", type=int, nargs="?")
-    sub.add_argument("--resolution", choices=PAIR_RESOLUTIONS, help="accept: what to do (default: the suggestion)")
+    sub.add_argument("--resolution", choices=CLI_RESOLUTIONS, help="accept: what to do (default: the suggestion)")
     sub.add_argument("--date", help="accept: the day the change happened, YYYY-MM-DD")
     sub.add_argument("--reason", default="", help="reject: why, kept in the history")
     sub.add_argument("--status", choices=list(proposals.STATUSES) + ["all"], default=proposals.OPEN,

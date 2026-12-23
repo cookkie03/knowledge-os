@@ -6,7 +6,7 @@ change it makes and the events that record it commit together.
 """
 
 from . import memory, validity
-from .store import facts, proposals
+from .store import fact_sources, facts, proposals
 from .store.db import run_in_transaction
 from .text import now_iso
 
@@ -20,10 +20,12 @@ RESOLUTIONS = {
     "remember": "store the proposed fact, valid everywhere",
     "remember-in-project": "store the proposed fact, only for the project of the session it comes from",
 }
-# The resolutions of a proposed new fact; the others are about two facts, and are
-# the values of `kos review accept --resolution`.
+# The resolutions of a proposed new fact; the others are about two facts.
 NEW_FACT_RESOLUTIONS = ("remember", "remember-in-project")
 PAIR_RESOLUTIONS = [name for name in RESOLUTIONS if name not in NEW_FACT_RESOLUTIONS]
+# The values of `kos review accept --resolution`, a frozen contract. "remember" is
+# what accepting a new fact does without the option.
+CLI_RESOLUTIONS = PAIR_RESOLUTIONS + ["remember-in-project"]
 
 
 class ReviewError(ValueError):
@@ -108,8 +110,8 @@ def _accept_new_fact(db, proposal_id, resolution, date, by, embedder, config):
         scope = proposal["payload"].get("project")
         if not scope:
             raise ReviewError(f"proposal {proposal_id} comes from a session without a project folder")
-    new = memory.prepare_fact(embedder, config, proposal["payload"]["text"], "general", scope, by, "active",
-                              valid_from=date)
+    new = memory.prepare_fact(embedder, config, proposal["payload"]["text"],
+                              proposal["payload"].get("category", "general"), scope, by, "active", valid_from=date)
 
     # Decide and store in one transaction. The event keeps the way back from
     # the fact to the proposal, and so to the documents it comes from.
@@ -118,6 +120,8 @@ def _accept_new_fact(db, proposal_id, resolution, date, by, embedder, config):
         proposals.close(db, proposal_id, proposals.ACCEPTED, by, chosen + (f" on {date}" if date else ""))
         fact_id = memory.remember_and_compare(db, new)[0]
         proposals.set_fact(db, proposal_id, fact_id)
+        # Read again inside the transaction: a night job may have added evidence.
+        fact_sources.add(db, fact_id, _get(db, proposal_id)["evidence"], proposal_id)
         facts.event(db, fact_id, "sourced", f"from proposal {proposal_id}")
 
     run_in_transaction(db, work)
@@ -142,6 +146,7 @@ def _apply(db, proposal, chosen, date, by):
         evidence = facts.get(db, newer)["evidence"]
         confirmed = facts.is_confirmed(db, newer)
         facts.mark_superseded(db, newer, older, by, changed=False)
+        fact_sources.copy(db, newer, older)
         db.execute("UPDATE facts SET evidence = evidence + ?, updated_at = ? WHERE id = ?",
                    (evidence, now_iso(), older))
         facts.event(db, older, "reinforced", f"took over the evidence of fact {newer} ({by})")

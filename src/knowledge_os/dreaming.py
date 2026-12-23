@@ -9,6 +9,9 @@ One cycle has three deterministic steps:
 3. open conflicts are looked at again, because a start date in the future may
    have arrived.
 
+With `[memory] learn_from_sessions`, a fourth one proposes facts from the user's
+words in new sessions (retain.py).
+
 Then, only when the configuration turns it on, the local model classifies
 conflicts (classifier.py) and proposes facts from new transcripts
 (extraction.py), in this order (ADR 12). It can neither fail the cycle nor change a
@@ -30,7 +33,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from . import classifier, extraction, llm, resolution
+from . import classifier, extraction, llm, resolution, retain
 from .nightshift import Shift
 from .store import facts, proposals
 from .store.db import get_meta, run_in_transaction, set_meta
@@ -76,13 +79,15 @@ def dream(db, config, dimensions, progress=None, may_continue=None, model=None, 
     report = {
         "process": PROCESS, "rules": resolution.RULES, "status": "running", "started_at": now_iso(),
         "finished_at": None, "seconds": None, "checkpoint": {"from": checkpoint, "to": checkpoint},
-        "facts_examined": [], "promoted": [], "proposed": [], "superseded": [], "review": [], "model": {"status": "off"}, "error": "",
+        "facts_examined": [], "promoted": [], "proposed": [], "superseded": [], "review": [], "learned": {},
+        "model": {"status": "off"}, "error": "",
     }
     _write_report(path, report)
     try:
         run_in_transaction(db, _promote, int(config["memory"]["promote_evidence"]), report)
         _compare_changed(db, config, dimensions, report, progress)
         _reconsider_open(db, report)
+        report["learned"] = _learn(db, config, progress)
         report["model"] = _model_step(db, config, dimensions, progress, may_continue, model, watch)
         report["review"] = _review_list(db)
         report["status"] = "ok"
@@ -146,6 +151,17 @@ def _reconsider_open(db, report):
             report["superseded"].append(replaced)
 
 
+# Step 4, when it is turned on: propose facts from new sessions, by rules. It
+# comes before the model, whose night may end early.
+def _learn(db, config, progress):
+    if not config["memory"]["learn_from_sessions"]:
+        retain.skip(db)
+        return {"status": "off"}
+    if progress is not None:
+        progress("reading new sessions", 0, 0)
+    return dict(retain.run(db), status="ok")
+
+
 # The optional model step. Whatever goes wrong with the model is written in
 # the report, and the results of the deterministic steps stand.
 def _model_step(db, config, dimensions, progress, may_continue, model, watch):
@@ -154,7 +170,7 @@ def _model_step(db, config, dimensions, progress, may_continue, model, watch):
     if not conflicts_on:
         classifier.skip(db)
     if not facts_on:
-        extraction.skip(db)
+        retain.skip(db, extraction.POSITION)
     if not conflicts_on and not facts_on:
         return {"status": "off"}
     if may_continue is None:

@@ -6,7 +6,7 @@ Configuration keys:
 - ``extensions``: optional list restricting the formats (default: all
   supported formats);
 - ``exclude``: glob patterns matched against each path relative to its root
-  (default excludes VCS, dependency and trash folders);
+  (added to the folders of ``skipped.py`` and temporary files);
 - ``max_bytes``: files larger than this are reported and not loaded (default 20 MB).
 
 Safety: symbolic links are never followed (a link could point anywhere on
@@ -22,12 +22,9 @@ from pathlib import Path
 from ...config import expand_path
 from ...text import iso_from_epoch
 from .. import convert
+from .skipped import folder_patterns
 
-DEFAULT_EXCLUDE = [
-    ".git", ".git/*", "*/.git/*", "node_modules", "*/node_modules/*", ".venv", "*/.venv/*",
-    "__pycache__", "*/__pycache__/*", ".trash", ".trash/*", "*/.trash/*", ".Trash*", "*/.obsidian/*",
-    ".obsidian/*", "*/.DS_Store", ".DS_Store", "*~", "*.tmp", "*/.cache/*",
-]
+DEFAULT_EXCLUDE = folder_patterns() + [".Trash*", "*/.DS_Store", ".DS_Store", "*~", "*.tmp"]
 DEFAULT_MAX_BYTES = 20 * 1024 * 1024
 
 

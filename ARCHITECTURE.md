@@ -23,13 +23,14 @@ Terms are defined in [docs/GLOSSARY.md](docs/GLOSSARY.md); decisions are in
 | `review.py` | Decisions on proposals (`kos review`) |
 | `llm.py`, `nightshift.py` | The optional local model (ADR 12): provider and answer checking; the limits of a night (time budget; the resource check is `background.py`) |
 | `classifier.py` | Conflict classification with that model, called by `dreaming.py` when `[llm] conflicts` is on |
+| `cues.py`, `retain.py` | Learning from sessions (ADR 20): the sentences of the user that announce something durable, and the one place that records proposed facts |
 | `extraction.py` | Proposals of new facts from new transcripts with that model, called by `dreaming.py` when `[llm] facts` is on |
 | `maintenance.py` | Duplicate reports, backups, re-indexing |
 | `backups.py` | The copy of a backup on `[backup] target`, and the check of the newest backup for `kos doctor` |
 | `restore.py`, `purge.py` | `kos restore` (ADR 8); deleting a removed source's documents (`python -m knowledge_os.purge`, ADR 9) |
 | `jobrun.py` | Runs a long command as a recorded job: progress, SIGTERM as cancel (ADR 7) |
 | `background.py` | Room for background work (ADR 13): wait for memory, give way to searches, one heavy model at a time, unload it before its prompt cache grows, stop a question when memory runs short, rest |
-| `store/` | Persistent state: `db.py` (schema, connection, transactions, generation, embedding identity), `documents.py` (documents, chunks, provenance, lexical search), `facts.py` (facts, events, what was known at a past moment), `proposals.py` (proposals table, contested facts), `runs.py` (run status, counts), `vectors.py` (memory-mapped vector snapshot), `jobs.py` (jobs table), `sources.py` (sources table), `links.py` (explicit links between documents and their resolution) |
+| `store/` | Persistent state: `db.py` (schema, connection, transactions, generation, embedding identity), `documents.py` (documents, chunks, provenance, lexical search), `facts.py` (facts, events, what was known at a past moment), `proposals.py` (proposals table, contested facts), `fact_sources.py` (the passages each fact comes from, ADR 21), `runs.py` (run status, counts), `vectors.py` (memory-mapped vector snapshot), `jobs.py` (jobs table), `sources.py` (sources table), `links.py` (explicit links between documents and their resolution) |
 | `embedding.py` | Ollama embedder and the deterministic offline embedder |
 | `scrub.py` | Secret scrubber applied before anything is stored or embedded |
 | `language.py` | Tells Italian from English by common words, to notice a translated statement |
@@ -88,13 +89,19 @@ and stored with a status and, when stated, their dates of validity; every
 transition is appended to `fact_events`. In the same transaction a new fact is
 compared with the live facts of its scope (`resolution.detect`): a conflict opens
 a row in `proposals`, which makes both facts contested, or is settled by the
-automatic rule. `recall` attaches the open conflicts to each fact.
+automatic rule. `recall` attaches the open conflicts to each fact. Accepting a proposed
+fact writes its citations to `fact_sources`; the MCP tools `recall` and `list_facts`
+attach the last five.
 
 **Dreaming** (`kos dream`, after the nightly ingest). Promote candidates with
 enough evidence; compare every fact with events after the checkpoint
 (`meta.dream_fact_event`), moving the checkpoint in the same transaction as the
 result; look again at open conflicts. A report goes to `<data_dir>/dreams/`.
 `kos review` then accepts or rejects what is open.
+
+With `[memory] learn_from_sessions`, `retain.run` then reads the user's words in new
+transcript chunks and proposes the sentences that `cues.py` recognises, without a
+model. Its position is `meta.dream_cues_chunk`.
 
 When `[llm]` turns it on, the cycle ends with the model step
 (`classifier.run`): a second opinion on new proposals, then similar pairs the

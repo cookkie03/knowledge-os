@@ -2,6 +2,7 @@
 
 Date: 2026-12-14
 Status: Accepted. Refines the LLM policy of issue #1 for issues #12, #37 and #38.
+Point 2 (the model) is amended by ADR 18.
 
 ## Context
 

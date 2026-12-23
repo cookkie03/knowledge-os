@@ -5,7 +5,7 @@ import re
 
 import pytest
 
-from knowledge_os import cli, dreaming, extraction, llm, memory, review
+from knowledge_os import cli, dreaming, extraction, llm, memory, retain, review
 from knowledge_os.ingest.pipeline import index_document
 from knowledge_os.nightshift import Shift
 from knowledge_os.store import documents, proposals
@@ -15,13 +15,13 @@ STATEMENT = "L'utente preferisce il tè verde la mattina."
 
 
 class FakeModel:
-    """Finds the sentences of `known` ({sentence: statement}) and answers each check with `checks`."""
+    """Finds the sentences of `known` ({sentence: statement}) and answers the check with `check`."""
 
     name = "fake-small"
 
-    def __init__(self, known=None, checks=("yes", "yes"), fail=None):
+    def __init__(self, known=None, check="yes", fail=None):
         self.known = {TEA: STATEMENT} if known is None else known
-        self.checks = checks
+        self.check = check
         self.fail = fail
         self.passages = []
 
@@ -33,7 +33,7 @@ class FakeModel:
             self.passages.append(passage)
             found = [{"quote": quote, "statement": text} for quote, text in self.known.items() if quote in passage]
             return llm.parse_answer(json.dumps({"facts": found}), schema)
-        return {"answer": self.checks[0] if prompt.startswith("Sentence:") else self.checks[1]}
+        return {"answer": self.check}
 
     def close(self):
         pass
@@ -42,7 +42,7 @@ class FakeModel:
 @pytest.fixture
 def rt(runtime):
     runtime["config"]["llm"].update(enabled=True, facts=True, model="fake-small")
-    extraction.skip(runtime["db"])
+    retain.skip(runtime["db"], extraction.POSITION)
     return runtime
 
 
@@ -61,7 +61,7 @@ def _dream(rt, model, may_continue=lambda: ""):
 
 def test_only_the_words_of_the_user_are_read():
     text = ("end of an unknown message that goes on for a while\n\n**User:** Uso sempre uv al posto di pip.\n\n"
-            "```\npasted code\n```\n\n<pasted_content>\n\n> a quotation\n\nE i test con pytest.\n\n"
+            "```\npasted code\n```\n\n<pasted_content>\nUse npm always.\n</pasted_content>\n\n> a quotation\n\nE i test con pytest.\n\n"
             "**Assistant:** Va bene, prefer npm.\n\n**User:** ok")
     assert extraction.user_passages(text) == ["Uso sempre uv al posto di pip.\nE i test con pytest.\nok"]
     assert extraction.user_passages("**User:** ok") == []
@@ -73,7 +73,8 @@ def test_a_statement_becomes_a_proposal_with_its_source_and_not_a_fact(rt):
     _session(rt, "one", TEA + " Puoi riavviare il server?", "Fatto.")
     report = _dream(rt, FakeModel())
     [proposal] = proposals.select(rt["db"])
-    assert proposal["kind"] == "new-fact" and proposal["payload"] == {"text": STATEMENT, "project": "/work/alpha"}
+    assert proposal["kind"] == "new-fact" and proposal["payload"] == {
+        "text": STATEMENT, "project": "/work/alpha", "category": "general"}
     assert proposal["confidence"] == 1.0 and proposal["model"] == "fake-small"
     [source] = proposal["evidence"]
     assert source["quote"] == TEA and source["uri"] == "claude-code:one"
@@ -84,10 +85,9 @@ def test_a_statement_becomes_a_proposal_with_its_source_and_not_a_fact(rt):
 
 
 @pytest.mark.parametrize("model, discarded", [
-    (FakeModel(checks=("no", "yes")), 1), (FakeModel(checks=("yes", "no")), 1),
-    (FakeModel(checks=("unsure", "unsure")), 1), (FakeModel({"mai scritto dall'utente": "Una cosa inventata."}), 0),
+    (FakeModel(check="no"), 1), (FakeModel({"mai scritto dall'utente": "Una cosa inventata."}), 0),
 ])
-def test_unsupported_or_passing_statements_are_dropped(rt, model, discarded):
+def test_unsupported_statements_are_dropped(rt, model, discarded):
     _session(rt, "one", TEA, "Va bene.")
     assert _dream(rt, model)["model"]["facts"]["discarded"] == discarded
     assert proposals.select(rt["db"]) == []
@@ -103,9 +103,9 @@ def test_an_invented_quotation_is_dropped():
     assert outcome["discarded"] == 1
 
 
-def test_partial_agreement_lowers_the_confidence(rt):
+def test_a_doubt_lowers_the_confidence(rt):
     _session(rt, "one", TEA, "Va bene.")
-    _dream(rt, FakeModel(checks=("yes", "unsure")))
+    _dream(rt, FakeModel(check="unsure"))
     assert proposals.select(rt["db"])[0]["confidence"] == 0.5
 
 
@@ -202,15 +202,30 @@ def test_review_command_shows_the_quotation(rt, capsys):
     assert "accepted" in capsys.readouterr().out
 
 
-def test_the_command_accepts_a_new_fact_without_new_options(rt, capsys):
+@pytest.mark.parametrize("options, scope", [
+    ([], "global"), (["--resolution", "remember-in-project"], "/work/alpha"),
+])
+def test_the_command_accepts_a_new_fact(rt, capsys, options, scope):
     _session(rt, "one", TEA, "Va bene.")
     _dream(rt, FakeModel())
-    with pytest.raises(SystemExit):
-        cli.main(["review", "accept", "1", "--resolution", "remember-in-project"])
-    assert cli.main(["review", "accept", "1"]) == 0
+    assert cli.main(["review", "accept", "1", *options]) == 0
     capsys.readouterr()
     [fact] = memory.list_facts(rt["db"])
-    assert (fact["text"], fact["scope"]) == (STATEMENT, "global")
+    assert (fact["text"], fact["scope"]) == (STATEMENT, scope)
+
+
+def test_the_project_option_is_refused_where_it_does_not_apply(rt, capsys):
+    _session(rt, "one", TEA, "Va bene.", cwd=None)
+    _dream(rt, FakeModel())
+    command = ["review", "accept", "1", "--resolution", "remember-in-project"]
+    assert cli.main(command) == 1
+    assert "without a project folder" in capsys.readouterr().err
+    memory.remember(rt["db"], rt["embedder"], rt["config"], "The API port is 8080")
+    memory.remember(rt["db"], rt["embedder"], rt["config"], "The API port is 9090")
+    command[2] = "2"
+    assert cli.main(command) == 1
+    assert "does not apply" in capsys.readouterr().err
+    assert len(proposals.select(rt["db"])) == 2
 
 
 @pytest.mark.parametrize("statement, kept", [
