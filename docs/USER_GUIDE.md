@@ -107,6 +107,7 @@ path = "~/Downloads/chatgpt-export"   # the unzipped folder or the .zip
 | `files` | `paths = [...]`: folders or globs | Markdown, text, code, PDF, Office, HTML, notebooks |
 | `gdrive` | `remote = "gdrive:"` or `"gdrive:Folder"` | mirrored with `rclone sync`, then read like `files` |
 | `notion` | pages shared with your integration | one source per workspace; token read from `token_file`, never stored |
+| `remote-folder` | a folder of another computer, sent by its browser | see [below](#a-folder-of-another-computer) |
 | `jsonl` | one record per line | map fields with `title_fields`, `text_fields`, `date_field` |
 
 **Archive** sources keep a document after its original disappears. That
@@ -127,6 +128,58 @@ Options for the folder and Drive sources: `exclude = ["Archive"]`,
    `rateLimitExceeded`.
 3. Run the first sync. A large drive can take hours. Each run keeps the files
    already mirrored, so an interrupted sync resumes where it stopped.
+
+### A folder of another computer
+
+Knowledge OS can index a folder of your Mac or PC without installing anything
+there: the dashboard, open in that computer's browser, reads the folder and
+sends what changed.
+
+1. On the other computer open the dashboard at its `https://` address (see
+   [Dashboard](#dashboard)). Use Chrome or Edge.
+2. In **Sources**, choose "Add source", then "Folder on another computer", and
+   give the source and the computer a name.
+3. In the card "Folders from this computer", drop the folder on the source's
+   box, or press "Choose folder…". Check the summary and confirm.
+4. Turn on "Sync every 15 minutes while this page is open", if you want it.
+5. On a later visit press "Sync now". The browser asks again: choose **Allow on
+   every visit**, and from then on syncs run without asking. The browser's text
+   says "view and edit", but the page only asks to read.
+
+Jobs shows the progress and can cancel. A sync that stops halfway changes
+nothing and continues the next time. Files you delete leave the index at the
+next sync; if most of them are gone, the page asks first. To keep them, turn on
+the source's "keep missing" setting.
+
+What browsers do not allow:
+
+- **No sync with the page closed.** The browser reads the folder only while the
+  dashboard is open in it.
+- **No full path.** Knowledge OS learns the folder's name and the paths inside
+  it, never where the folder is.
+- **Only HTTPS or localhost.**
+- **Firefox and Safari cannot remember a folder.** Use "Send once…" and choose it
+  again each time; only what changed is sent.
+- **System folders are refused**, for example `~/Library` on a Mac, and so are
+  your whole home, Desktop and Documents folders. Choose a folder inside
+  them, or use "Send once…".
+
+Limits: 10,000 files, `[dashboard] max_upload_mb` in total, and the source's own
+`max_bytes` for each file. Hidden files are skipped. The received files are kept
+in `remotes/` in the data directory and are not part of the backups: after a
+restore on a new machine, sync again.
+
+**OpenWhispr** keeps its data in `~/Library/Application Support/open-whispr`,
+which the browser refuses to remember. There are two ways:
+
+- *Everything, by hand.* Press "Send once…"; in the Mac's window press
+  Cmd+Shift+G, paste that path and confirm. Only the transcription
+  database is sent, not the recordings or the credentials in the folder.
+  Dictations (one document per day) and notes are taken out of it, then the
+  received copy is deleted. Repeat when you want newer dictations.
+- *Notes only, automatic.* In OpenWhispr turn on "Save notes as files" and
+  choose a folder inside Documents, then sync that folder as above. It has notes
+  and meeting transcripts, **not the dictation history**.
 
 ### Notion
 
@@ -559,6 +612,7 @@ journalctl --user -u kos-capture.service -n 20
 | `~/.local/share/knowledge-os/kos.db` | the database |
 | `~/.local/share/knowledge-os/backups/` | the last 7 nightly backups (`[backup] keep`) |
 | `~/.local/share/knowledge-os/mirrors/` | Google Drive mirror |
+| `~/.local/share/knowledge-os/remotes/` | files received from other computers, one folder per source (not in backups) |
 | `~/.local/share/knowledge-os/hooks.log` | hook errors (hooks never fail the agent); rotated to `hooks.log.1` past 1 MB |
 | `~/.local/share/knowledge-os/capture.log` | session-end captures; rotated to `capture.log.1` past 1 MB |
 | `~/.local/share/knowledge-os/dashboard-jobs.log` | actions taken from the dashboard and the results of its jobs; rotated past 1 MB |

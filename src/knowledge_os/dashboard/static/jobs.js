@@ -28,7 +28,7 @@ function progressBar(job) {
 }
 
 function cancelButton(job) {
-  const how = job.origin === "systemd" ? "Stops the systemd unit running it." : "Sends it SIGTERM: the current transaction rolls back; what was already written stays.";
+  const how = job.kind === "folder-sync" ? "The page that is sending stops. Nothing changes in the index, and the next sync continues from here." : job.origin === "systemd" ? "Stops the systemd unit running it." : "Sends it SIGTERM: the current transaction rolls back; what was already written stays.";
   return h("button", { class: "danger", onclick: () => confirmAction("Cancel job #" + job.id,
     [h("p", { class: "mono" }, "kos " + jobCommand(job)), h("p", { class: "muted" }, how)],
     () => runAction("Cancel #" + job.id, "/api/jobs/" + job.id + "/cancel", {}, refresh)) }, "Cancel");
@@ -54,7 +54,7 @@ function historyTable(jobs) {
     h("td", { class: "nowrap" }, ago(j.started_at)), h("td", { class: "num" }, duration(j.started_at, j.finished_at)),
     h("td", {}, pill(j.status)),
     h("td", {}, j.status === "running" ? progressBar(j) : j.summary, j.error ? h("div", { class: "mono err" }, j.error.slice(-400)) : null),
-    h("td", {}, j.status === "running" ? cancelButton(j) : ["failed", "cancelled", "lost"].includes(j.status) ? retryButton(j) : null))));
+    h("td", {}, j.status === "running" ? cancelButton(j) : j.kind !== "folder-sync" && ["failed", "cancelled", "lost"].includes(j.status) ? retryButton(j) : null))));
 }
 
 // Reindex asks for confirmation with what it will cost (spec v3 section 5).

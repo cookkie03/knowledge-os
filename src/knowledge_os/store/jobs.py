@@ -16,7 +16,7 @@ from ..scrub import scrub
 from ..text import now_iso
 from .db import run_in_transaction
 
-KINDS = ("ingest", "capture", "reindex", "dream", "backup", "restore", "purge")
+KINDS = ("ingest", "capture", "reindex", "dream", "backup", "restore", "purge", "folder-sync")
 ORIGINS = ("cli", "systemd", "dashboard", "hook")
 STATUSES = ("running", "ok", "failed", "cancelled", "lost")
 END_STATUSES = ("ok", "failed", "cancelled", "lost")

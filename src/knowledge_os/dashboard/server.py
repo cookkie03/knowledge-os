@@ -22,8 +22,9 @@ from pathlib import Path
 from .. import memory, restore
 from ..config import database_path, is_loopback
 from ..embedding import make_embedder
+from ..ingest.remote import RemoteError
 from ..store.db import StoreError, open_store_readonly
-from . import actions, events, jobs, routes, security, sources, views
+from . import actions, events, jobs, remote_folders, routes, security, sources, views
 
 STATIC_DIR = Path(__file__).parent / "static"
 CONTENT_TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
@@ -142,7 +143,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
             length = int(self.headers.get("Content-Length", "-1"))
         except ValueError:
             length = -1
-        refusal = security.check_post(self.headers, self.server.hosts, self.server.token, length)
+        refusal = security.check_post(self.headers, self.server.hosts, self.server.token, length,
+                                      max_bytes=routes.post_limit(url.path))
         if refusal:
             self.close_connection = True
             self._error(*refusal)
@@ -158,7 +160,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
         except Exception as error:  # noqa: BLE001 - one place turns errors into responses
             self._handle_error(error)
 
-    # Upload of an export file (ADR 9.6): the v1 checks with a binary body and
+    # Upload of an export file (ADR 9.6) or of one file of a folder on another
+    # computer (ADR 17): the v1 checks with a binary body and
     # the upload size limit instead of the 16 KiB JSON limit.
     def do_PUT(self):
         url = urllib.parse.urlsplit(self.path)
@@ -172,13 +175,23 @@ class DashboardHandler(BaseHTTPRequestHandler):
         refusal = security.check_post(self.headers, self.server.hosts, self.server.token, length,
                                       content="application/octet-stream", max_bytes=limit)
         match = routes.UPLOAD_PATH.match(url.path)
-        if refusal is None and match is None:
+        folder_file = routes.FOLDER_FILE.match(url.path)
+        if refusal is None and match is None and folder_file is None:
             refusal = (404, "not found")
         if refusal:
             self.close_connection = True
             self._error(*refusal)
             return
         try:
+            if folder_file:
+                # A computer that falls asleep halfway must not hold the sync open.
+                self.connection.settimeout(remote_folders.SOCKET_SECONDS)
+                result = remote_folders.receive(self.server.config, folder_file.group(1), folder_file.group(2),
+                                                self.rfile, length)
+                self.connection.settimeout(None)
+                # No live update per file: the job's progress already is one.
+                self._json(200, result)
+                return
             filename = routes.param(urllib.parse.parse_qs(url.query), "filename")
             result = sources.upload(self.server.config, match.group(1), filename, self.rfile, length)
         except Exception as error:  # noqa: BLE001 - one place turns errors into responses
@@ -204,7 +217,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
 
     # Map exceptions to responses; unexpected ones are logged, never sent.
     def _handle_error(self, error):
-        if isinstance(error, (actions.ActionError, jobs.JobError)):
+        if isinstance(error, (actions.ActionError, jobs.JobError, RemoteError)):
             sys.stderr.write(f"dashboard: action {urllib.parse.urlsplit(self.path).path} refused: {error.message}\n")
             self._error(error.status, error.message)
         elif isinstance(error, sources.SourceError):

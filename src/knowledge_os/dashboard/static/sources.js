@@ -256,5 +256,6 @@ async function sourcesPage() {
   const overview = await getJSON("/api/overview");
   const add = h("button", { class: "primary", onclick: () => { sourceForm = {}; refresh(); } }, "+ Add source");
   return [h("div", { class: "card" }, h("h2", {}, "Sources", add), sourceRows(overview.sources, overview)),
+    await remoteFoldersCard(overview.sources),
     card("Timers", unitsTable(overview.units))];
 }

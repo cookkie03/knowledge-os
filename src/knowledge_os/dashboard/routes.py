@@ -11,13 +11,16 @@ from pathlib import Path
 
 from .. import query_history, restore
 from ..ingest import source_types
-from . import actions, browse, jobs, sources, views
+from . import actions, browse, jobs, remote_folders, sources, views
 
 FACT_HISTORY = re.compile(r"^/api/facts/(\d{1,12})/history$")
 FACT_ACTION = re.compile(r"^/api/facts/(\d{1,12})/([a-z]+)$")
 JOB_ACTION = re.compile(r"^/api/jobs/([a-z]+)$")
 JOB_CONTROL = re.compile(r"^/api/jobs/(\d{1,12})/(cancel|retry)$")
 SOURCE_PATH = re.compile(r"^/api/sources/([a-z0-9_-]{1,40})(?:/(remove|secret|test))?$")
+FOLDER_RULES = re.compile(r"^/api/sources/([a-z0-9_-]{1,40})/folder$")
+FOLDER_STEP = re.compile(r"^/api/sources/([a-z0-9_-]{1,40})/folder/(plan|start|commit|stop)$")
+FOLDER_FILE = re.compile(r"^/api/sources/([a-z0-9_-]{1,40})/folder/files/([0-9a-f]{64}\.[a-z0-9-]{1,10})$")
 UPLOAD_PATH = re.compile(r"^/api/uploads/([a-z0-9_-]{1,40})$")
 BACKUP_PATH = re.compile(r"^/api/backups/([A-Za-z0-9._-]{1,130})$")
 DOCUMENT_PATH = re.compile(r"^/api/documents/(\d{1,12})$")
@@ -38,6 +41,8 @@ def api_get(server, path, query, read):
         return read(lambda db: views.overview(config, db))
     if path == "/api/sources":
         return read(lambda db: views.sources(config, db))
+    if FOLDER_RULES.match(path):
+        return remote_folders.rules(config, FOLDER_RULES.match(path).group(1))
     if path == "/api/facts":
         status = param(query, "status")
         category = param(query, "category")
@@ -89,6 +94,15 @@ def api_get(server, path, query, read):
     raise views.NotFound("not found")
 
 
+# Largest JSON body accepted for a POST path, or None for the usual limit. A
+# folder listing names every file, so it needs more.
+def post_limit(path):
+    step = FOLDER_STEP.match(path)
+    if step and step.group(2) in ("plan", "commit"):
+        return remote_folders.MAX_LISTING_BYTES
+    return None
+
+
 # Run a POST action. `body` is a JSON object. Returns the JSON result;
 # raises views.NotFound for an unknown path.
 def api_post(config, path, body):
@@ -96,12 +110,16 @@ def api_post(config, path, body):
     job = JOB_ACTION.match(path)
     control = JOB_CONTROL.match(path)
     source = SOURCE_PATH.match(path)
+    folder = FOLDER_STEP.match(path)
+    if folder:
+        return remote_folders.post(config, folder.group(1), folder.group(2), body)
     if fact:
         return actions.fact_action(config, int(fact.group(1)), fact.group(2), body)
     if job:
         return jobs.start(config, job.group(1), body)
     if control and control.group(2) == "cancel":
-        return jobs.cancel(config, int(control.group(1)))
+        job_id = int(control.group(1))
+        return remote_folders.cancel(config, job_id) or jobs.cancel(config, job_id)
     if control:
         return jobs.retry(config, int(control.group(1)))
     if path == "/api/sources":

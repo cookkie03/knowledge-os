@@ -63,6 +63,19 @@ TYPES = {
             MAX_BYTES, KEEP_MISSING,
         ],
     },
+    "remote-folder": {
+        "label": "Folder on another computer",
+        "help": "A folder of the computer you are browsing from, sent by this page. After saving, choose it with "
+                "Send folder.",
+        "fields": [
+            _field("computer", "Name of that computer", "text", "Shown with every result, such as macbook.",
+                   required=True),
+            _field("folder", "Folder name", "text", "Leave empty: the first folder you send sets it."),
+            _field("extensions", "Only these extensions", "list", "Empty means every supported format."),
+            _field("exclude", "Skip these patterns", "list", "Matched against each path inside the folder."),
+            MAX_BYTES, KEEP_MISSING,
+        ],
+    },
     "gdrive": {
         "label": "Google Drive",
         "help": "A Drive folder mirrored with rclone (set the remote up once with `rclone config`).",
