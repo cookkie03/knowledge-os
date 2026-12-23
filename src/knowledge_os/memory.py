@@ -31,8 +31,8 @@ from .store.facts import LIVE_STATUSES, FactError, known_at, scope_applies
 from .text import content_hash, now_iso
 
 # known_at and scope_applies are part of this module's interface too.
-__all__ = ["FactError", "confirm", "conflict_note", "fact_hash", "history", "known_at", "list_facts", "recall",
-           "remember", "retire", "scope_applies", "supersede"]
+__all__ = ["FactError", "confirm", "conflict_note", "fact_hash", "history", "known_at", "list_facts",
+           "prepare_fact", "recall", "remember", "remember_and_compare", "retire", "scope_applies", "supersede"]
 
 
 # Identity of a fact: like chunk hashes, but case-insensitive, because
@@ -140,8 +140,10 @@ def _remember_in(db, new):
     return row["id"], "created", similar
 
 
-# `_remember_in` plus the search for conflicts of a new fact.
-def _remember_and_compare(db, new):
+# `_remember_in` plus the search for conflicts of a new fact. Runs inside the
+# caller's transaction, with the result of `prepare_fact`. Returns
+# (fact_id, action, similar, ids of the facts replaced).
+def remember_and_compare(db, new):
     fact_id, action, similar = _remember_in(db, new)
     outcome = {"proposed": [], "replaced": []}
     if action == "created":
@@ -152,7 +154,7 @@ def _remember_and_compare(db, new):
 # Validate and embed a fact outside any transaction (embedding is slow).
 # Dates given by the caller win over dates written in the text ("... since
 # 2026-05-01"). Returns the dict `_remember_in` needs.
-def _prepare_fact(embedder, config, text, category, scope, origin, status, valid_from=None, valid_to=None):
+def prepare_fact(embedder, config, text, category, scope, origin, status, valid_from=None, valid_to=None):
     if status not in LIVE_STATUSES:
         raise FactError("status must be 'active' or 'candidate'")
     text = _clean(text)
@@ -182,8 +184,8 @@ def _prepare_fact(embedder, config, text, category, scope, origin, status, valid
 # and "replaced" the facts the automatic rule superseded.
 def remember(db, embedder, config, text, category="general", scope="global", origin="user",
              status="active", valid_from=None, valid_to=None):
-    new = _prepare_fact(embedder, config, text, category, scope, origin, status, valid_from, valid_to)
-    fact_id, action, similar, replaced = run_in_transaction(db, _remember_and_compare, new)
+    new = prepare_fact(embedder, config, text, category, scope, origin, status, valid_from, valid_to)
+    fact_id, action, similar, replaced = run_in_transaction(db, remember_and_compare, new)
     return {"fact": _load(db, [fact_id])[0], "action": action, "similar": similar, "replaced": _load(db, replaced)}
 
 
@@ -253,7 +255,7 @@ def retire(db, fact_id, reason="", origin="user"):
 # category and scope, and the old one points to it through superseded_by.
 def supersede(db, embedder, config, fact_id, new_text, origin="user"):
     old = facts.get(db, fact_id)
-    new = _prepare_fact(embedder, config, new_text, old["category"], old["scope"], origin, "active")
+    new = prepare_fact(embedder, config, new_text, old["category"], old["scope"], origin, "active")
 
     # One transaction: the replacement and the retirement of the old fact
     # commit together, after re-checking the old fact is still live. The old

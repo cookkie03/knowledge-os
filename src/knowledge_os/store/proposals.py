@@ -82,6 +82,26 @@ def add_opinion(db, proposal_id, model, note, resolution=None):
     )
 
 
+# Add sources to the open proposal with this key; call it inside a transaction.
+# Returns its id, or None when it is closed or already has these sources.
+def add_evidence(db, key, entries):
+    row = db.execute("SELECT id, evidence FROM proposals WHERE key = ? AND status = 'open'", (key,)).fetchone()
+    if row is None:
+        return None
+    known = json.loads(row["evidence"])
+    added = [entry for entry in entries if entry not in known]
+    if not added:
+        return None
+    db.execute("UPDATE proposals SET evidence = ? WHERE id = ?",
+               (json.dumps(known + added, ensure_ascii=False), row["id"]))
+    return row["id"]
+
+
+# Point a proposal at the fact its acceptance created.
+def set_fact(db, proposal_id, fact_id):
+    db.execute("UPDATE proposals SET fact_id = ? WHERE id = ?", (fact_id, proposal_id))
+
+
 # Proposals of one status (None for all), oldest first. `fact_id` keeps only
 # those about that fact.
 def select(db, status=OPEN, fact_id=None, limit=-1):

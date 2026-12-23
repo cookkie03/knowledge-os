@@ -74,6 +74,11 @@ nightly jobs and off by default (`[llm]`, ADR 12).
 **Opinion**: what the local model says about an open proposal. It can change the
 suggested resolution, never the facts or their contested state.
 
+**Proposed new fact**: a proposal of kind `new-fact`: a statement the local model
+found in the user's words of a new session, with the quotation and the documents it
+comes from. It becomes a fact only when accepted; the fact's `sourced` event then
+names the proposal.
+
 **Shift**: the bounded part of a night in which jobs may question the local model:
 a time budget and a check of the machine's resources before every question.
 
