@@ -172,9 +172,10 @@ def image_question():
 def judge_questions():
     return {
         "same_thing": {"type": "choice",
-                       "instructions": "Do the two statements describe the same property of the same thing?",
-                       "criteria": {"yes": "Same property of the same thing.",
-                                    "no": "Different things, places, projects or properties."}},
+                       "instructions": "Do the two statements speak about the same attribute of the same thing, even "
+                                       "if the values differ?",
+                       "criteria": {"yes": "The same attribute of the same thing, with equal or different values.",
+                                    "no": "The thing, the project or the attribute is another one."}},
         "relation": {"type": "choice", "instructions": "How do the two statements relate?",
                      "criteria": {"same": "They say the same thing in other words.",
                                   "compatible": "They say different things that can both be true at the same time.",

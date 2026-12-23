@@ -229,3 +229,18 @@ def test_media_are_drawn(tmp_path):
     media.build(cases, str(tmp_path), None)
     assert (tmp_path / "p-it-scan.png").stat().st_size > 0
     assert (tmp_path / "s-table.png").stat().st_size > 0
+
+
+def test_a_model_that_outgrows_its_estimate_is_unloaded(monkeypatch, tmp_path):
+    weights = tmp_path / "weights"
+    weights.write_bytes(b"x" * 2**20)
+    unloaded = []
+    running = {7}
+    monkeypatch.setattr(machine, "pids_running", lambda text: set(running))
+    monkeypatch.setattr(ollama, "unload", lambda name: (unloaded.append(name), running.clear()))
+    monkeypatch.setattr(machine, "process_mb", lambda pid: 1)
+    run.unload_if_grown("m", str(weights))
+    assert unloaded == []
+    monkeypatch.setattr(machine, "process_mb", lambda pid: 2)
+    run.unload_if_grown("m", str(weights))
+    assert unloaded == ["m"]

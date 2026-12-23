@@ -15,7 +15,8 @@ import os
 import subprocess
 import time
 
-from knowledge_os import classifier
+from knowledge_os import classifier, extraction
+from knowledge_os.background import LOADED_SIZE_FACTOR
 from knowledge_os.llm import BadAnswer, OllamaModel
 
 from . import machine, media, ollama, scoring, tasks
@@ -68,8 +69,6 @@ def run_facts(model, case):
 # The fact extraction step of Knowledge OS itself (issue #11): only what the
 # user wrote is read, and every statement passes two checks.
 def run_extraction(model, case):
-    from knowledge_os import extraction  # not on every branch yet
-
     session = "\n".join("**" + line.replace(":", ":**", 1) for line in case["lines"])
     shift = DirectShift(model)
     outcome = {"discarded": 0}
@@ -297,6 +296,20 @@ def run_model(name, task_names, patience):
             background.close()
 
 
+# Unload a model that takes more memory than the resource check allowed for.
+# llama-server caches old prompts, up to 8 GB: about 100 MB for each question
+# with qwen3.5:4b. The next question loads the model again, with an empty cache.
+def unload_if_grown(name, weights):
+    allowed_mb = os.path.getsize(weights) / 2**20 * LOADED_SIZE_FACTOR
+    if sum(machine.process_mb(pid) for pid in machine.pids_running(weights)) <= allowed_mb:
+        return
+    print(f"  unloading {name}: it takes more than {allowed_mb:.0f} MB", flush=True)
+    ollama.unload(name)
+    deadline = time.monotonic() + 60
+    while machine.pids_running(weights) and time.monotonic() < deadline:
+        time.sleep(1)
+
+
 # Run one task, recording load time, peak memory and one row per case.
 def run_task(model, task_name, path, done, weights, background):
     function, cases = TASKS[task_name]
@@ -308,6 +321,7 @@ def run_task(model, task_name, path, done, weights, background):
         function(model, todo[0])
         first = time.monotonic() - started
         for case in todo:
+            unload_if_grown(model["name"], weights)
             machine.wait_for_room(background, model["name"], ollama.URL, 600)
             started = time.monotonic()
             fields = function(model, case)
