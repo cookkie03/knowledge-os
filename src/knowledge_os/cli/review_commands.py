@@ -20,7 +20,8 @@ def _print_fact(label, fact):
 
 # A proposed fact, with the words it comes from and where they are.
 def _print_new_fact(proposal):
-    print(f"  proposed: {proposal['payload']['text']}")
+    category = proposal["payload"].get("category", "general")
+    print(f"  proposed ({category}): {proposal['payload']['text']}")
     if proposal["payload"].get("project"):
         print(f"  project of the session: {proposal['payload']['project']}")
     for entry in proposal["evidence"]:

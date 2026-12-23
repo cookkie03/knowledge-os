@@ -564,6 +564,31 @@ whose date has come. By default it uses no language model, and it never merges o
 fact. If it is interrupted, the next run continues where it stopped. Each run
 leaves a report in `~/.local/share/knowledge-os/dreams/`.
 
+### Optional: learn from your sessions
+
+Knowledge OS can propose facts from what you write to your agents, without any
+model. It is off by default:
+
+```toml
+[memory]
+learn_from_sessions = true
+```
+
+Every night it reads the new sessions, only the parts you wrote, and picks the
+sentences that say something lasting in so many words: "Abbiamo deciso di...", "Uso
+sempre...", "Ricordati che...", "From now on...", "I prefer...". Each one waits in
+`kos review` (or in the dashboard) exactly as you wrote it, with its session. Nothing
+is remembered until you accept it:
+
+```bash
+kos review accept 7      # store it
+kos review reject 7      # never proposed again
+```
+
+It misses facts you state without such words, so keep using `kos remember` for what
+matters. Sessions from before you turned it on are not read. When 50 proposed facts
+are waiting it pauses, and goes on after you have decided on some.
+
 ### Optional: a local model at night
 
 The rules above miss facts that contradict each other in different words. A small

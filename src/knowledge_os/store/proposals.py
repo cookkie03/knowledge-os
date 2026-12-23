@@ -97,6 +97,20 @@ def add_evidence(db, key, entries):
     return row["id"]
 
 
+# How many proposals of one kind wait for a decision.
+def waiting(db, kind):
+    return db.execute("SELECT COUNT(*) FROM proposals WHERE kind = ? AND status = 'open'", (kind,)).fetchone()[0]
+
+
+# Proposals of one kind, decided or not, with evidence from a chunk:
+# [{"key", "evidence"}].
+def quoting(db, kind, chunk_id):
+    rows = db.execute(
+        "SELECT key, evidence FROM proposals WHERE kind = ? AND EXISTS (SELECT 1 FROM json_each(evidence) "
+        "WHERE json_extract(value, '$.chunk_id') = ?)", (kind, chunk_id)).fetchall()
+    return [{"key": row["key"], "evidence": json.loads(row["evidence"])} for row in rows]
+
+
 # Point a proposal at the fact its acceptance created.
 def set_fact(db, proposal_id, fact_id):
     db.execute("UPDATE proposals SET fact_id = ? WHERE id = ?", (fact_id, proposal_id))

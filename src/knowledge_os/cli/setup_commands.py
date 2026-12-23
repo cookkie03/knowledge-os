@@ -30,6 +30,11 @@ dimensions = 512
 # max_memory_pressure = 20
 # rest = 0.5
 
+# Propose facts from what you write to your agents; nothing is stored until you
+# accept it with `kos review`.
+# [memory]
+# learn_from_sessions = true
+
 # A second copy of every backup, on another disk (a mounted NAS share).
 # [backup]
 # target = "/mnt/nas/knowledge-os"
