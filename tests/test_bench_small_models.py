@@ -231,16 +231,14 @@ def test_media_are_drawn(tmp_path):
     assert (tmp_path / "s-table.png").stat().st_size > 0
 
 
-def test_a_model_that_outgrows_its_estimate_is_unloaded(monkeypatch, tmp_path):
-    weights = tmp_path / "weights"
-    weights.write_bytes(b"x" * 2**20)
+def test_a_model_that_keeps_growing_is_unloaded(monkeypatch):
     unloaded = []
     running = {7}
     monkeypatch.setattr(machine, "pids_running", lambda text: set(running))
     monkeypatch.setattr(ollama, "unload", lambda name: (unloaded.append(name), running.clear()))
-    monkeypatch.setattr(machine, "process_mb", lambda pid: 1)
-    run.unload_if_grown("m", str(weights))
+    monkeypatch.setattr(machine, "process_mb", lambda pid: 3000 + run.GROWTH_MB)
+    run.unload_if_grown("m", "weights", 3000)
     assert unloaded == []
-    monkeypatch.setattr(machine, "process_mb", lambda pid: 2)
-    run.unload_if_grown("m", str(weights))
+    monkeypatch.setattr(machine, "process_mb", lambda pid: 3001 + run.GROWTH_MB)
+    run.unload_if_grown("m", "weights", 3000)
     assert unloaded == ["m"]

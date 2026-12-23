@@ -16,12 +16,13 @@ import subprocess
 import time
 
 from knowledge_os import classifier, extraction
-from knowledge_os.background import LOADED_SIZE_FACTOR
 from knowledge_os.llm import BadAnswer, OllamaModel
 
 from . import machine, media, ollama, scoring, tasks
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+# Growth of a loaded model that leads to unloading it, in MB.
+GROWTH_MB = 1000
 RESULTS = os.path.join(os.path.dirname(HERE), "results", "small_models")
 MEDIA = os.path.join(RESULTS, "media")
 
@@ -79,7 +80,8 @@ def run_extraction(model, case):
     except BadAnswer as bad:
         error = str(bad)
     facts = [{"quote": item["quote"], "statement": item["text"]} for item in found]
-    return {"valid": not error, "raw": {"facts": facts}, "calls": shift.calls, "discarded": outcome["discarded"],
+    return {"valid": not error, "raw": {"facts": facts}, "answers": shift.answers,
+            "calls": shift.calls, "discarded": outcome["discarded"],
             **score_answer(facts, case)}
 
 
@@ -99,11 +101,14 @@ class DirectShift:
     def __init__(self, model):
         self.model = OllamaModel(ollama.URL, model["name"], options=ollama.options(4096, 300))
         self.calls = 0
+        self.answers = []
 
-    # Same contract as Shift.ask.
+    # Same contract as Shift.ask. Answers are kept to see which check rejects a fact.
     def ask(self, prompt, schema):
         self.calls += 1
-        return self.model.ask(prompt, schema, 1800)
+        answer = self.model.ask(prompt, schema, 1800)
+        self.answers.append(answer)
+        return answer
 
 
 # The classifier of Knowledge OS itself (issue #12) on a pair.
@@ -296,14 +301,14 @@ def run_model(name, task_names, patience):
             background.close()
 
 
-# Unload a model that takes more memory than the resource check allowed for.
-# llama-server caches old prompts, up to 8 GB: about 100 MB for each question
-# with qwen3.5:4b. The next question loads the model again, with an empty cache.
-def unload_if_grown(name, weights):
-    allowed_mb = os.path.getsize(weights) / 2**20 * LOADED_SIZE_FACTOR
-    if sum(machine.process_mb(pid) for pid in machine.pids_running(weights)) <= allowed_mb:
+# Unload a model that has grown by more than GROWTH_MB since `baseline_mb`, its
+# size after the first answer. llama-server caches old prompts, up to 8 GB:
+# about 100 MB for each question with qwen3.5:4b, which the resource check does
+# not count. The next question loads the model again, with an empty cache.
+def unload_if_grown(name, weights, baseline_mb):
+    if sum(machine.process_mb(pid) for pid in machine.pids_running(weights)) <= baseline_mb + GROWTH_MB:
         return
-    print(f"  unloading {name}: it takes more than {allowed_mb:.0f} MB", flush=True)
+    print(f"  unloading {name}: it has grown by more than {GROWTH_MB} MB", flush=True)
     ollama.unload(name)
     deadline = time.monotonic() + 60
     while machine.pids_running(weights) and time.monotonic() < deadline:
@@ -320,8 +325,9 @@ def run_task(model, task_name, path, done, weights, background):
         started = time.monotonic()
         function(model, todo[0])
         first = time.monotonic() - started
+        baseline_mb = sum(machine.process_mb(pid) for pid in machine.pids_running(weights))
         for case in todo:
-            unload_if_grown(model["name"], weights)
+            unload_if_grown(model["name"], weights, baseline_mb)
             machine.wait_for_room(background, model["name"], ollama.URL, 600)
             started = time.monotonic()
             fields = function(model, case)

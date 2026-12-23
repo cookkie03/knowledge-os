@@ -13,7 +13,8 @@ python -m bench.small_models.report             # aggregate tables
 
 - The model must be installed already: nothing is downloaded.
 - Tasks for decision models: `gate`, `judge_decision`, `conflict_choice`, `conflict_steps`, `image_kind`.
-- `extraction` runs the fact extraction step of Knowledge OS (#11) and needs that module.
+- `extraction` runs the fact extraction step of Knowledge OS (#11).
 - A model starts only when the resource check of ADR 13 allows it, and a question is interrupted when memory runs short.
+- A model that grows by more than 1000 MB is unloaded, because llama-server caches old prompts.
 - Rows are written after each case to `bench/results/`, which is not committed. A new run skips the finished ones.
 - Speech uses Pocket TTS and ffmpeg if they are installed. They are not dependencies of the project.
