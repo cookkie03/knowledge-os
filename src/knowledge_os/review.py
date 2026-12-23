@@ -110,8 +110,8 @@ def _accept_new_fact(db, proposal_id, resolution, date, by, embedder, config):
         scope = proposal["payload"].get("project")
         if not scope:
             raise ReviewError(f"proposal {proposal_id} comes from a session without a project folder")
-    new = memory.prepare_fact(embedder, config, proposal["payload"]["text"], "general", scope, by, "active",
-                              valid_from=date)
+    new = memory.prepare_fact(embedder, config, proposal["payload"]["text"],
+                              proposal["payload"].get("category", "general"), scope, by, "active", valid_from=date)
 
     # Decide and store in one transaction. The event keeps the way back from
     # the fact to the proposal, and so to the documents it comes from.

@@ -42,6 +42,8 @@ DEFAULTS = {
     "memory": {
         "near_duplicate": 0.92,
         "promote_evidence": 2,
+        # Propose facts from new agent sessions, with rules and no model (ADR 20).
+        "learn_from_sessions": False,
     },
     # Optional local model for nightly jobs (ADR 12). Everything is off by
     # default; a task needs both `enabled` and its own switch.
@@ -195,6 +197,14 @@ def _validate_dashboard(section):
         raise ConfigError(f"dashboard.max_upload_mb {upload!r} must be a whole number of megabytes, 1 or more")
 
 
+# Validate the [memory] switch: a text such as "no" would count as true.
+def _validate_memory(section):
+    if not isinstance(section, dict):
+        raise ConfigError("[memory] must be a table")
+    if not isinstance(section.get("learn_from_sessions"), bool):
+        raise ConfigError("memory.learn_from_sessions must be true or false")
+
+
 # Validate the [llm] table (ADR 12). A mistake here would only show at night,
 # in a report nobody reads, so it is refused when the file is loaded.
 def _validate_llm(section):
@@ -292,6 +302,7 @@ def load_config(path=None):
     config = _merge(DEFAULTS, user)
     _validate_sources(config["sources"])
     _validate_dashboard(config["dashboard"])
+    _validate_memory(config["memory"])
     _validate_llm(config["llm"])
     _validate_background(config["background"])
     _validate_backup(config["backup"])

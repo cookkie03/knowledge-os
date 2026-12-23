@@ -5,7 +5,7 @@ import re
 
 import pytest
 
-from knowledge_os import cli, dreaming, extraction, llm, memory, review
+from knowledge_os import cli, dreaming, extraction, llm, memory, retain, review
 from knowledge_os.ingest.pipeline import index_document
 from knowledge_os.nightshift import Shift
 from knowledge_os.store import documents, proposals
@@ -42,7 +42,7 @@ class FakeModel:
 @pytest.fixture
 def rt(runtime):
     runtime["config"]["llm"].update(enabled=True, facts=True, model="fake-small")
-    extraction.skip(runtime["db"])
+    retain.skip(runtime["db"], extraction.POSITION)
     return runtime
 
 
@@ -61,7 +61,7 @@ def _dream(rt, model, may_continue=lambda: ""):
 
 def test_only_the_words_of_the_user_are_read():
     text = ("end of an unknown message that goes on for a while\n\n**User:** Uso sempre uv al posto di pip.\n\n"
-            "```\npasted code\n```\n\n<pasted_content>\n\n> a quotation\n\nE i test con pytest.\n\n"
+            "```\npasted code\n```\n\n<pasted_content>\nUse npm always.\n</pasted_content>\n\n> a quotation\n\nE i test con pytest.\n\n"
             "**Assistant:** Va bene, prefer npm.\n\n**User:** ok")
     assert extraction.user_passages(text) == ["Uso sempre uv al posto di pip.\nE i test con pytest.\nok"]
     assert extraction.user_passages("**User:** ok") == []
@@ -73,7 +73,8 @@ def test_a_statement_becomes_a_proposal_with_its_source_and_not_a_fact(rt):
     _session(rt, "one", TEA + " Puoi riavviare il server?", "Fatto.")
     report = _dream(rt, FakeModel())
     [proposal] = proposals.select(rt["db"])
-    assert proposal["kind"] == "new-fact" and proposal["payload"] == {"text": STATEMENT, "project": "/work/alpha"}
+    assert proposal["kind"] == "new-fact" and proposal["payload"] == {
+        "text": STATEMENT, "project": "/work/alpha", "category": "general"}
     assert proposal["confidence"] == 1.0 and proposal["model"] == "fake-small"
     [source] = proposal["evidence"]
     assert source["quote"] == TEA and source["uri"] == "claude-code:one"

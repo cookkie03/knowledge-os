@@ -23,6 +23,7 @@ Terms are defined in [docs/GLOSSARY.md](docs/GLOSSARY.md); decisions are in
 | `review.py` | Decisions on proposals (`kos review`) |
 | `llm.py`, `nightshift.py` | The optional local model (ADR 12): provider and answer checking; the limits of a night (time budget; the resource check is `background.py`) |
 | `classifier.py` | Conflict classification with that model, called by `dreaming.py` when `[llm] conflicts` is on |
+| `cues.py`, `retain.py` | Learning from sessions (ADR 20): the sentences of the user that announce something durable, and the one place that records proposed facts |
 | `extraction.py` | Proposals of new facts from new transcripts with that model, called by `dreaming.py` when `[llm] facts` is on |
 | `maintenance.py` | Duplicate reports, backups, re-indexing |
 | `backups.py` | The copy of a backup on `[backup] target`, and the check of the newest backup for `kos doctor` |
@@ -95,6 +96,10 @@ enough evidence; compare every fact with events after the checkpoint
 (`meta.dream_fact_event`), moving the checkpoint in the same transaction as the
 result; look again at open conflicts. A report goes to `<data_dir>/dreams/`.
 `kos review` then accepts or rejects what is open.
+
+With `[memory] learn_from_sessions`, `retain.run` then reads the user's words in new
+transcript chunks and proposes the sentences that `cues.py` recognises, without a
+model. Its position is `meta.dream_cues_chunk`.
 
 When `[llm]` turns it on, the cycle ends with the model step
 (`classifier.run`): a second opinion on new proposals, then similar pairs the
