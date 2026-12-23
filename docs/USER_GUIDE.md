@@ -500,7 +500,7 @@ whose date has come. By default it uses no language model, and it never merges o
 fact. If it is interrupted, the next run continues where it stopped. Each run
 leaves a report in `~/.local/share/knowledge-os/dreams/`.
 
-### Optional: a local model for conflicts
+### Optional: a local model at night
 
 The rules above miss facts that contradict each other in different words. A small
 local model can read similar facts at night and add what it finds to
@@ -510,7 +510,8 @@ and the facts it doubts stay contested until you decide. It is off by default:
 ```toml
 [llm]
 enabled = true
-conflicts = true
+conflicts = true   # read similar facts and look for contradictions
+facts = true       # propose new facts from new agent sessions
 model = "name-of-an-installed-ollama-model"
 # url = "http://127.0.0.1:11434"
 # think = false              # reasoning mode, much slower
@@ -520,7 +521,19 @@ model = "name-of-an-installed-ollama-model"
 # options = { num_ctx = 2048 }
 ```
 
-Only facts recorded after you turn it on are read. If the model is missing, slow
+With `facts = true` the model also reads your new agent sessions, only the parts
+you wrote, and proposes the lasting preferences, decisions and facts it finds.
+Each one appears in `kos review` with your exact words, the session they come
+from, and a confidence. It is not a fact yet: `recall` ignores it until you
+accept it. `--date` then says since when it holds:
+
+```bash
+kos review show 7
+kos review accept 7      # store it, valid in every project
+kos review reject 7      # never proposed again
+```
+
+Only facts and sessions that arrive after you turn it on are read. If the model is missing, slow
 or answers nonsense, the result of the rules stands. The outcome is in the
 `model` part of the dream report.
 

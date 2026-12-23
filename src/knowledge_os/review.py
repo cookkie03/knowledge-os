@@ -20,8 +20,10 @@ RESOLUTIONS = {
     "remember": "store the proposed fact, valid everywhere",
     "remember-in-project": "store the proposed fact, only for the project of the session it comes from",
 }
-# The resolutions of a proposed new fact; the others are about two facts.
+# The resolutions of a proposed new fact; the others are about two facts, and are
+# the values of `kos review accept --resolution`.
 NEW_FACT_RESOLUTIONS = ("remember", "remember-in-project")
+PAIR_RESOLUTIONS = [name for name in RESOLUTIONS if name not in NEW_FACT_RESOLUTIONS]
 
 
 class ReviewError(ValueError):
@@ -72,16 +74,14 @@ def accept(db, proposal_id, resolution=None, date=None, by="user", embedder=None
     if _get_open(db, proposal_id)["kind"] == "new-fact":
         return _accept_new_fact(db, proposal_id, resolution, date, by, embedder, config)
 
-    choices = [name for name in RESOLUTIONS if name not in NEW_FACT_RESOLUTIONS]
-
     # Decide and apply in one transaction.
     def work(db):
         proposal = _get_open(db, proposal_id)
         chosen = resolution or proposal["resolution"]
         if not chosen:
-            raise ReviewError(f"proposal {proposal_id} has no suggested resolution; choose one of " + ", ".join(choices))
-        if chosen not in choices:
-            raise ReviewError(f"{chosen!r} does not apply to proposal {proposal_id}; choose one of " + ", ".join(choices))
+            raise ReviewError(f"proposal {proposal_id} has no suggested resolution; choose one of " + ", ".join(PAIR_RESOLUTIONS))
+        if chosen not in PAIR_RESOLUTIONS:
+            raise ReviewError(f"{chosen!r} does not apply to proposal {proposal_id}; choose one of " + ", ".join(PAIR_RESOLUTIONS))
         if date and chosen not in ("supersede", "keep-both"):
             raise ReviewError(f"a date has no meaning for {chosen}")
         # Closed first, so the transitions below do not mark it obsolete.

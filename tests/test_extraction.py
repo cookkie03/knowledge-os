@@ -200,3 +200,14 @@ def test_review_command_shows_the_quotation(rt, capsys):
     assert STATEMENT in shown and TEA in shown and "kos show 1" in shown
     assert cli.main(["review", "accept", "1"]) == 0
     assert "accepted" in capsys.readouterr().out
+
+
+def test_the_command_accepts_a_new_fact_without_new_options(rt, capsys):
+    _session(rt, "one", TEA, "Va bene.")
+    _dream(rt, FakeModel())
+    with pytest.raises(SystemExit):
+        cli.main(["review", "accept", "1", "--resolution", "remember-in-project"])
+    assert cli.main(["review", "accept", "1"]) == 0
+    capsys.readouterr()
+    [fact] = memory.list_facts(rt["db"])
+    assert (fact["text"], fact["scope"]) == (STATEMENT, "global")
