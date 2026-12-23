@@ -154,6 +154,15 @@ by default; the prompt hook is never recorded in it.
 `127.0.0.1` or one listed in `[dashboard] allowed_hosts`. Requests for any other
 `Host` are refused, against DNS rebinding.
 
+**Public mode**: the HTTP MCP server with a login, for clients outside the
+tailnet (ADR 19). Off by default; stdio never needs it.
+
+**Approved client**: an application the owner let in by typing the password on
+the login page. Before that it is only *registered*, which anyone can do.
+
+**Grant**: what one approval gives: a current access token and a current
+refresh token. Using an old refresh token ends the grant.
+
 **Graph layer**: nodes (chunks and documents) and edges derived from the
 store, used to widen search results (ADR 10). Deterministic edges are derived
 data, rebuilt for each generation like the vector snapshot.
