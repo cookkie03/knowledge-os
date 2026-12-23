@@ -20,10 +20,12 @@ RESOLUTIONS = {
     "remember": "store the proposed fact, valid everywhere",
     "remember-in-project": "store the proposed fact, only for the project of the session it comes from",
 }
-# The resolutions of a proposed new fact; the others are about two facts, and are
-# the values of `kos review accept --resolution`.
+# The resolutions of a proposed new fact; the others are about two facts.
 NEW_FACT_RESOLUTIONS = ("remember", "remember-in-project")
 PAIR_RESOLUTIONS = [name for name in RESOLUTIONS if name not in NEW_FACT_RESOLUTIONS]
+# The values of `kos review accept --resolution`, a frozen contract. "remember" is
+# what accepting a new fact does without the option.
+CLI_RESOLUTIONS = PAIR_RESOLUTIONS + ["remember-in-project"]
 
 
 class ReviewError(ValueError):

@@ -21,6 +21,8 @@ Nothing is ever deleted: every transition is appended to ``fact_events``, so
 the history of what was believed and when stays inspectable.
 """
 
+import datetime
+
 import numpy as np
 
 from . import resolution, validity
@@ -31,7 +33,7 @@ from .store.facts import LIVE_STATUSES, FactError, known_at, scope_applies
 from .text import content_hash, now_iso
 
 # known_at and scope_applies are part of this module's interface too.
-__all__ = ["FactError", "confirm", "conflict_note", "fact_hash", "history", "known_at", "list_facts",
+__all__ = ["FactError", "believed_on", "confirm", "conflict_note", "fact_hash", "history", "known_at", "list_facts",
            "prepare_fact", "recall", "remember", "remember_and_compare", "retire", "scope_applies", "supersede"]
 
 
@@ -226,6 +228,26 @@ def list_facts(db, status=None, category=None, limit=100, text=None):
     for row in db.execute(query, params):
         result.append(facts.fact_dict(row))
     return facts.add_conflicts(db, result)
+
+
+# What Knowledge OS believed at the end of a past day (YYYY-MM-DD, in local
+# time), newest first: the facts live then, with the status and dates they had.
+# This is record time, not validity: a fact recorded later is absent even if it
+# already held. Raises ValueError for a bad date or a status that is not live.
+def believed_on(db, day, status=None, category=None, limit=100):
+    try:
+        end = datetime.datetime.strptime(day, "%Y-%m-%d").replace(hour=23, minute=59, second=59)
+        # Events are stored in UTC, so the end of the local day is converted.
+        last_second = end.astimezone(datetime.UTC)
+    except (ValueError, OverflowError):
+        raise ValueError(f"{day!r} is not a date; use YYYY-MM-DD") from None
+    if status and status not in LIVE_STATUSES:
+        raise ValueError(f"a past day shows only the facts live then; status can be {' or '.join(LIVE_STATUSES)}")
+    result = []
+    for fact in reversed(known_at(db, last_second.isoformat(timespec="seconds"))):
+        if (not status or fact["status"] == status) and (not category or fact["category"] == category):
+            result.append(fact)
+    return result if limit < 0 else result[:limit]
 
 
 # Confirm a candidate (it becomes active). Confirming an active fact is a no-op.
