@@ -83,7 +83,7 @@ project", "how the user works". Templates are enough at first: group the accepte
 each one, show conflicts, and mark the page stale when a cited fact or document changes. That is cheap, exact and
 bilingual, because it quotes. A model could later write an introduction, never the content. It needs: tables for
 pages, their versions and their citations; a `kos pages` command (list, show, refresh, diff, rollback); one read-only MCP
-tool; no model. (ADR 22 proposes a first version without tables.)
+tool; no model. (ADR 22: done without tables.)
 
 **#44, Reflect, second.** The loop needs a model that reasons and abstains, and none measured so far does that here in
 a usable time. But the agent that calls Knowledge OS is already a strong model. So the first step is a tool that gathers

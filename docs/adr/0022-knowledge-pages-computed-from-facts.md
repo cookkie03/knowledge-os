@@ -1,8 +1,8 @@
 # 22. Knowledge pages are computed from the facts, not stored
 
 Date: 2026-12-23
-Status: Proposed. No code yet: it waits for the owner's answers at the end. Issue #45; short plans for #44 and #46;
-state of #43. Revises the table list that ADR 20 gave for #45.
+Status: Accepted by the owner on 2026-12-23 for #45 (tool, command, what is left out), for the first step of #44 and for
+closing #43. The part on #46 is still **proposed**, and `gather_evidence` (#44) is **not approved**. Revises the table list that ADR 20 gave for #45.
 
 ## Context
 
@@ -17,7 +17,7 @@ first useful version, because the database already keeps everything such a page 
 
 A stored copy of this would only add a way to be out of date.
 
-## Decision proposed
+## Decision
 
 **A page is computed each time it is read.** There is one page for each scope that has facts: one for the user
 (`global`) and one for each project folder. No table, no model, no nightly job.
@@ -55,10 +55,12 @@ A stored copy of this would only add a way to be out of date.
 | Field on existing tools | **none** | – |
 | Configuration | **none** | – |
 
-The tool returns `scope`, `at`, `last_change`, `sections` (each with `category` and `facts`), `contested`, `candidates`,
+Both contracts were approved as written. The tool returns `scope`, `at`, `last_change`, `sections` (each with `category` and `facts`), `contested`, `candidates`,
 `not_in_force`, `changes` (only with `since`), `omitted` and `other_pages` (scope and number of facts). A fact has the
 fields of `list_facts`, and each of its sources also has `state`. To stay short it returns at most 50 facts with 2
-sources each, and `omitted` counts the rest; the command shows them all.
+sources each and 50 changes, and `omitted` counts the `facts` and `changes` left out; the command shows them all, with 5
+sources each. Contested facts are the last to be left out. For a past day, `evidence`, `updated_at` and `superseded_by` are
+absent, as in `kos facts --at`, and `state` is null.
 
 **The alternative with tables** is not recommended now. It would be needed for pages with a title and a selection chosen by
 a person, or a text that must be approved before it changes:
@@ -111,7 +113,7 @@ contract:
 correctness of the written answers and of abstention, which needs runs with a model; a loop run by a local model, which
 waits for ADR 18.
 
-## #46, banks: separate installs now, a few exclusions
+## #46, banks: separate installs now, a few exclusions (proposed, not decided)
 
 Two spaces that never mix are possible today: another configuration file (`KOS_CONFIG`) with its own `data_dir` is another
 database. It has to be registered with the agent and scheduled by hand. That separation is stronger than a filter in
@@ -143,15 +145,14 @@ From its scope, relationships are also missing (#37), only sessions indexed afte
 observations of agents and guesses are kept apart only in part (ADR 20). If entities and relationships are left to #37,
 where they are already asked for, what remains are limits written down in ADR 20 and 21, and #43 can be closed.
 
-## Questions for the owner
+## The owner's answers, 2026-12-23
 
-1. **#45:** are pages computed on each read enough, one for you and one for each project, without tables?
-   *Recommended: yes.*
-2. **#45:** may we add the MCP tool `get_knowledge_page`? *Recommended: yes.*
-3. **#45:** may we add the command `kos pages`? *Recommended: yes.*
-4. **#45:** can the issue be closed with this, moving topic pages and curated models to a new issue? *Recommended: yes.*
-5. **#44:** do we start with instructions and a measure, and ask for `gather_evidence` only if it helps?
-   *Recommended: yes.*
-6. **#46:** are separate installs plus the two exclusion settings enough, with no named banks? *Recommended: yes, unless
-   you have two contexts to search together.*
-7. **#43:** can entities and relationships stay in #37, so that #43 is closed? *Recommended: yes.*
+| Question | Answer |
+|---|---|
+| 1. #45: pages computed on each read, one for the user and one for each project, without tables | yes |
+| 2. #45: the MCP tool `get_knowledge_page` | yes |
+| 3. #45: the command `kos pages` | yes |
+| 4. #45: close it with this, and move topic pages and curated models to a new issue | yes |
+| 5. #44: instructions and a measure first; ask for `gather_evidence` only if it helps | yes |
+| 6. #46: separate installs and two exclusion settings, no named banks | **not answered yet** |
+| 7. #43: leave entities and relationships to #37 and close it | yes |
