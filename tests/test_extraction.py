@@ -15,13 +15,13 @@ STATEMENT = "L'utente preferisce il tè verde la mattina."
 
 
 class FakeModel:
-    """Finds the sentences of `known` ({sentence: statement}) and answers each check with `checks`."""
+    """Finds the sentences of `known` ({sentence: statement}) and answers the check with `check`."""
 
     name = "fake-small"
 
-    def __init__(self, known=None, checks=("yes", "yes"), fail=None):
+    def __init__(self, known=None, check="yes", fail=None):
         self.known = {TEA: STATEMENT} if known is None else known
-        self.checks = checks
+        self.check = check
         self.fail = fail
         self.passages = []
 
@@ -33,7 +33,7 @@ class FakeModel:
             self.passages.append(passage)
             found = [{"quote": quote, "statement": text} for quote, text in self.known.items() if quote in passage]
             return llm.parse_answer(json.dumps({"facts": found}), schema)
-        return {"answer": self.checks[0] if prompt.startswith("Sentence:") else self.checks[1]}
+        return {"answer": self.check}
 
     def close(self):
         pass
@@ -84,10 +84,9 @@ def test_a_statement_becomes_a_proposal_with_its_source_and_not_a_fact(rt):
 
 
 @pytest.mark.parametrize("model, discarded", [
-    (FakeModel(checks=("no", "yes")), 1), (FakeModel(checks=("yes", "no")), 1),
-    (FakeModel(checks=("unsure", "unsure")), 1), (FakeModel({"mai scritto dall'utente": "Una cosa inventata."}), 0),
+    (FakeModel(check="no"), 1), (FakeModel({"mai scritto dall'utente": "Una cosa inventata."}), 0),
 ])
-def test_unsupported_or_passing_statements_are_dropped(rt, model, discarded):
+def test_unsupported_statements_are_dropped(rt, model, discarded):
     _session(rt, "one", TEA, "Va bene.")
     assert _dream(rt, model)["model"]["facts"]["discarded"] == discarded
     assert proposals.select(rt["db"]) == []
@@ -103,9 +102,9 @@ def test_an_invented_quotation_is_dropped():
     assert outcome["discarded"] == 1
 
 
-def test_partial_agreement_lowers_the_confidence(rt):
+def test_a_doubt_lowers_the_confidence(rt):
     _session(rt, "one", TEA, "Va bene.")
-    _dream(rt, FakeModel(checks=("yes", "unsure")))
+    _dream(rt, FakeModel(check="unsure"))
     assert proposals.select(rt["db"])[0]["confidence"] == 0.5
 
 
