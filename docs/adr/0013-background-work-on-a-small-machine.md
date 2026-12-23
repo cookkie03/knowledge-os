@@ -86,6 +86,9 @@ Confirmed:
 - Before the reboot of 22 December the cache held 29 prompts, 3.0 GB, about a
   minute before the log ends. `systemd-oomd` was looking for something to stop.
 
+- With `lfm3:1.7b` on Ollama 0.40.25 a question adds 6.4 MB. Point 9 was tried with
+  that model: see [small-local-models.md](../research/small-local-models.md).
+
 Inferred:
 
 - That this growth caused the reboot. It took the memory that was missing, but
