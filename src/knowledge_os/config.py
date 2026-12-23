@@ -57,7 +57,7 @@ DEFAULTS = {
         "keep_alive": "5m",
         "timeout": 300,
         "budget_minutes": 60,
-        "conflict_similarity": 0.75,
+        "conflict_similarity": 0.70,
     },
     "hooks": {
         "prompt_context": True,

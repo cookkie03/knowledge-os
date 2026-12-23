@@ -25,7 +25,7 @@ from .store.db import get_meta, run_in_transaction, set_meta
 from .text import normalize
 
 # Version of the questions, recorded on every result.
-PROCESS = "classifier-1"
+PROCESS = "classifier-2"
 # Where the work arrived: {"event", "done", "proposal"}, see `_position`.
 POSITION = "dream_classifier"
 # Similar facts read for each changed fact, most similar first.
@@ -65,10 +65,14 @@ def _statements(first, second):
     return "\n".join(lines)
 
 
+# Asks about the attribute and says that values may differ: small models read
+# two values of one attribute as two different things, which hides the conflict.
 def _same_thing_prompt(first, second):
     return ("Two statements from a personal memory, in Italian or English.\n" + _statements(first, second) +
-            "\nDo they describe the same property of the same thing? Answer \"no\" when they are about "
-            "different things, places, projects or properties. Answer \"unsure\" when you cannot tell.")
+            "\nDo they speak about the same attribute of the same thing, even if the values differ? "
+            "For example, \"the car is red\" and \"the car is blue\" give two values of one attribute, the "
+            "colour of the car: \"yes\". Answer \"no\" only when the thing, the project or the attribute is "
+            "another one. Answer \"unsure\" when you cannot tell.")
 
 
 def _relation_prompt(first, second):

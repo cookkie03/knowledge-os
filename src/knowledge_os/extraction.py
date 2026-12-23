@@ -17,6 +17,7 @@ is stored only when somebody accepts it with `kos review`.
 import json
 import re
 
+from .language import languages_differ
 from .llm import BadAnswer
 from .memory import fact_hash
 from .nightshift import ShiftOver
@@ -25,7 +26,7 @@ from .store import documents, proposals
 from .store.db import get_meta, run_in_transaction, set_meta
 from .text import normalize
 
-PROCESS = "extraction-1"
+PROCESS = "extraction-2"
 KIND = "new-fact"
 # The last chunk read. Chunk ids grow, so a session that continues only has
 # its new chunks read.
@@ -113,7 +114,8 @@ def _durable_prompt(statement):
 
 
 # Candidate facts of one passage: [{"text", "quote", "confidence"}]. A quotation
-# that is not in the passage means the model invented it, so it is dropped.
+# that is not in the passage means the model invented it, so it is dropped. So is
+# a statement the model translated: a fact stays in the user's language.
 # Confidence is the share of checks answered "yes"; one "no", or no "yes" at
 # all, drops the statement.
 def candidates(shift, passage, outcome):
@@ -123,6 +125,9 @@ def candidates(shift, passage, outcome):
         quote = normalize(item["quote"])
         statement = scrub(normalize(item["statement"]))
         if len(quote) < 5 or len(statement) < 5 or quote.casefold() not in source:
+            outcome["discarded"] += 1
+            continue
+        if languages_differ(quote, statement):
             outcome["discarded"] += 1
             continue
         answers = []
