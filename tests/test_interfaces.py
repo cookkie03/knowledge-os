@@ -84,7 +84,8 @@ def test_mcp_tools(runtime):
     names = set()
     for tool in asyncio.run(server.list_tools()):
         names.add(tool.name)
-    assert names == {"search", "get_document", "recall", "remember", "update_fact", "list_facts", "list_sources", "find_duplicates"}
+    assert names == {"search", "get_document", "recall", "remember", "update_fact", "list_facts", "list_sources", "find_duplicates",
+                     "get_knowledge_page"}
 
     found = _call(server, "search", {"query": "tomatoes sun"})
     assert found["hits"][0]["sources"][0]["title"] == "Garden"
@@ -374,7 +375,7 @@ def test_cli_dispatch_closes_db_and_lists_commands(make_runtime, monkeypatch):
     assert closed == [True]
     commands = set(cli.build_parser()._subparsers._group_actions[0].choices)
     assert commands == {"init", "doctor", "ingest", "capture", "status", "search", "show", "remember", "recall",
-                        "facts", "dream", "review", "duplicates", "backup", "restore", "reindex", "mcp", "dashboard", "hook", "install", "uninstall"}
+                        "facts", "pages", "dream", "review", "duplicates", "backup", "restore", "reindex", "mcp", "dashboard", "hook", "install", "uninstall"}
 
 
 # A connection wrapper that records close() and delegates everything else.

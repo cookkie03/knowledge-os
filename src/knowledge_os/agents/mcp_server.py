@@ -21,7 +21,7 @@ from mcp.types import ToolAnnotations
 from starlette.datastructures import Headers
 from starlette.responses import Response
 
-from .. import __version__, maintenance, memory, query_history
+from .. import __version__, maintenance, memory, pages, query_history
 from ..config import is_loopback
 from ..funnel import FUNNEL_REFUSAL, came_through_funnel
 from ..runtime import open_runtime
@@ -181,6 +181,23 @@ def build_server(runtime=None, access=None):
         with lock:
             facts = memory.list_facts(db, status=status, category=category, limit=max(1, min(int(limit), 500)))
             return fact_sources.attach(db, facts)
+
+    # Page tool: everything known in one scope, computed now.
+    @server.tool(annotations=READ_ONLY)
+    def get_knowledge_page(scope: str = "global", at: str | None = None, since: str | None = None) -> dict:
+        """Read what is known about the user (scope "global") or a project (its path), on one page.
+
+        `sections` groups the confirmed facts by category; `contested` ones disagree with
+        those in their `conflicts`, `candidates` are unconfirmed and `not_in_force` do not
+        hold on that day. Each source has a `state`: "current", "changed" (the document no
+        longer contains the quotation: check before relying on it) or "gone". `at`
+        (YYYY-MM-DD) shows the page as known at the end of that day, `since` adds the
+        `changes` made after that day. `omitted` counts what did not fit, `other_pages`
+        lists the other scopes.
+        """
+        with lock:
+            return pages.build(db, scope, at=at or None, since=since or None, max_facts=pages.MCP_FACTS,
+                               max_sources=pages.MCP_SOURCES, max_changes=pages.MCP_CHANGES)
 
     # List tool: return source summaries.
     @server.tool(annotations=READ_ONLY)

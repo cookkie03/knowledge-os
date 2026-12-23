@@ -593,6 +593,7 @@ Agents call the same search through the MCP tools:
 | `recall` | find the facts relevant to a query and a project, each with the passages it comes from |
 | `remember` | store a fact (it starts as a candidate unless `confirmed`) |
 | `update_fact` | confirm, retire or supersede a fact |
+| `get_knowledge_page` | read everything known about you or a project, on one page |
 | `list_facts`, `list_sources`, `find_duplicates` | inspect |
 
 The MCP server can add and change facts. It cannot delete anything.
@@ -629,6 +630,31 @@ A fact you write yourself with `kos remember` starts out active. A fact an
 agent writes starts as a candidate. An agent repeating its own guess never
 promotes it; independent evidence does. Nothing is overwritten: every change
 is recorded in the fact's history.
+
+### Knowledge pages
+
+A page gathers what is known about you, or about one project:
+
+```bash
+kos pages                                 # which pages exist, and how many facts each has
+kos pages global                          # the page about you
+kos pages ~/code/myproject                # the page of a project
+kos pages global --at 2026-05-01          # as it was at the end of that day
+kos pages global --since 2026-05-01       # also what changed after that day
+```
+
+Facts are grouped by category, in the words they were stored with. Facts in conflict,
+facts not confirmed and facts that do not hold today are listed apart. A project page also has the
+facts of the folders above it; the global ones are only on yours.
+
+Under each fact are the passages it comes from. A note says when a document **no longer
+says this** or is **no longer indexed**: the fact stays, but check it. A fact stored by
+hand says "no recorded source".
+
+There is nothing to create or refresh: a page is worked out each time from the facts. To
+correct a page, correct the fact with `kos facts` or `kos review`. Work done in a separate
+folder, such as a Git worktree, has a page of its own. Agents read the same pages with
+`get_knowledge_page`, at most 50 facts at a time.
 
 ### Facts that change over time
 

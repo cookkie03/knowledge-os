@@ -14,7 +14,7 @@ No function deletes a row.
 
 import json
 
-from ..text import now_iso, preview
+from ..text import normalize, now_iso, preview
 
 # Sources returned with one fact, and characters of each quotation.
 MAX_LISTED = 5
@@ -106,23 +106,49 @@ def cites(db, fact_id, entries):
     return False
 
 
-# Add `sources` to fact dicts: the MAX_LISTED recorded last, newest first.
-# `document_id` is None when the document is not in the index now.
-def attach(db, facts):
+# A text without spaces and capitals. A very long sentence can be cut into two
+# chunks inside a word, so spaces cannot be compared.
+def _letters(text):
+    return normalize(text).replace(" ", "").casefold()
+
+
+# Whether a document still says what was quoted: "current", "changed", or "gone"
+# when it is not indexed. The whole text is searched, not the chunk of the
+# citation, because a session that goes on has its last chunk cut again. `texts`
+# keeps the documents already read.
+def _state(db, row, texts):
+    if row["document_id"] is None:
+        return "gone"
+    if row["document_id"] not in texts:
+        chunks = db.execute("SELECT c.text FROM document_chunks dc JOIN chunks c ON c.id = dc.chunk_id "
+                            "WHERE dc.document_id = ? ORDER BY dc.position", (row["document_id"],))
+        texts[row["document_id"]] = _letters("".join(chunk["text"] for chunk in chunks))
+    return "current" if _letters(row["quote"]) in texts[row["document_id"]] else "changed"
+
+
+# Add `sources` to fact dicts: the `limit` recorded last, newest first, leaving
+# out those recorded after the moment `until`. `document_id` is None when the
+# document is not in the index now. `check` is for the pages (ADR 22): True adds
+# the `state` of each source, False adds it as None (a past day), None leaves it out.
+def attach(db, facts, limit=MAX_LISTED, until=None, check=None):
+    texts = {}
     for fact in facts:
         fact["sources"] = []
         for row in db.execute(
             """
             SELECT s.*, d.id AS document_id FROM fact_sources s
             LEFT JOIN documents d ON d.source = s.source AND d.uri = s.uri
-            WHERE s.fact_id = ? ORDER BY s.id DESC LIMIT ?
+            WHERE s.fact_id = ? AND (? IS NULL OR s.recorded_at <= ?) ORDER BY s.id DESC LIMIT ?
             """,
-            (fact["id"], MAX_LISTED),
+            (fact["id"], until, until, limit),
         ):
-            fact["sources"].append({
+            source = {
                 "document_id": row["document_id"], "source": row["source"], "uri": row["uri"],
                 "title": row["title"], "date": row["date"], "quote": preview(row["quote"], QUOTE_CHARS),
-            })
+            }
+            if check is not None:
+                source["state"] = _state(db, row, texts) if check else None
+            fact["sources"].append(source)
     return facts
 
 

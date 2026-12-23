@@ -33,7 +33,7 @@ from .store.facts import LIVE_STATUSES, FactError, known_at, scope_applies
 from .text import content_hash, now_iso
 
 # known_at and scope_applies are part of this module's interface too.
-__all__ = ["FactError", "believed_on", "confirm", "conflict_note", "fact_hash", "history", "known_at", "list_facts",
+__all__ = ["FactError", "believed_on", "confirm", "conflict_note", "end_of_day", "fact_hash", "history", "known_at", "list_facts",
            "prepare_fact", "recall", "remember", "remember_and_compare", "retire", "scope_applies", "supersede"]
 
 
@@ -230,21 +230,27 @@ def list_facts(db, status=None, category=None, limit=100, text=None):
     return facts.add_conflicts(db, result)
 
 
+# The last second of a day (YYYY-MM-DD, in local time), or of an earlier one, as
+# a UTC timestamp like those of the events. Raises ValueError for a bad date.
+def end_of_day(day, days_before=0):
+    try:
+        end = datetime.datetime.strptime(day, "%Y-%m-%d").replace(hour=23, minute=59, second=59)
+        end -= datetime.timedelta(days=days_before)
+        return end.astimezone(datetime.UTC).isoformat(timespec="seconds")
+    except (ValueError, OverflowError):
+        raise ValueError(f"{day!r} is not a date; use YYYY-MM-DD") from None
+
+
 # What Knowledge OS believed at the end of a past day (YYYY-MM-DD, in local
 # time), newest first: the facts live then, with the status and dates they had.
 # This is record time, not validity: a fact recorded later is absent even if it
 # already held. Raises ValueError for a bad date or a status that is not live.
 def believed_on(db, day, status=None, category=None, limit=100):
-    try:
-        end = datetime.datetime.strptime(day, "%Y-%m-%d").replace(hour=23, minute=59, second=59)
-        # Events are stored in UTC, so the end of the local day is converted.
-        last_second = end.astimezone(datetime.UTC)
-    except (ValueError, OverflowError):
-        raise ValueError(f"{day!r} is not a date; use YYYY-MM-DD") from None
+    last_second = end_of_day(day)
     if status and status not in LIVE_STATUSES:
         raise ValueError(f"a past day shows only the facts live then; status can be {' or '.join(LIVE_STATUSES)}")
     result = []
-    for fact in reversed(known_at(db, last_second.isoformat(timespec="seconds"))):
+    for fact in reversed(known_at(db, last_second)):
         if (not status or fact["status"] == status) and (not category or fact["category"] == category):
             result.append(fact)
     return result if limit < 0 else result[:limit]

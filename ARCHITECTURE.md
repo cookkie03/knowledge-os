@@ -8,7 +8,7 @@ Terms are defined in [docs/GLOSSARY.md](docs/GLOSSARY.md); decisions are in
 
 | Module | Purpose |
 |---|---|
-| `cli/` | The `kos` command: `parser.py` (subcommands), `commands.py` (runtime commands), `review_commands.py` (`review`), `setup_commands.py` (`init`, `doctor`), `output.py`, `__init__.py` (`main`, dispatch) |
+| `cli/` | The `kos` command: `parser.py` (subcommands), `commands.py` (runtime commands), `review_commands.py` (`review`), `page_commands.py` (`pages`), `setup_commands.py` (`init`, `doctor`), `output.py`, `__init__.py` (`main`, dispatch) |
 | `agents/` | What agent clients talk to: `mcp_server.py` (MCP tools), `hooks.py` (session-start, prompt and session-end hooks), `integrations.py` (register the server and hooks with Claude Code and Codex) |
 | `agents/public/` | Public mode of the HTTP MCP server (ADR 19), loaded only when `[public] enabled` is true: `settings.py` (start-up checks, password), `provider.py` (clients, codes and tokens behind the MCP library's OAuth), `store.py` (the private token file), `login.py` (login page), `limits.py` (request limits), `audit.py` (audit log), `server.py` (puts them together) |
 | `dashboard/` | The optional browser dashboard (`kos dashboard`, ADR 4-6): `server.py` (HTTP server, routing), `security.py` (request checks), `views.py` (read model), `browse.py` (search with its diagnostics, document browsing), `routes.py` (API paths), `actions.py` (fact actions), `jobs.py` (start, cancel, retry jobs; audit log), `sources.py` (source management, secrets, uploads), `remote_folders.py` (folder syncs driven by the page, ADR 17), `locations.py` (folder browser and the folders a source may use), `events.py` (live updates), `review_api.py` (review queue and decisions through `review.py`), `schema.py` (database needs its upgrade), `system.py` (`systemctl`/`journalctl`, running MCP processes), `static/` (the page) |
@@ -22,6 +22,7 @@ Terms are defined in [docs/GLOSSARY.md](docs/GLOSSARY.md); decisions are in
 | `resolution.py` | Finds the conflicts of one fact, opens proposals, applies the automatic rule |
 | `dreaming.py` | The nightly cycle: promotion, comparison of changed facts, checkpoint, report |
 | `review.py` | Decisions on proposals (`kos review`) |
+| `pages.py` | Knowledge pages (ADR 22): the facts of one scope with conflicts, sources and changes, computed on each read; stores nothing |
 | `llm.py`, `nightshift.py` | The optional local model (ADR 12): provider and answer checking; the limits of a night (time budget; the resource check is `background.py`) |
 | `classifier.py` | Conflict classification with that model, called by `dreaming.py` when `[llm] conflicts` is on |
 | `cues.py`, `retain.py` | Learning from sessions (ADR 20): the sentences of the user that announce something durable, and the one place that records proposed facts |
@@ -44,7 +45,7 @@ Terms are defined in [docs/GLOSSARY.md](docs/GLOSSARY.md); decisions are in
 Imports point from the outside in, never back:
 
 ```text
-cli, purge  ->  agents, dashboard  ->  query_history -> search, dreaming, review, memory, maintenance, restore, jobrun, ingest  ->  store  ->  text, config, validity, funnel
+cli, purge  ->  agents, dashboard  ->  query_history -> search, dreaming, review, pages, memory, maintenance, restore, jobrun, ingest  ->  store  ->  text, config, validity, funnel
                                          \-> embedding, scrub, background
 ```
 
@@ -94,7 +95,8 @@ compared with the live facts of its scope (`resolution.detect`): a conflict open
 a row in `proposals`, which makes both facts contested, or is settled by the
 automatic rule. `recall` attaches the open conflicts to each fact. Accepting a proposed
 fact writes its citations to `fact_sources`; the MCP tools `recall` and `list_facts`
-attach the last five.
+attach the last five. `kos pages` and `get_knowledge_page` put the facts of one scope on a
+page, also as of a past day, and check that each document still says what was quoted.
 
 **Dreaming** (`kos dream`, after the nightly ingest). Promote candidates with
 enough evidence; compare every fact with events after the checkpoint
