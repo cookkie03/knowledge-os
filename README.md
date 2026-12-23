@@ -254,7 +254,9 @@ kos capture [TRANSCRIPT|URI...] [--source S] | kos hook EVENT
   that contradict each other in very different words are not detected.
 - Near-duplicate detection compares embeddings pairwise rather than with MinHash
   clusters.
-- The HTTP MCP transport has no authentication and only binds to loopback;
+- The HTTP MCP transport only binds to loopback and has no authentication
+  unless [public access](docs/USER_GUIDE.md#public-access-with-a-login-tailscale-funnel)
+  is set up (off by default);
   use stdio (the default) or a proxy limited to your own devices, whose host
   names go in `mcp.allowed_hosts`.
 - Session transcripts (Claude Code, Codex) and OpenCode rows that are not

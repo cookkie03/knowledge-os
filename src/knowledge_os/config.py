@@ -94,6 +94,15 @@ DEFAULTS = {
     "mcp": {
         "allowed_hosts": [],
     },
+    # Public access to the HTTP MCP server, with a login (ADR 19). Off by default.
+    "public": {
+        "enabled": False,
+        "url": "",
+        "password_hash": "",
+        "redirect_uris": [],
+        "access_token_minutes": 15,
+        "refresh_token_days": 30,
+    },
     # Optional query history (ADR 14): off unless the owner switches it on.
     "history": {
         "enabled": False,
@@ -274,6 +283,25 @@ def _history_error(section):
     return ""
 
 
+# Validate the types of the [public] table (ADR 19). The HTTP server checks
+# the rest when it starts, so a half-finished setup stops no other command.
+def _validate_public(section):
+    if not isinstance(section, dict):
+        raise ConfigError("[public] must be a table")
+    if not isinstance(section.get("enabled"), bool):
+        raise ConfigError("public.enabled must be true or false")
+    for key in ("url", "password_hash"):
+        if not isinstance(section.get(key), str):
+            raise ConfigError(f"public.{key} must be a string")
+    uris = section.get("redirect_uris")
+    if not isinstance(uris, list) or not all(isinstance(uri, str) for uri in uris):
+        raise ConfigError("public.redirect_uris must be a list of addresses")
+    for key, highest in (("access_token_minutes", 60), ("refresh_token_days", 90)):
+        value = section.get(key)
+        if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= highest:
+            raise ConfigError(f"public.{key} {value!r} must be a whole number between 1 and {highest}")
+
+
 # Validate mcp.allowed_hosts: plain host names only. A scheme, path, port or
 # wildcard would silently never match the Host header the server compares it to.
 def _validate_allowed_hosts(hosts):
@@ -307,6 +335,7 @@ def load_config(path=None):
     _validate_background(config["background"])
     _validate_backup(config["backup"])
     _validate_allowed_hosts(config["mcp"]["allowed_hosts"])
+    _validate_public(config["public"])
     problem = _history_error(config["history"])
     if problem:
         raise ConfigError(problem)
