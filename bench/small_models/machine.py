@@ -28,7 +28,7 @@ PRESSURE_LIMIT = 30
 PRESSURE_SECONDS = 10
 # The nightly sync runs in this period (local time); nothing starts in it.
 QUIET_START = datetime.time(2, 55)
-QUIET_END = datetime.time(4, 35)
+QUIET_END = datetime.time(6, 0)
 
 
 class NotEnoughMemory(RuntimeError):

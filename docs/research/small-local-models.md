@@ -163,7 +163,7 @@ None is installed or measured. Sizes come from the publishers' pages, read on 22
 | [mDeBERTa XNLI, quantized ONNX](https://huggingface.co/MoritzLaurer/mDeBERTa-v3-base-xnli-multilingual-nli-2mil7) | contradiction between two sentences | 0.34 GB | – | MIT | yes |
 
 - The LFM licence forbids commercial use by organisations with revenue of 10 million dollars a year or more.
-- The publisher lists audio input of `lfm3-omni` in Ollama for macOS; on Linux it has to be tried.
+- The LFM3 models need Ollama 0.40.13 or later on Linux; the measurements above used 0.40.12, which refuses to pull them.
 - GLiNER needs PyTorch, and the Whisper, Parakeet and mDeBERTa files need a runtime: each is a new dependency to approve.
 
 ## Settings to keep in mind

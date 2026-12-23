@@ -301,12 +301,18 @@ def run_model(name, task_names, patience):
             background.close()
 
 
+# Memory of the process that runs a model, in MB. Stored after every case, it
+# shows how much the model grows with each question.
+def memory_of(weights):
+    return sum(machine.process_mb(pid) for pid in machine.pids_running(weights))
+
+
 # Unload a model that has grown by more than GROWTH_MB since `baseline_mb`, its
 # size after the first answer. llama-server caches old prompts, up to 8 GB:
 # about 100 MB for each question with qwen3.5:4b, which the resource check does
 # not count. The next question loads the model again, with an empty cache.
 def unload_if_grown(name, weights, baseline_mb):
-    if sum(machine.process_mb(pid) for pid in machine.pids_running(weights)) <= baseline_mb + GROWTH_MB:
+    if memory_of(weights) <= baseline_mb + GROWTH_MB:
         return
     print(f"  unloading {name}: it has grown by more than {GROWTH_MB} MB", flush=True)
     ollama.unload(name)
@@ -325,14 +331,14 @@ def run_task(model, task_name, path, done, weights, background):
         started = time.monotonic()
         function(model, todo[0])
         first = time.monotonic() - started
-        baseline_mb = sum(machine.process_mb(pid) for pid in machine.pids_running(weights))
+        baseline_mb = memory_of(weights)
         for case in todo:
             unload_if_grown(model["name"], weights, baseline_mb)
             machine.wait_for_room(background, model["name"], ollama.URL, 600)
             started = time.monotonic()
             fields = function(model, case)
             row = {"task": task_name, "id": case["id"], "lang": case["lang"],
-                   "seconds": round(time.monotonic() - started, 2), **fields}
+                   "seconds": round(time.monotonic() - started, 2), "memory_mb": memory_of(weights), **fields}
             append_row(path, row)
             print(f"  {task_name} {case['id']} {row['seconds']}s", flush=True)
     append_row(path, {"task": task_name, "peak_mb": watch.peak_mb, "first_call_seconds": round(first, 1)})

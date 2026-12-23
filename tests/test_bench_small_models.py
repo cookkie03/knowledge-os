@@ -148,6 +148,7 @@ def test_an_unusable_answer_is_counted_not_raised(monkeypatch):
 
 def test_quiet_period_covers_the_nightly_sync():
     assert machine.in_quiet_period(datetime.datetime(2027, 1, 1, 3, 30))
+    assert machine.in_quiet_period(datetime.datetime(2027, 1, 1, 5, 59))
     assert not machine.in_quiet_period(datetime.datetime(2027, 1, 1, 12, 0))
 
 
