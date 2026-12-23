@@ -510,21 +510,31 @@ and the facts it doubts stay contested until you decide. It is off by default:
 ```toml
 [llm]
 enabled = true
-conflicts = true   # read similar facts and look for contradictions
 facts = true       # propose new facts from new agent sessions
+conflicts = false  # read similar facts and look for contradictions; not recommended yet
 model = "name-of-an-installed-ollama-model"
 # url = "http://127.0.0.1:11434"
 # think = false              # reasoning mode, much slower
 # timeout = 300              # seconds for one answer
 # budget_minutes = 60        # per night; the rest waits for the next one
-# conflict_similarity = 0.75 # how similar two facts must be to be read
-# options = { num_ctx = 2048 }
+# conflict_similarity = 0.70 # how similar two facts must be to be read
+# options = { num_ctx = 4096, presence_penalty = 0 }
 ```
+
+**`conflicts` is not recommended yet.** In a test on synthetic facts, no small
+model found enough real conflicts. The question it asks has been changed since, but
+not measured again. The questions behind `facts` have not been measured with a real
+model either: read its proposals with care.
+
+Set `options` as shown. `num_ctx` limits the memory the model takes for its
+context. Some models come with a `presence_penalty` meant for chat, which pushes
+them away from repeating words, while here they must copy yours exactly.
 
 With `facts = true` the model also reads your new agent sessions, only the parts
 you wrote, and proposes the lasting preferences, decisions and facts it finds.
 Each one appears in `kos review` with your exact words, the session they come
-from, and a confidence. It is not a fact yet: `recall` ignores it until you
+from, and a confidence. A statement the model translated into another language is
+discarded. It is not a fact yet: `recall` ignores it until you
 accept it. `--date` then says since when it holds:
 
 ```bash

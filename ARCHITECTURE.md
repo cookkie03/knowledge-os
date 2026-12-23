@@ -32,6 +32,7 @@ Terms are defined in [docs/GLOSSARY.md](docs/GLOSSARY.md); decisions are in
 | `store/` | Persistent state: `db.py` (schema, connection, transactions, generation, embedding identity), `documents.py` (documents, chunks, provenance, lexical search), `facts.py` (facts, events, what was known at a past moment), `proposals.py` (proposals table, contested facts), `runs.py` (run status, counts), `vectors.py` (memory-mapped vector snapshot), `jobs.py` (jobs table), `sources.py` (sources table), `links.py` (explicit links between documents and their resolution) |
 | `embedding.py` | Ollama embedder and the deterministic offline embedder |
 | `scrub.py` | Secret scrubber applied before anything is stored or embedded |
+| `language.py` | Tells Italian from English by common words, to notice a translated statement |
 | `config.py`, `runtime.py`, `text.py` | Configuration, wiring of config + database + embedder, text hashing, timestamps and link keys |
 | `logfiles.py` | Rotation and tail reading of the plain-text logs in the data directory |
 

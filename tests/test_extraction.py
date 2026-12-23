@@ -211,3 +211,16 @@ def test_the_command_accepts_a_new_fact_without_new_options(rt, capsys):
     capsys.readouterr()
     [fact] = memory.list_facts(rt["db"])
     assert (fact["text"], fact["scope"]) == (STATEMENT, "global")
+
+
+@pytest.mark.parametrize("statement, kept", [
+    ("L'utente beve sempre il tè verde.", 0),
+    ("The user always drinks green tea.", 1),
+    ("Tè verde: abitudine quotidiana.", 1),  # unclear language: left to the reviewer
+])
+def test_a_translated_statement_is_dropped(rt, statement, kept):
+    said = "I always drink green tea in the morning, and that is not going to change."
+    _session(rt, "one", said, "Noted.")
+    report = _dream(rt, FakeModel({said: statement}))
+    assert len(proposals.select(rt["db"])) == kept
+    assert report["model"]["facts"]["discarded"] == 1 - kept

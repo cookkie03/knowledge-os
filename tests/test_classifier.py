@@ -68,7 +68,7 @@ def test_a_missed_contradiction_becomes_a_proposal_and_changes_no_fact(rt, monke
     model = FakeModel({(COFFEE, PODS): "incompatible"})
     report = _dream(rt, model)
     [proposal] = proposals.select(rt["db"])
-    assert (proposal["kind"], proposal["model"], proposal["process"]) == ("contradiction", "fake-small", "classifier-1")
+    assert (proposal["kind"], proposal["model"], proposal["process"]) == ("contradiction", "fake-small", "classifier-2")
     assert (proposal["fact_id"], proposal["other_id"]) == (first["id"], second["id"]) and proposal["evidence"]
     assert report["model"]["conflicts"]["proposed"] == [proposal["id"]]
     assert {fact["status"] for fact in memory.list_facts(rt["db"])} == {"active"}
@@ -250,3 +250,8 @@ def test_a_wrong_llm_table_is_refused(tmp_path, line):
     path.write_text("[llm]\n" + line + "\n")
     with pytest.raises(ConfigError, match="llm"):
         load_config(path)
+
+
+def test_the_first_question_says_that_values_may_differ():
+    prompt = classifier._same_thing_prompt({"text": COFFEE}, {"text": PODS})
+    assert "even if the values differ" in prompt and COFFEE in prompt and PODS in prompt
