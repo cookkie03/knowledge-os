@@ -8,6 +8,11 @@ Keyword search is still used where it is strictly better, through the
 identifier (a UUID, a path, an error code, an e-mail), chunks containing that
 exact string get a bonus and are added to the candidates even if their dense
 score is low. ``mode="keyword"`` exposes pure BM25 for exact lookups.
+
+The embedded text of a chunk does not contain the title of its document, so a
+note that names its subject only in the title would be hard to find. The
+*title boost* raises candidates whose title shares words with the query
+(measured in docs/research/retrieval-experiments.md).
 """
 
 import datetime
@@ -40,6 +45,27 @@ def extract_identifiers(query):
             if len(value) >= 4 and value not in found:
                 found.append(value)
     return found
+
+
+# Shorter words are mostly stop words, in Italian and in English.
+_TITLE_MIN_WORD = 4
+
+
+# The longer words of a text, in lower case.
+def _long_words(text):
+    words = set()
+    for word in re.findall(r"\w+", text.lower()):
+        if len(word) >= _TITLE_MIN_WORD:
+            words.add(word)
+    return words
+
+
+# Share (0 to 1) of the query's longer words that appear in a title.
+def title_overlap(query, title):
+    wanted = _long_words(query)
+    if not wanted:
+        return 0.0
+    return len(wanted & _long_words(title)) / len(wanted)
 
 
 # Refuse a `since` filter that is not an ISO date or date-time. Dates are
@@ -79,13 +105,15 @@ def _sources_for_output(entries):
 
 
 # Turn ranked (chunk_id, score) pairs into hits with text, provenance and
-# optional same-document context, applying the per-document cap.
-def _build_hits(db, ranked, k, max_per_document, context):
+# optional same-document context, applying the per-document cap. `origins` is
+# the provenance of the ranked chunks, when the caller has read it already.
+def _build_hits(db, ranked, k, max_per_document, context, origins=None):
     chunk_ids = []
     for chunk_id, _score in ranked:
         chunk_ids.append(chunk_id)
     texts = documents.chunk_texts(db, chunk_ids)
-    origins = documents.provenance(db, chunk_ids)
+    if origins is None:
+        origins = documents.provenance(db, chunk_ids)
     per_document = {}
     hits = []
     for chunk_id, score in ranked:
@@ -216,8 +244,17 @@ def search(db, embedder, config, query, k=None, sources=None, kinds=None, since=
     tracer.set("boosted", sorted(chunk_id for chunk_id in boosted if chunk_id in scores))
     tracer.stage("identifier boost")
 
+    # Only candidates are raised, and by their first document, whose title is
+    # the one shown with the hit.
+    origins = documents.provenance(db, list(scores))
+    title_boost = float(settings["title_boost"])
+    if title_boost > 0:
+        for chunk_id, entries in origins.items():
+            scores[chunk_id] += title_boost * title_overlap(query, entries[0]["title"])
+    tracer.stage("title boost")
+
     ranked = sorted(scores.items(), key=_by_score_desc)
-    hits = _build_hits(db, ranked, k, settings["max_per_document"], context)
+    hits = _build_hits(db, ranked, k, settings["max_per_document"], context, origins)
     tracer.stage("build hits")
     return hits
 

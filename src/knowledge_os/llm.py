@@ -1,7 +1,8 @@
 """The optional local model: one short question in, one checked JSON answer out (ADR 12).
 
 Used only by nightly jobs, never by search, `remember` or `recall`. A provider
-is any object with ``name``, ``ask(prompt, schema, timeout)`` and ``close()``;
+is any object with ``name``, ``ask(prompt, schema, timeout)``, ``cancel()`` and
+``close()``;
 ``OllamaModel`` is the only real one, and tests pass a fake. The model name
 and its options come from the configuration: nothing here is tuned for one
 model. Callers ask narrow questions with small schemas, because small models
@@ -13,8 +14,8 @@ never sees a value that does not match its schema.
 
 import http.client
 import json
-import urllib.error
-import urllib.request
+import socket
+from urllib.parse import urlsplit
 
 
 class ModelUnavailable(RuntimeError):
@@ -85,6 +86,8 @@ class OllamaModel:
         self.think = think
         self.options = {"temperature": 0, **(options or {})}
         self.keep_alive = keep_alive
+        self._connection = None
+        self._cancelled = False
 
     # Ask one question and return the checked answer.
     def ask(self, prompt, schema, timeout):
@@ -92,11 +95,22 @@ class OllamaModel:
             "model": self.name, "messages": [{"role": "user", "content": prompt}], "stream": False,
             "format": schema, "options": self.options, "keep_alive": self.keep_alive, "think": self.think,
         }
-        reply = self._post("/api/chat", payload, timeout)
+        reply = self._post("/api/chat", payload, timeout, cancellable=True)
         message = reply.get("message") if isinstance(reply, dict) else None
         if not isinstance(message, dict):
             raise BadAnswer("Ollama returned an unexpected reply")
         return parse_answer(message.get("content"), schema)
+
+    # End the question in progress, from another thread, and refuse later ones.
+    # Ollama stops generating when the connection closes.
+    def cancel(self):
+        self._cancelled = True
+        connection = self._connection
+        if connection is not None and connection.sock is not None:
+            try:
+                connection.sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass  # already closed
 
     # Unload the model now instead of after keep_alive, to give the memory
     # back. Failing to do so is harmless: Ollama unloads it later.
@@ -109,19 +123,39 @@ class OllamaModel:
     # POST one request. A slow answer is a problem of this question; a refused
     # connection or an HTTP error (model not installed, out of memory) is a
     # problem of the model.
-    def _post(self, path, payload, timeout):
-        request = urllib.request.Request(self.url + path, data=json.dumps(payload).encode("utf-8"),
-                                         headers={"Content-Type": "application/json"})
+    # The connection is kept while it is in use, so that `cancel` can close it.
+    def _post(self, path, payload, timeout, cancellable=False):
         try:
-            with urllib.request.urlopen(request, timeout=timeout) as response:
-                return json.load(response)
+            parts = urlsplit(self.url)
+            port = parts.port
+        except ValueError as error:
+            raise ModelUnavailable(f"wrong address {self.url}: {error}") from error
+        if parts.scheme not in ("http", "https") or not parts.hostname:
+            raise ModelUnavailable(f"wrong address {self.url}: it must start with http:// or https://")
+        kind = http.client.HTTPSConnection if parts.scheme == "https" else http.client.HTTPConnection
+        try:
+            connection = kind(parts.hostname, port, timeout=timeout)
+            try:
+                connection.connect()
+                if cancellable:
+                    self._connection = connection
+                    if self._cancelled:  # cancelled before there was a connection to close
+                        raise ModelUnavailable("the question was cancelled")
+                connection.request("POST", parts.path + path, json.dumps(payload).encode("utf-8"),
+                                   {"Content-Type": "application/json"})
+                response = connection.getresponse()
+                body = response.read()
+            finally:
+                self._connection = None
+                connection.close()
         except TimeoutError as error:
             raise BadAnswer(f"no answer within {timeout:.0f} seconds") from error
-        except urllib.error.HTTPError as error:
-            detail = error.read().decode("utf-8", "replace")[:200]
-            raise ModelUnavailable(f"Ollama HTTP {error.code}: {detail}") from error
-        except (urllib.error.URLError, http.client.HTTPException, ConnectionError) as error:
+        except (http.client.HTTPException, OSError) as error:
             raise ModelUnavailable(f"cannot use {self.name} at {self.url}: {error}") from error
+        if response.status != 200:
+            raise ModelUnavailable(f"Ollama HTTP {response.status}: {body.decode('utf-8', 'replace')[:200]}")
+        try:
+            return json.loads(body)
         except ValueError as error:  # not JSON, or not UTF-8
             raise BadAnswer("Ollama returned an unexpected reply") from error
 

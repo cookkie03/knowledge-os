@@ -2,7 +2,7 @@ import pytest
 
 from knowledge_os import dreaming, memory
 from knowledge_os.ingest.pipeline import index_document
-from knowledge_os.search import extract_identifiers, search
+from knowledge_os.search import extract_identifiers, search, title_overlap
 from knowledge_os.store import runs, vectors
 
 
@@ -48,6 +48,28 @@ def test_identifier_boost_brings_exact_match_first(corpus):
     assert hits[0]["sources"][0]["uri"] == "invoice"
     path_hits = search(corpus["db"], corpus["embedder"], corpus["config"], "where is /srv/backups/nightly")
     assert path_hits[0]["sources"][0]["uri"] == "server"
+
+
+def test_title_overlap_counts_the_longer_words_of_the_query():
+    assert title_overlap("Il preventivo del progetto Airone", "Airone - preventivo di spesa") == pytest.approx(2 / 3)
+    assert title_overlap("the end of it", "the end of it") == 0.0  # only short words
+    assert title_overlap("garden plan", "") == 0.0
+
+
+def test_title_boost_finds_the_note_that_names_its_subject_only_in_the_title(runtime):
+    for name, days in (("heron", "eleven"), ("falcon", "twelve"), ("osprey", "thirteen")):
+        _add(runtime, "notes", name, f"the supplier delivers {days} days late")
+    query = "how late is the supplier of osprey"
+    config = runtime["config"]
+    trace = {}
+    hits = search(runtime["db"], runtime["embedder"], config, query, trace=trace)
+    assert hits[0]["sources"][0]["title"] == "Osprey"
+    # Query words: late, supplier, osprey. One of three is in the title.
+    dense = trace["dense_scores"][hits[0]["chunk_id"]]
+    assert hits[0]["score"] == pytest.approx(dense + config["search"]["title_boost"] / 3, abs=1e-3)
+    config["search"]["title_boost"] = 0
+    without = search(runtime["db"], runtime["embedder"], config, query)
+    assert max(hit["score"] for hit in without) < hits[0]["score"]
 
 
 def test_extract_identifiers_ignores_plain_words():

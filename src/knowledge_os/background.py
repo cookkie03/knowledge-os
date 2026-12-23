@@ -18,6 +18,12 @@ Two ways to use it, both between database transactions, never inside one:
     with background.step(model, url):      # waits, runs one unit, rests
         ...
     reason = background.may_continue(model, url)   # "" or why to stop now
+    with background.watch(model.cancel) as watch:  # stops a question midway
+        ...                                        # watch.reason says why
+
+Ollama's model server keeps old prompts in memory, up to 8 GB, and no request
+can turn that off. So `may_continue` unloads the model after a few questions,
+and `watch` interrupts a question when memory runs short during it.
 
 Units must be short (seconds to minutes) and save their result, because a
 job can be made to wait, or be killed, between any two of them.
@@ -26,6 +32,7 @@ job can be made to wait, or be killed, between any two of them.
 import fcntl
 import json
 import os
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -50,6 +57,18 @@ LONGEST_REST = 60
 MODEL_MAX_WAIT = 600
 # A loaded model needs more than its file: context and buffers.
 LOADED_SIZE_FACTOR = 1.3
+# What the prompt cache may add with each question, and how many questions a
+# model answers before it is unloaded to empty that cache. 105 MB was measured
+# with a 4B model and prompts of a few hundred tokens (ADR 13).
+QUESTION_GROWTH = 125 * 1024 * 1024
+QUESTIONS_PER_LOAD = 8
+# A question in progress is stopped below this share of the memory reserve, or
+# after WATCH_SECONDS above this multiple of the pressure limit. Both are
+# looser than the check before a question, so a normal one is let finish.
+WATCH_RESERVE = 0.7
+WATCH_PRESSURE = 1.5
+WATCH_SECONDS = 10
+WATCH_INTERVAL = 0.5
 # Scheduling priority of work started by a hook or the dashboard, the same
 # value the systemd units use.
 NICE = 10
@@ -126,6 +145,57 @@ def _full_name(name):
     return name if ":" in name else name + ":latest"
 
 
+class MemoryWatch:
+    """Looks at memory while a question runs, and calls `stop` once if it runs short.
+
+    A thread, because the caller is blocked waiting for the answer. `reason` is
+    "" or why the question was stopped; it is final after the `with` block.
+    """
+
+    def __init__(self, stop, min_available, max_pressure, interval=WATCH_INTERVAL, clock=time.monotonic):
+        self.reason = ""
+        self._stop = stop
+        self._min_available = min_available
+        self._max_pressure = max_pressure
+        self._interval = interval
+        self._clock = clock
+        self._strained_since = None
+        self._ended = threading.Event()
+        self._thread = threading.Thread(target=self._run, daemon=True)
+
+    def __enter__(self):
+        self._thread.start()
+        return self
+
+    def __exit__(self, *exc_info):
+        self._ended.set()
+        self._thread.join()
+
+    def _run(self):
+        while not self._ended.wait(self._interval):
+            self.reason = self.shortage()
+            if self.reason:
+                self._stop()
+                return
+
+    # Why the question must stop now, or "". Pressure counts only when it
+    # lasts: loading a model causes a short peak of its own.
+    def shortage(self):
+        available = available_memory()
+        if available is not None and available < self._min_available:
+            return f"memory ran short during a question: {available / MB:.0f} MB available"
+        pressure = memory_pressure()
+        if pressure is None or pressure <= self._max_pressure:
+            self._strained_since = None
+            return ""
+        now = self._clock()
+        if self._strained_since is None:
+            self._strained_since = now
+        if now - self._strained_since < WATCH_SECONDS:
+            return ""
+        return f"memory ran short during a question (pressure {pressure:.0f}%)"
+
+
 class Background:
     """Admission control for the background work of one process."""
 
@@ -148,6 +218,9 @@ class Background:
         self.sleep = sleep
         self._lock = None
         self._granted_at = None
+        # Questions the loaded model may still answer. A model found already
+        # loaded has a cache of unknown size, so it starts at 0.
+        self._questions_left = 0
 
     # Run one unit of work: wait for room, run the block, then rest. With a
     # model, the block has exclusive use of it among background jobs.
@@ -174,12 +247,23 @@ class Background:
     # for the time since the previous answer, waits for room, and returns ""
     # to go on or a one-line reason to stop. The model stays reserved between
     # calls, so models are not swapped back and forth; `close` releases it.
+    # The model is unloaded after QUESTIONS_PER_LOAD answers, or earlier when
+    # memory runs short: the next question loads it again with an empty cache.
     def may_continue(self, model, url, max_wait=MODEL_MAX_WAIT):
         if self._granted_at is not None:
             self._rest(self.clock() - self._granted_at)
-        reason = self._wait(model, url, max_wait)
-        self._granted_at = None if reason else self.clock()
+        reason = self._wait(model, url, max_wait, questions=True)
+        if reason:
+            self._granted_at = None
+        else:
+            self._granted_at = self.clock()
+            self._questions_left = max(0, self._questions_left - 1)
         return reason
+
+    # Watch memory during a question. `stop` is called from another thread and
+    # must make the pending call end soon.
+    def watch(self, stop):
+        return MemoryWatch(stop, self.min_available * WATCH_RESERVE, self.max_pressure * WATCH_PRESSURE)
 
     # Release the model reservation. Safe to call at any time.
     def close(self):
@@ -197,13 +281,13 @@ class Background:
     # Wait until nothing is in the way. Returns "" or, after max_wait seconds,
     # the reason that remains. Nothing is reserved while waiting, so a job
     # short of memory does not block one that could run.
-    def _wait(self, model, url, max_wait):
+    def _wait(self, model, url, max_wait, questions=False):
         started = self.clock()
         delay = FIRST_POLL
         yielded = 0
         reported = False
         while True:
-            reason = self._obstacle(model, url, may_yield=yielded < MAX_YIELD)
+            reason = self._obstacle(model, url, yielded < MAX_YIELD, questions)
             if not reason:
                 if reported:
                     self.report("")
@@ -222,9 +306,12 @@ class Background:
 
     # What is in the way of the next unit, or "". On "" with a model, the
     # reservation is held.
-    def _obstacle(self, model, url, may_yield):
+    def _obstacle(self, model, url, may_yield, questions):
         pressure = memory_pressure()
         if pressure is not None and pressure > self.max_pressure:
+            if questions and self._lock is not None and is_loopback(urlsplit(url).hostname or ""):
+                # Our own model may be the cause: do not keep it while waiting.
+                _ollama(url, "/api/generate", {"model": model, "keep_alive": 0})
             return f"the machine is short of memory (pressure {pressure:.0f}%, limit {self.max_pressure:.0f}%)"
         if model is None:
             return self._memory_shortage(0, 0)
@@ -232,7 +319,7 @@ class Background:
             return INTERACTIVE_REASON
         if not self._reserve():
             return "another job is using a model"
-        return self._make_room(_full_name(model), url)
+        return self._make_room(_full_name(model), url, questions)
 
     # "" when `needed` bytes on top of the reserve fit in the memory that is
     # available plus what is about to be `freed`.
@@ -246,19 +333,28 @@ class Background:
     # Make sure `model` fits and is the only one of ours in memory. Models of
     # other programs are never touched. Another model of ours is unloaded only
     # when that makes enough room, so a search does not lose it for nothing.
-    def _make_room(self, model, url):
+    # With `questions`, room is also needed for the prompt cache, and `model`
+    # itself is unloaded when its cache is due to be emptied or does not fit.
+    def _make_room(self, model, url, questions):
         if not is_loopback(urlsplit(url).hostname or ""):
             return self._memory_shortage(0, 0)  # the model uses another machine's memory
         loaded = _model_sizes(url, "/api/ps")
-        needed = 0
-        if model not in loaded:
-            needed = _model_sizes(url, "/api/tags").get(model, 0) * LOADED_SIZE_FACTOR
         others = []
         freed = 0
         for name, size in loaded.items():
             if name in self.models and name != model:
                 others.append(name)
                 freed += size
+        growth = QUESTION_GROWTH if questions else 0
+        if model in loaded:
+            needed = growth
+            if questions and (self._questions_left == 0 or self._memory_shortage(needed, freed)):
+                _ollama(url, "/api/generate", {"model": model, "keep_alive": 0})
+                return f"unloading {model} to empty its prompt cache"
+        else:
+            needed = _model_sizes(url, "/api/tags").get(model, 0) * LOADED_SIZE_FACTOR + growth * QUESTIONS_PER_LOAD
+            if questions:
+                self._questions_left = QUESTIONS_PER_LOAD
         shortage = self._memory_shortage(needed, freed)
         if shortage or not others:
             return shortage

@@ -412,7 +412,8 @@ kos mcp                                   # stdio (default)
 kos mcp --transport streamable-http       # http://127.0.0.1:8743/mcp, loopback only
 ```
 
-The HTTP transport has no authentication, so it refuses to bind to anything
+Unless you set up [public access](#public-access-with-a-login-tailscale-funnel),
+the HTTP transport has no authentication. It always refuses to bind to anything
 other than loopback.
 
 To reach it from another device, put a proxy on this machine in front of it,
@@ -427,6 +428,120 @@ Requests whose Host or Origin header names anything else are refused with
 HTTP 421, which blocks DNS rebinding from web pages. Entries are plain host
 names: no scheme, port or wildcard. Anyone who can reach the proxy can read and
 write the index, so only use a proxy limited to your own devices.
+
+### Public access with a login (Tailscale Funnel)
+
+Off by default, and not needed for your own devices: `tailscale serve` above is
+simpler and safer. Public access is for clients that cannot join your tailnet,
+such as a hosted assistant. The MCP server is then on the internet, and one
+password protects everything it can read and write. Design and risks: ADR 19.
+
+**Turn it on**
+
+1. Create a password. This prints it once, with its hash. Save the password in
+   your password manager:
+
+   ```bash
+   python3 -c 'import hashlib, secrets; p = secrets.token_urlsafe(24); s = secrets.token_bytes(16); h = hashlib.scrypt(p.encode(), salt=s, n=16384, r=8, p=1); print("password:", p); print(f"password_hash = \"scrypt:{s.hex()}:{h.hex()}\"")'
+   ```
+
+2. Add this to `config.toml`, with your machine's own tailnet name (not the
+   `knowledge` Service: use the name `tailscale status` shows) and the hash:
+
+   ```toml
+   [public]
+   enabled = true
+   url = "https://machine.my-tailnet.ts.net/mcp"
+   password_hash = "scrypt:..."
+   # The exact callback address of every client you will connect.
+   redirect_uris = ["https://claude.ai/api/mcp/auth_callback"]
+   # access_token_minutes = 15   # 1 to 60
+   # refresh_token_days = 30     # 1 to 90; an unused client is logged out after this
+   ```
+
+3. Restart the server and check that it asks for a login. **Go on only if this
+   prints `401`**:
+
+   ```bash
+   systemctl --user restart kos-mcp.service
+   ```
+
+   ```bash
+   curl -s -o /dev/null -w '%{http_code}\n' -X POST http://127.0.0.1:8743/mcp
+   ```
+
+   If the server does not start, `journalctl --user -u kos-mcp.service` says
+   which setting is missing.
+
+4. Publish it. Funnel must be allowed for your tailnet; the command says so if
+   it is not. Port 443 of the machine must not already be used by
+   `tailscale serve` (check with `tailscale serve status`); otherwise use
+   `--https=8443` and write `:8443` in `url` too:
+
+   ```bash
+   tailscale funnel --bg --https=443 http://127.0.0.1:8743
+   ```
+
+   Never publish the dashboard this way. It has no login, and refuses requests
+   that come through Funnel.
+
+   This setup has been tested on one machine only, not yet with a real Funnel.
+   Before connecting anything, open `https://machine.my-tailnet.ts.net/mcp` from
+   a phone with Tailscale off: it must answer "Authentication required".
+
+5. In the client, add the address in `url` as a custom connector, leaving client
+   ID and secret empty. A login page opens: check that the name and the callback
+   host are the ones you expect, then enter the password.
+
+For Claude Code on a computer outside the tailnet, add
+`http://localhost:8765/callback` to `redirect_uris` and fix the port:
+
+```bash
+claude mcp add --transport http --callback-port 8765 knowledge-os https://machine.my-tailnet.ts.net/mcp
+```
+
+While public mode is on, **every** HTTP client needs the login, those on your
+tailnet too: connect them to the address in `url`. Agents that start `kos mcp`
+themselves (stdio) are not affected.
+
+**What to watch.** In the data directory, `public-audit.log` lists every client
+you approved, every revocation and every write: the tool, the client and the
+number of the fact, never the text. `public-login.log` lists refused passwords.
+After 10 attempts from one address, or 50 in all, logins stop for 15 minutes;
+connected clients go on working.
+
+**Disconnect every client at once**, for example after losing a laptop. It takes
+effect immediately. To change the password, replace `password_hash` and restart;
+that disconnects everyone too:
+
+```bash
+rm ~/.local/share/knowledge-os/public-access.json
+```
+
+**Turn it off, in this order.** Without the login the server is open, so the
+address must disappear first. As a safety net, a server with public mode off
+answers 403 to requests that come through Funnel, but not to a raw TCP Funnel
+(`--tcp`), so do not rely on it:
+
+1. Stop publishing, and check that nothing is listed any more:
+
+   ```bash
+   tailscale funnel --https=443 off
+   ```
+
+   ```bash
+   tailscale funnel status
+   ```
+
+2. Only then set `enabled = false` in `[public]`, restart, and delete the tokens:
+
+   ```bash
+   systemctl --user restart kos-mcp.service
+   ```
+
+   ```bash
+   rm -f ~/.local/share/knowledge-os/public-access.json
+   ```
 
 ### Agents on another machine
 
@@ -624,8 +739,8 @@ model = "name-of-an-installed-ollama-model"
 ```
 
 **Neither task is recommended yet.** The memory Ollama takes grows with each
-question, and the check described below does not count that growth. On synthetic
-texts a 4B model found 14 of 24 real conflicts, with 2 false ones among 36 other
+question; the limits described below are new and have not been tried with a real
+model. On synthetic texts a 4B model found 14 of 24 real conflicts, with 2 false ones among 36 other
 pairs. For facts, its stored answers give 20 of 30 with the present questions, and
 nothing from the 12 texts without facts.
 
@@ -654,6 +769,10 @@ or answers nonsense, the result of the rules stands. The outcome is in the
 Before each question Knowledge OS checks that the model fits in the free memory
 and unloads the embedding model. If there is no room for 10 minutes, the step
 stops, the report says why, and the next night goes on from there.
+
+Ollama keeps old prompts in memory, about 100 MB for each question with a 4B
+model. So the model is unloaded every 8 questions, and a question is stopped when
+memory runs short while it is being answered; it is asked again the next night.
 
 ## 8. Duplicates
 

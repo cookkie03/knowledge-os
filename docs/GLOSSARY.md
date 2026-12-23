@@ -32,6 +32,10 @@ rebuilt when its generation is stale and published atomically.
 **Identifier boost**: a score bonus for chunks that contain, verbatim, an
 identifier found in the query (UUID, path, file name, error code, e-mail).
 
+**Title boost**: a score bonus for candidates whose document title shares words
+with the query (`search.title_boost` times the share of the query's words of four
+letters or more).
+
 **Fact**: a short durable statement for agents (a preference, a decision), with a
 status: `candidate`, `active`, `superseded` or `retired`, an evidence count and a
 full event history.
@@ -153,6 +157,15 @@ by default; the prompt hook is never recorded in it.
 **Accepted host**: a host name the dashboard answers to: `localhost`,
 `127.0.0.1` or one listed in `[dashboard] allowed_hosts`. Requests for any other
 `Host` are refused, against DNS rebinding.
+
+**Public mode**: the HTTP MCP server with a login, for clients outside the
+tailnet (ADR 19). Off by default; stdio never needs it.
+
+**Approved client**: an application the owner let in by typing the password on
+the login page. Before that it is only *registered*, which anyone can do.
+
+**Grant**: what one approval gives: a current access token and a current
+refresh token. Using an old refresh token ends the grant.
 
 **Graph layer**: nodes (chunks and documents) and edges derived from the
 store, used to widen search results (ADR 10). Deterministic edges are derived

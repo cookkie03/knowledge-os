@@ -10,11 +10,12 @@ Terms are defined in [docs/GLOSSARY.md](docs/GLOSSARY.md); decisions are in
 |---|---|
 | `cli/` | The `kos` command: `parser.py` (subcommands), `commands.py` (runtime commands), `review_commands.py` (`review`), `setup_commands.py` (`init`, `doctor`), `output.py`, `__init__.py` (`main`, dispatch) |
 | `agents/` | What agent clients talk to: `mcp_server.py` (MCP tools), `hooks.py` (session-start, prompt and session-end hooks), `integrations.py` (register the server and hooks with Claude Code and Codex) |
+| `agents/public/` | Public mode of the HTTP MCP server (ADR 19), loaded only when `[public] enabled` is true: `settings.py` (start-up checks, password), `provider.py` (clients, codes and tokens behind the MCP library's OAuth), `store.py` (the private token file), `login.py` (login page), `limits.py` (request limits), `audit.py` (audit log), `server.py` (puts them together) |
 | `dashboard/` | The optional browser dashboard (`kos dashboard`, ADR 4-6): `server.py` (HTTP server, routing), `security.py` (request checks), `views.py` (read model), `browse.py` (search with its diagnostics, document browsing), `routes.py` (API paths), `actions.py` (fact actions), `jobs.py` (start, cancel, retry jobs; audit log), `sources.py` (source management, secrets, uploads), `remote_folders.py` (folder syncs driven by the page, ADR 17), `locations.py` (folder browser and the folders a source may use), `events.py` (live updates), `review_api.py` (review queue and decisions through `review.py`), `schema.py` (database needs its upgrade), `system.py` (`systemctl`/`journalctl`, running MCP processes), `static/` (the page) |
 | `ingest/` | Sources to indexed documents: `pipeline.py` (scan, load, scrub, chunk, embed, write, deletion guard, lock), `chunking.py`, `convert.py` (files to text), `source_types.py` (settings of each source type), `remote.py` (receives a folder of another computer: plan, contents, commit), `openwhispr.py` (reads OpenWhispr's database) |
 | `ingest/links.py` | Outgoing explicit links of a loaded document: wikilinks, relative Markdown links, Notion relations and page links (issue #39) |
 | `ingest/sources/` | One adapter per source type (`scan`, `load`, optional `prepare`); `conversations.py` holds rendering, JSON Lines reading and session scanning shared by the conversation sources; the Notion adapter is `notion.py` (scan, load) over `notion_workspace.py` (discovery, chosen areas), `notion_api.py` (requests) and `notion_text.py` (rendering) |
-| `search.py` | Dense retrieval over the vector snapshot, identifier boost, same-document context |
+| `search.py` | Dense retrieval over the vector snapshot, identifier boost, title boost, same-document context |
 | `query_history.py` | Optional, expiring query history in its own 0600 file (ADR 14); off by default |
 | `memory.py` | Facts: lifecycle, history and recall |
 | `validity.py`, `statements.py`, `conflicts.py` | Pure rules: dates of validity, what one statement says of its subject, and whether two facts conflict and how (ADR 11, 15) |
@@ -29,11 +30,12 @@ Terms are defined in [docs/GLOSSARY.md](docs/GLOSSARY.md); decisions are in
 | `backups.py` | The copy of a backup on `[backup] target`, and the check of the newest backup for `kos doctor` |
 | `restore.py`, `purge.py` | `kos restore` (ADR 8); deleting a removed source's documents (`python -m knowledge_os.purge`, ADR 9) |
 | `jobrun.py` | Runs a long command as a recorded job: progress, SIGTERM as cancel (ADR 7) |
-| `background.py` | Room for background work (ADR 13): wait for memory, give way to searches, one heavy model at a time, rest |
+| `background.py` | Room for background work (ADR 13): wait for memory, give way to searches, one heavy model at a time, unload it before its prompt cache grows, stop a question when memory runs short, rest |
 | `store/` | Persistent state: `db.py` (schema, connection, transactions, generation, embedding identity), `documents.py` (documents, chunks, provenance, lexical search), `facts.py` (facts, events, what was known at a past moment), `proposals.py` (proposals table, contested facts), `fact_sources.py` (the passages each fact comes from, ADR 21), `runs.py` (run status, counts), `vectors.py` (memory-mapped vector snapshot), `jobs.py` (jobs table), `sources.py` (sources table), `links.py` (explicit links between documents and their resolution) |
 | `embedding.py` | Ollama embedder and the deterministic offline embedder |
 | `scrub.py` | Secret scrubber applied before anything is stored or embedded |
 | `language.py` | Tells Italian from English by common words, to notice a translated statement |
+| `funnel.py` | Recognises requests from Tailscale Funnel, for the two servers without a login (ADR 5, 19) |
 | `config.py`, `runtime.py`, `text.py` | Configuration, wiring of config + database + embedder, text hashing, timestamps and link keys |
 | `logfiles.py` | Rotation and tail reading of the plain-text logs in the data directory |
 
@@ -42,7 +44,7 @@ Terms are defined in [docs/GLOSSARY.md](docs/GLOSSARY.md); decisions are in
 Imports point from the outside in, never back:
 
 ```text
-cli, purge  ->  agents, dashboard  ->  query_history -> search, dreaming, review, memory, maintenance, restore, jobrun, ingest  ->  store  ->  text, config, validity
+cli, purge  ->  agents, dashboard  ->  query_history -> search, dreaming, review, memory, maintenance, restore, jobrun, ingest  ->  store  ->  text, config, validity, funnel
                                          \-> embedding, scrub, background
 ```
 
@@ -81,7 +83,8 @@ continues where it was.
 
 **Search** (`kos search`, MCP `search`, prompt hook). Embed the query, score
 every chunk in the memory-mapped snapshot, add chunks that contain an
-identifier from the query, then attach provenance (every document holding the
+identifier from the query, raise candidates whose title shares words with the
+query, then attach provenance (every document holding the
 chunk) and optional neighbouring chunks of the same document.
 
 **Memory** (`kos remember`, MCP `remember` / `update_fact`). Facts are embedded
@@ -107,7 +110,8 @@ When `[llm]` turns it on, the cycle ends with the model step
 (`classifier.run`): a second opinion on new proposals, then similar pairs the
 rules found nothing about; then `extraction.run`, which reads the user's words in
 new transcript chunks and proposes facts with their quotation and sources. Every question goes through a `Shift`, which stops at
-the time budget or when `may_continue` reports too few resources. The position
+the time budget, when `may_continue` reports too few resources, or when memory
+runs short during a question. The position
 (`meta.dream_classifier`, `meta.dream_extraction_chunk`) is saved with each result. The model can add a proposal
 or an opinion; it cannot change a fact, and its failure does not fail the cycle.
 `kos dream` passes the check of `background.py`; without one the step does not
