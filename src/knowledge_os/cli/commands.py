@@ -3,7 +3,7 @@
 import sys
 from pathlib import Path
 
-from .. import dreaming, maintenance, memory, query_history, restore
+from .. import backups, dreaming, maintenance, memory, query_history, restore
 from ..agents import hooks, integrations
 from ..ingest import pipeline
 from ..ingest.sources import SESSION_TYPES
@@ -257,11 +257,16 @@ def cmd_duplicates(args, runtime):
     return 0
 
 
-# Create a database backup.
+# Create a database backup, then copy it to `backup.target` when one is set. A
+# failed copy fails the command, but the local backup stays.
 def cmd_backup(args, runtime):
     path = maintenance.backup(runtime["db"], runtime["config"], keep=args.keep)
     print(path)
     _summary(args, f"wrote {Path(path).name}")
+    copy = backups.copy_to_target(runtime["config"], path, keep=args.keep)
+    if copy is not None:
+        print(copy)
+        _summary(args, f"wrote {Path(path).name}, copied to the backup target")
     return 0
 
 

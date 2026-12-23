@@ -24,6 +24,7 @@ Terms are defined in [docs/GLOSSARY.md](docs/GLOSSARY.md); decisions are in
 | `llm.py`, `nightshift.py` | The optional local model (ADR 12): provider and answer checking; the limits of a night (time budget; the resource check is `background.py`) |
 | `classifier.py` | Conflict classification with that model, called by `dreaming.py` when `[llm] conflicts` is on |
 | `maintenance.py` | Duplicate reports, backups, re-indexing |
+| `backups.py` | The copy of a backup on `[backup] target`, and the check of the newest backup for `kos doctor` |
 | `restore.py`, `purge.py` | `kos restore` (ADR 8); deleting a removed source's documents (`python -m knowledge_os.purge`, ADR 9) |
 | `jobrun.py` | Runs a long command as a recorded job: progress, SIGTERM as cancel (ADR 7) |
 | `background.py` | Room for background work (ADR 13): wait for memory, give way to searches, one heavy model at a time, rest |

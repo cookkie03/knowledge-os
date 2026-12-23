@@ -1,5 +1,5 @@
 [Unit]
-Description=Knowledge OS nightly sync (ingest, memory consolidation, backup)
+Description=Knowledge OS nightly sync (ingest, memory consolidation)
 After=network-online.target
 Wants=network-online.target
 
@@ -25,9 +25,9 @@ OOMScoreAdjust=500
 Environment=PATH=@PATH@
 # Recorded as the origin of the jobs this unit runs (ADR 7).
 Environment=KOS_JOB_ORIGIN=systemd
-# A failing source must not skip consolidation and backup: "-" ignores the
+# The backup has a unit of its own, so a job that waits here for memory never
+# holds it up. A failing source must not skip consolidation: "-" ignores the
 # exit status of each step, and every step logs its own result to journald.
 ExecStart=-@KOS@ ingest
-ExecStart=-@KOS@ dream
-ExecStart=@KOS@ backup
+ExecStart=@KOS@ dream
 TimeoutStartSec=infinity

@@ -4,7 +4,7 @@
 "use strict";
 
 const SECTIONS = ["overview", "search", "sources", "documents", "facts", "duplicates", "logs", "jobs", "history", "review"];
-const LOG_NAMES = ["journal-capture", "journal-sync", "hooks", "capture", "dashboard-jobs", "journal-mcp", "journal-dashboard"];
+const LOG_NAMES = ["journal-capture", "journal-sync", "journal-backup", "hooks", "capture", "dashboard-jobs", "journal-mcp", "journal-dashboard"];
 const view = {
   section: "overview", factStatus: "candidate", factText: "", logName: "journal-capture", near: false,
   search: { q: "", mode: "semantic", source: "", kind: "", result: null, error: "", loading: false, diagnostics: false },
