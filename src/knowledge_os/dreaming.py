@@ -10,7 +10,8 @@ One cycle has three deterministic steps:
    have arrived.
 
 Then, only when the configuration turns it on, the local model classifies
-conflicts (ADR 12, classifier.py). It can neither fail the cycle nor change a
+conflicts (classifier.py) and proposes facts from new transcripts
+(extraction.py), in this order (ADR 12). It can neither fail the cycle nor change a
 fact.
 
 The cycle is incremental and resumable. `fact_events` ids only grow, so the
@@ -29,7 +30,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from . import classifier, llm, resolution
+from . import classifier, extraction, llm, resolution
 from .nightshift import Shift
 from .store import facts, proposals
 from .store.db import get_meta, run_in_transaction, set_meta
@@ -147,21 +148,37 @@ def _reconsider_open(db, report):
 # The optional model step. Whatever goes wrong with the model is written in
 # the report, and the results of the deterministic steps stand.
 def _model_step(db, config, dimensions, progress, may_continue, model):
-    if not llm.enabled(config, "conflicts"):
+    conflicts_on = llm.enabled(config, "conflicts")
+    facts_on = llm.enabled(config, "facts")
+    if not conflicts_on:
         classifier.skip(db)
+    if not facts_on:
+        extraction.skip(db)
+    if not conflicts_on and not facts_on:
         return {"status": "off"}
     if may_continue is None:
         return {"status": "skipped", "reason": "no check of the machine's memory is available"}
     settings = config["llm"]
     shift = Shift(model or llm.make_model(config), may_continue, settings["budget_minutes"] * 60, settings["timeout"])
-    if progress is not None:
-        progress("classifying conflicts", 0, 0)
+    result = {"status": "ok", "name": shift.model.name, "calls": 0}
     try:
-        outcome = classifier.run(db, config, dimensions, shift)
+        if conflicts_on:
+            if progress is not None:
+                progress("classifying conflicts", 0, 0)
+            result["conflicts"] = classifier.run(db, config, dimensions, shift)
+            result["conflicts"]["process"] = classifier.PROCESS
+        if facts_on:
+            if progress is not None:
+                progress("reading new transcripts", 0, 0)
+            result["facts"] = extraction.run(db, shift)
+            result["facts"]["process"] = extraction.PROCESS
     finally:
         shift.close()
-    return {"status": "stopped" if outcome["stopped"] else "ok", "name": shift.model.name,
-            "process": classifier.PROCESS, "calls": shift.calls, "conflicts": outcome}
+    result["calls"] = shift.calls
+    for task in ("conflicts", "facts"):
+        if result.get(task, {}).get("stopped"):
+            result["status"] = "stopped"
+    return result
 
 
 # Everything waiting for a decision, in the form `kos dream` has always
@@ -169,8 +186,9 @@ def _model_step(db, config, dimensions, progress, may_continue, model):
 def _review_list(db):
     entries = []
     for proposal in proposals.select(db):
+        about = [fact_id for fact_id in (proposal["other_id"], proposal["fact_id"]) if fact_id is not None]
         entries.append({
-            "facts": [proposal["other_id"], proposal["fact_id"]], "score": proposal["score"],
+            "facts": about, "score": proposal["score"],
             "reason": proposal["reason"], "kind": proposal["kind"], "proposal": proposal["id"],
         })
     return entries

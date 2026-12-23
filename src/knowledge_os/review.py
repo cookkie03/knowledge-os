@@ -5,7 +5,7 @@ first user; a dashboard queue can call the same functions. A decision, the
 change it makes and the events that record it commit together.
 """
 
-from . import validity
+from . import memory, validity
 from .store import facts, proposals
 from .store.db import run_in_transaction
 from .text import now_iso
@@ -17,7 +17,11 @@ RESOLUTIONS = {
     "retire-older": "withdraw the older fact",
     "retire-newer": "withdraw the newer fact",
     "duplicate": "the older fact stays and takes over the evidence of the newer one",
+    "remember": "store the proposed fact, valid everywhere",
+    "remember-in-project": "store the proposed fact, only for the project of the session it comes from",
 }
+# The resolutions of a proposed new fact; the others are about two facts.
+NEW_FACT_RESOLUTIONS = ("remember", "remember-in-project")
 
 
 class ReviewError(ValueError):
@@ -61,24 +65,60 @@ def _get_open(db, proposal_id):
 
 
 # Accept a proposal. `resolution` defaults to the suggested one; `date` is the
-# day the change happened in the world, when the facts do not say it.
-def accept(db, proposal_id, resolution=None, date=None, by="user"):
+# day the change happened in the world, when the facts do not say it. Storing a
+# new fact needs the `embedder` and `config` of the runtime.
+def accept(db, proposal_id, resolution=None, date=None, by="user", embedder=None, config=None):
     date = validity.parse_day(date)
+    if _get_open(db, proposal_id)["kind"] == "new-fact":
+        return _accept_new_fact(db, proposal_id, resolution, date, by, embedder, config)
+
+    choices = [name for name in RESOLUTIONS if name not in NEW_FACT_RESOLUTIONS]
 
     # Decide and apply in one transaction.
     def work(db):
         proposal = _get_open(db, proposal_id)
         chosen = resolution or proposal["resolution"]
         if not chosen:
-            raise ReviewError(f"proposal {proposal_id} has no suggested resolution; choose one of "
-                              + ", ".join(RESOLUTIONS))
-        if chosen not in RESOLUTIONS:
-            raise ReviewError(f"unknown resolution {chosen!r}; choose one of " + ", ".join(RESOLUTIONS))
+            raise ReviewError(f"proposal {proposal_id} has no suggested resolution; choose one of " + ", ".join(choices))
+        if chosen not in choices:
+            raise ReviewError(f"{chosen!r} does not apply to proposal {proposal_id}; choose one of " + ", ".join(choices))
         if date and chosen not in ("supersede", "keep-both"):
             raise ReviewError(f"a date has no meaning for {chosen}")
         # Closed first, so the transitions below do not mark it obsolete.
         proposals.close(db, proposal_id, proposals.ACCEPTED, by, chosen + (f" on {date}" if date else ""))
         _apply(db, proposal, chosen, date, f"{by}, proposal {proposal_id}")
+
+    run_in_transaction(db, work)
+    return show(db, proposal_id)
+
+
+# Store a proposed fact as if the reviewer had stated it: it is confirmed, and
+# compared with the other facts like any new one. Its text is embedded before
+# the transaction, because embedding is slow.
+def _accept_new_fact(db, proposal_id, resolution, date, by, embedder, config):
+    proposal = _get_open(db, proposal_id)
+    chosen = resolution or proposal["resolution"]
+    if chosen not in NEW_FACT_RESOLUTIONS:
+        raise ReviewError(f"{chosen!r} does not apply to proposal {proposal_id}; choose one of "
+                          + ", ".join(NEW_FACT_RESOLUTIONS))
+    if embedder is None or config is None:
+        raise ReviewError("storing a new fact needs the embedder")
+    scope = "global"
+    if chosen == "remember-in-project":
+        scope = proposal["payload"].get("project")
+        if not scope:
+            raise ReviewError(f"proposal {proposal_id} comes from a session without a project folder")
+    new = memory.prepare_fact(embedder, config, proposal["payload"]["text"], "general", scope, by, "active",
+                              valid_from=date)
+
+    # Decide and store in one transaction. The event keeps the way back from
+    # the fact to the proposal, and so to the documents it comes from.
+    def work(db):
+        _get_open(db, proposal_id)
+        proposals.close(db, proposal_id, proposals.ACCEPTED, by, chosen + (f" on {date}" if date else ""))
+        fact_id = memory.remember_and_compare(db, new)[0]
+        proposals.set_fact(db, proposal_id, fact_id)
+        facts.event(db, fact_id, "sourced", f"from proposal {proposal_id}")
 
     run_in_transaction(db, work)
     return show(db, proposal_id)
