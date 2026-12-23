@@ -59,6 +59,9 @@ class Machine:
     def sleep(self, seconds):
         self.sleeps.append(seconds)
         self.now += seconds
+        # Jobs may wait without limit, and simulated time passes at once: without
+        # this, a mistake in a test would keep it running forever.
+        assert self.now < 86400, f"waited a whole day: {self.reasons[-1:]}"
         self.on_sleep()
 
     def background(self, **kwargs):
@@ -112,15 +115,16 @@ def test_a_unit_is_followed_by_a_rest(machine):
 
 
 def test_an_unloaded_model_needs_room_for_itself(machine):
-    machine.available = 4500 * MB
-    assert "4900 MB needed" in machine.background().may_continue(MODEL, URL, max_wait=0)
-    machine.available = 5000 * MB
+    # 1000 MB of reserve, 1.3 times the file, and what its prompt cache will add.
+    machine.available = 5800 * MB
+    assert "5900 MB needed" in machine.background().may_continue(MODEL, URL, max_wait=0)
+    machine.available = 5900 * MB
     assert machine.background().may_continue(MODEL, URL, max_wait=0) == ""
 
 
 def test_only_one_of_our_models_is_loaded_at_a_time(machine):
     machine.loaded = {EMBEDDER: 1200 * MB, "someone-else:1": 900 * MB}
-    machine.available = 4000 * MB
+    machine.available = 5000 * MB
     room = machine.background()
     assert room.may_continue(MODEL, URL) == ""
     assert machine.unloaded == [EMBEDDER]
@@ -130,6 +134,106 @@ def test_only_one_of_our_models_is_loaded_at_a_time(machine):
     machine.loaded = {MODEL: 3900 * MB, EMBEDDER: 1200 * MB}
     assert room.may_continue(MODEL, URL) == ""
     assert machine.unloaded == [EMBEDDER, EMBEDDER]
+
+
+# A machine whose model server keeps every prompt: each question takes memory
+# that only unloading the model gives back. Returns `ask`, which plays one question.
+def _growing_model(machine, per_question):
+    grown = [0]
+    unload = machine._ollama
+
+    def ollama(url, path, payload=None, timeout=10):
+        if path == "/api/generate" and payload["model"] == MODEL:
+            machine.available += grown[0]
+            grown[0] = 0
+            if MODEL not in machine.loaded:
+                return {}
+        return unload(url, path, payload, timeout)
+
+    def ask():
+        if MODEL not in machine.loaded:
+            machine.loaded[MODEL] = 3900 * MB
+            machine.available -= 3900 * MB
+        grown[0] += per_question
+        machine.available -= per_question
+        return grown[0]
+
+    background._ollama = ollama  # undone by the monkeypatch of the fixture
+    return ask
+
+
+def test_a_model_is_unloaded_before_its_prompt_cache_grows_too_large(machine):
+    machine.available = 7000 * MB
+    ask = _growing_model(machine, 105 * MB)
+    room = machine.background()
+    most = 0
+    for _question in range(50):
+        assert room.may_continue(MODEL, URL) == ""
+        most = max(most, ask())
+    assert most == background.QUESTIONS_PER_LOAD * 105 * MB
+    assert machine.unloaded == [MODEL] * 6
+    assert f"unloading {MODEL} to empty its prompt cache" in machine.reasons
+
+
+def test_a_model_that_grows_faster_is_unloaded_when_memory_drops(machine):
+    machine.available = 6000 * MB
+    ask = _growing_model(machine, 500 * MB)
+    room = machine.background()
+    for _question in range(10):
+        assert room.may_continue(MODEL, URL) == ""
+        ask()
+        assert machine.available >= 600 * MB
+    assert len(machine.unloaded) == 4
+
+
+def test_a_model_found_loaded_starts_with_an_empty_cache(machine):
+    machine.loaded = {MODEL: 3900 * MB}
+    machine.available = 3000 * MB
+    room = machine.background()
+    assert room.may_continue(MODEL, URL) == ""
+    assert machine.unloaded == [MODEL]
+    room.close()  # or the step below would wait for the reservation
+    # The embedder keeps no prompts, so it is not unloaded for this.
+    machine.loaded = {EMBEDDER: 1200 * MB}
+    with machine.background().step(EMBEDDER, URL):
+        pass
+    assert machine.unloaded == [MODEL]
+
+
+def test_the_model_is_given_back_while_waiting_under_pressure(machine):
+    machine.available = 7000 * MB
+    ask = _growing_model(machine, 105 * MB)
+    room = machine.background()
+    assert room.may_continue(MODEL, URL) == ""
+    ask()
+    machine.pressure = 60
+    assert "pressure 60%" in room.may_continue(MODEL, URL, max_wait=100)
+    assert machine.unloaded == [MODEL]
+
+
+def test_watch_stops_a_question_when_memory_runs_short(machine):
+    stopped = threading.Event()
+    machine.available = 900 * MB  # under the reserve, but enough to finish a question
+    with machine.background().watch(stopped.set) as watch:
+        assert not stopped.wait(1.2)
+        machine.available = 600 * MB
+        assert stopped.wait(10)
+    assert watch.reason == "memory ran short during a question: 600 MB available"
+
+
+def test_watch_ignores_a_short_peak_of_pressure(machine):
+    watch = background.MemoryWatch(lambda: None, 700 * MB, 30, clock=lambda: machine.now)
+    machine.pressure = 80
+    assert watch.shortage() == ""
+    machine.now += 9
+    assert watch.shortage() == ""
+    machine.pressure = 5
+    assert watch.shortage() == ""
+    machine.pressure = 80
+    machine.now += 9
+    assert watch.shortage() == ""
+    machine.now += 10
+    assert "pressure 80%" in watch.shortage()
 
 
 def test_the_embedder_stays_loaded_when_unloading_it_is_not_enough(machine):
@@ -271,8 +375,9 @@ def test_a_capture_started_by_a_hook_gives_up_and_says_so(make_runtime, notes_di
 def test_dream_asks_for_room_before_using_the_model(make_runtime, monkeypatch):
     asked = []
 
-    def dream(db, config, dimensions, progress=None, may_continue=None):
+    def dream(db, config, dimensions, progress=None, may_continue=None, watch=None):
         asked.append(may_continue())
+        assert watch(lambda: None).shortage() == ""
         return {"promoted": [], "superseded": [], "review": [], "model": {"status": "stopped"}}
 
     make_runtime()

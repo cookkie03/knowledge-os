@@ -184,6 +184,64 @@ def test_no_model_is_used_without_a_resource_check(rt):
     assert model.asked == []
 
 
+def test_a_question_stopped_by_memory_is_asked_again_the_next_night(rt):
+    rt["config"]["memory"]["near_duplicate"] = 0.99
+    _remember(rt, COFFEE)
+    _remember(rt, PODS)
+
+    # Memory runs short during the first question.
+    class Watch:
+        reason = ""
+
+        def __init__(self, stop):
+            self.stop = stop
+
+        def __enter__(self):
+            self.reason = "memory ran short during a question"
+            self.stop()
+            return self
+
+        def __exit__(self, *exc_info):
+            return None
+
+    class Cancelled(FakeModel):
+        def cancel(self):
+            self.fail = llm.ModelUnavailable("connection closed")
+
+    class ByAnswer(FakeModel):
+        def cancel(self):
+            pass
+
+    model = Cancelled({(COFFEE, PODS): "incompatible"})
+    report = dreaming.dream(rt["db"], rt["config"], rt["embedder"].dimensions, may_continue=lambda: "", model=model,
+                            watch=Watch)
+    assert report["status"] == "ok" and report["model"]["status"] == "stopped"
+    assert report["model"]["conflicts"]["stopped"] == "memory ran short during a question"
+    assert model.closed == 1 and proposals.select(rt["db"]) == []
+    # An answer that arrived all the same is kept, and nothing more is asked.
+    late = Shift(ByAnswer(), lambda: "", 60, 5, watch=Watch)
+    assert late.ask("question", classifier.SAME_THING) == {"answer": "yes"}
+    with pytest.raises(ShiftOver, match="memory ran short"):
+        late.ask("question", classifier.SAME_THING)
+    model = FakeModel({(COFFEE, PODS): "incompatible"})
+    assert _dream(rt, model)["model"]["status"] == "ok"
+    assert len(proposals.select(rt["db"])) == 1
+
+
+def test_a_night_that_ended_does_not_wait_for_room_again():
+    checks = []
+
+    def may_continue():
+        checks.append(True)
+        return "memory too low"
+
+    shift = Shift(FakeModel(), may_continue, 60, 5)
+    for _task in range(2):
+        with pytest.raises(ShiftOver, match="memory too low"):
+            shift.ask("question", classifier.SAME_THING)
+    assert len(checks) == 1
+
+
 def test_the_shift_respects_its_time_budget():
     now = [0]
     shift = Shift(FakeModel(), lambda: "", 60, 5, clock=lambda: now[0])
@@ -241,6 +299,44 @@ def test_ollama_provider(ollama):
     assert ollama.requests[-1] == ("/api/generate", {"model": "small", "keep_alive": 0})
     with pytest.raises(llm.ModelUnavailable):
         llm.OllamaModel("http://127.0.0.1:1", "small").ask("question", classifier.SAME_THING, 5)
+    for address in ("localhost:11434", "http://127.0.0.1:port"):
+        with pytest.raises(llm.ModelUnavailable, match="wrong address"):
+            llm.OllamaModel(address, "small").ask("question", classifier.SAME_THING, 5)
+
+
+def test_a_question_can_be_cancelled_while_it_waits_for_the_answer(ollama):
+    release = threading.Event()
+    arrived = threading.Event()
+
+    class Slow(list):
+        def append(self, item):
+            super().append(item)
+            arrived.set()
+            release.wait(10)
+
+    ollama.requests = Slow()
+    ollama.reply = (200, b"{}")
+    model = llm.OllamaModel(f"http://127.0.0.1:{ollama.server_port}", "small")
+    failures = []
+
+    def ask():
+        try:
+            model.ask("question", classifier.SAME_THING, 60)
+        except llm.ModelUnavailable as error:
+            failures.append(error)
+
+    thread = threading.Thread(target=ask)
+    thread.start()
+    assert arrived.wait(10)
+    model.cancel()
+    thread.join(5)
+    assert not thread.is_alive() and len(failures) == 1
+    release.set()
+    # Later questions are refused, but the model can still be unloaded.
+    with pytest.raises(llm.ModelUnavailable, match="cancelled"):
+        model.ask("question", classifier.SAME_THING, 5)
+    model.close()
+    assert ollama.requests[-1][0] == "/api/generate"
 
 
 @pytest.mark.parametrize("line", ['enabled = true', 'enabled = "yes"', 'timeout = 0', 'conflict_similarity = 2',
