@@ -36,7 +36,7 @@ uri, because any document might be the unreadable one.
 whole configuration.
 """
 
-from . import claude_code, codex, files, gdrive, jsonl, notion, opencode
+from . import claude_code, codex, files, gdrive, jsonl, notion, opencode, remote_folder
 from .exports import chatgpt_adapter, claude_adapter
 
 
@@ -54,6 +54,7 @@ ADAPTERS = {
     "jsonl": jsonl,
     "notion": notion,
     "opencode": opencode,
+    "remote-folder": remote_folder,
 }
 
 

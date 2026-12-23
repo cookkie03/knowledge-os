@@ -24,7 +24,7 @@ from ..ingest.sources import notion
 from ..store import jobs as job_rows
 from ..store import sources as rows
 from ..store.db import open_store
-from . import jobs, locations
+from . import jobs, locations, remote_folders
 
 MAX_SECRET_CHARS = 4096
 # File extensions each uploadable source type accepts.
@@ -172,6 +172,7 @@ def remove(config, name, body):
         # Refuse before anything changes when the purge could not start now.
         jobs.check_can_start(config, "purge")
     _write(config, lambda db: rows.delete(db, name))
+    remote_folders.forget(config, name)
     secrets = _secrets_folder(config, name)
     if secrets.is_dir() and not secrets.is_symlink():
         shutil.rmtree(secrets)

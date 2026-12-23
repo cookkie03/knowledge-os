@@ -18,7 +18,7 @@ wherever it starts, so the timers get a real history too.
    ```sql
    CREATE TABLE jobs (
        id INTEGER PRIMARY KEY,
-       kind TEXT NOT NULL,            -- ingest, capture, reindex, dream, backup, restore, purge
+       kind TEXT NOT NULL,            -- ingest, capture, reindex, dream, backup, restore, purge, folder-sync (ADR 17)
        args TEXT NOT NULL DEFAULT '[]',  -- JSON list of command arguments, for retry
        origin TEXT NOT NULL,          -- cli, systemd, dashboard, hook
        status TEXT NOT NULL,          -- running, ok, failed, cancelled, lost

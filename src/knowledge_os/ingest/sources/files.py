@@ -56,7 +56,7 @@ def is_inside(path, root):
 
 
 # Resolve file source settings.
-def _settings(source):
+def read_settings(source):
     extensions = source.get("extensions")
     if extensions:
         allowed = set()
@@ -125,7 +125,7 @@ def _walk(root, allowed, exclude, max_bytes, uri_prefix):
 # Scan every configured path. For a glob, the root used for containment and
 # exclusion is the fixed directory part before the first wildcard.
 def scan_paths(paths, source, uri_prefix=""):
-    allowed, exclude, max_bytes = _settings(source)
+    allowed, exclude, max_bytes = read_settings(source)
     refs = []
     seen = set()
     for entry in paths:
@@ -164,7 +164,7 @@ def scan(source, config):
 
 # Title of a file document, in order of preference: a "title" or "name" key
 # in YAML frontmatter, the first Markdown H1 near the top, the file name.
-def _title(path, text):
+def title_of(path, text):
     lines = text.splitlines()
     if lines and lines[0].strip() == "---":
         for line in lines[1:40]:
@@ -187,7 +187,7 @@ def load(source, ref):
     modified = iso_from_epoch(ref["mtime"])
     return {
         "uri": ref["uri"],
-        "title": _title(ref["path"], text),
+        "title": title_of(ref["path"], text),
         "kind": convert.kind_for(ref["path"]),
         "text": text,
         "created_at": None,
