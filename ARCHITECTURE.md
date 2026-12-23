@@ -17,7 +17,7 @@ Terms are defined in [docs/GLOSSARY.md](docs/GLOSSARY.md); decisions are in
 | `search.py` | Dense retrieval over the vector snapshot, identifier boost, same-document context |
 | `query_history.py` | Optional, expiring query history in its own 0600 file (ADR 14); off by default |
 | `memory.py` | Facts: lifecycle, history and recall |
-| `validity.py`, `conflicts.py` | Pure rules: dates of validity, and whether two facts conflict and how (ADR 11, 15) |
+| `validity.py`, `statements.py`, `conflicts.py` | Pure rules: dates of validity, what one statement says of its subject, and whether two facts conflict and how (ADR 11, 15) |
 | `resolution.py` | Finds the conflicts of one fact, opens proposals, applies the automatic rule |
 | `dreaming.py` | The nightly cycle: promotion, comparison of changed facts, checkpoint, report |
 | `review.py` | Decisions on proposals (`kos review`) |

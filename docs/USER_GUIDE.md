@@ -102,7 +102,7 @@ path = "~/Downloads/chatgpt-export"   # the unzipped folder or the .zip
 | `chatgpt-export` | the ChatGPT data export (Settings → Data controls → Export) | archive: deleted chats are kept |
 | `claude-export` | the claude.ai export (Settings → Privacy → Export data) | conversations, projects, memory; archive |
 | `claude-code` | `~/.claude/projects/*/*.jsonl` (default) | Claude Code sessions; archive |
-| `codex` | `~/.codex/sessions/**/rollout-*.jsonl` (default) | Codex sessions, without injected context or sub-agent threads; archive |
+| `codex` | `~/.codex/sessions/**/rollout-*.jsonl` (default) | Codex sessions, without injected context or sub-agent threads; archive. Codex compresses older ones: install `zstd` to read those too |
 | `opencode` | `~/.local/share/opencode/opencode.db` (default) | OpenCode sessions, read-only; archive |
 | `files` | `paths = [...]`: folders or globs | Markdown, text, code, PDF, Office, HTML, notebooks |
 | `gdrive` | `remote = "gdrive:"` or `"gdrive:Folder"` | mirrored with `rclone sync`, then read like `files` |
@@ -331,6 +331,10 @@ Add one source per agent you use (section 3): `claude-code`, `codex`,
   indexes any new or changed session of every agent. This is how OpenCode
   sessions are saved, and it catches any session whose hook did not run.
 
+**Any other agent** needs no special support if it can write its conversations
+to a file: put one JSON object per conversation on each line and add a `jsonl`
+source (section 3). The nightly sync reads it.
+
 A capture never deletes anything and does not wait for a running ingest. You
 can run one yourself at any time:
 
@@ -520,6 +524,13 @@ facts listed when an agent session starts.
 When a new fact conflicts with one you already have, both are kept and both
 become **contested**: `recall`, `search` and the context hooks show each with the
 other, its origin and its dates, until you decide.
+
+Without a model, a conflict is recognised between nearly identical sentences,
+between a sentence and its negation, and between two values of the same subject:
+"The API port is ...", and in Italian "... si trova a Milano", "... vive a
+Milano", "... si chiama ...", "... usa vim come editor", "... preferisce il tè al
+caffè". "Il team usa Python" and "Il team usa Rust" can both be true, so they are
+not a conflict.
 
 Only one case is settled without you: both facts have the form "subject is
 value" with the same subject and scope, the values differ only in their numbers,

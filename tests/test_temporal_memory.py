@@ -310,3 +310,21 @@ def test_an_interrupted_cycle_resumes_without_repeating_or_losing_work(runtime, 
     resumed = _dream(runtime)
     assert resumed["facts_examined"] == [3, 4]
     assert len(proposals.select(db)) == 2
+
+
+def test_italian_places_are_contested_until_reviewed(runtime):
+    old = _remember(runtime, "La serra si trova a Milano")["fact"]
+    new = _remember(runtime, "La serra si trova a Genova dal 2026-05-01")["fact"]
+    [proposal] = proposals.select(runtime["db"])
+    assert (proposal["kind"], proposal["resolution"]) == ("update", "supersede")
+    assert {proposal["fact_id"], proposal["other_id"]} == {old["id"], new["id"]}
+    assert len(memory.list_facts(runtime["db"], status="active")) == 2
+
+
+def test_proposals_of_the_previous_rules_are_still_settled(runtime):
+    db = runtime["db"]
+    old = _remember(runtime, OLD)["fact"]
+    new = _remember(runtime, NEW, origin="agent", status="candidate")["fact"]
+    db.execute("UPDATE proposals SET process = 'rules-1'")
+    memory.confirm(db, new["id"])
+    assert memory.history(db, old["id"])[-1]["event"] == "superseded"
