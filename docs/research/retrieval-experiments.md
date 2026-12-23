@@ -9,13 +9,16 @@ near-duplicate collapse, MMR and other chunk sizes are not adopted.
 
 ## Method
 
-- Ollama 0.40.12, `qwen3-embedding:0.6b`, 512 dimensions, for every number here. After an upgrade of Ollama, run the
-  harness again before comparing: its cache is separate for each version.
+- Ollama 0.40.12, `qwen3-embedding:0.6b`, 512 dimensions, for the main tables. The cache of the
+  harness is separate for each version of Ollama, so an upgrade is measured again.
+- **After the upgrade to Ollama 0.40.25** the whole run was repeated: baseline 0.738, title boost 0.847 (35 better, 1
+  worse), R@5 0.916 and 0.953. No decision changes. The tables below are from 0.40.12 unless they say otherwise.
 - 140 invented documents (152 chunks) and 160 questions with an answer, half in Italian and half in English; 38 ask in
   another language than the document. 24 more questions have no answer in the corpus.
 - The baseline is the search before this change. The harness checks that it ranks like the product on every question.
 - **Limits.** The corpus is small and has cases made on purpose for each variant, so the averages depend on that mix:
   read the table by kind. It can reject a variant or show how one works; it does not predict the gain on a real corpus.
+  The threshold section below has the only numbers on real data.
   Weights were chosen on the same questions they are reported on.
 
 ## Retrieval variants
@@ -87,39 +90,59 @@ needs chunk hashes in the snapshot, whose layout is a frozen contract, because i
 
 ## Reranker (#6)
 
-No cross-encoder is installed and Ollama 0.40.12 has no rerank endpoint, so quality could not be measured. Two things could:
+**Result: not adopted.** One small cross-encoder was tried, `cross-encoder/mmarco-mMiniLMv2-L12-H384-v1` (118M parameters, 113 MB
+as int8 ONNX, Apache-2.0), with onnxruntime 1.32.0 in a separate environment, on the synthetic corpus with Ollama
+0.40.25 ([rerank.py](../../bench/retrieval/rerank.py)). Every row starts from the hits of the product, title boost included.
 
-- **Ceiling.** A perfect reranker of the first 8 baseline hits would reach MRR 0.958 (0.981 with 20), against 0.851 now. A real one gets part of it.
-- **Cost.** One pass of the embedding model, which has the size of the usual candidates, over a question and a
-  passage (401 tokens) takes 2.1 s: about 10 s for 5 hits, 17 s for 8, 42 s for 20. The hook has 8 s in all.
+| Variant | MRR | R@1 | R@5 | R@10 | MRR IT | MRR EN | MRR cross | better / worse |
+|---|---|---|---|---|---|---|---|---|
+| product search | 0.847 | 0.728 | 0.953 | 0.966 | 0.856 | 0.839 | 0.849 |   |
+| reranked 5 | 0.719 | 0.556 | 0.953 | 0.966 | 0.696 | 0.743 | 0.896 | 16 / 50 |
+| reranked 5, title included | 0.895 | 0.825 | 0.953 | 0.966 | 0.873 | 0.918 | 0.882 | 30 / 15 |
+| reranked 8 | 0.677 | 0.522 | 0.856 | 0.966 | 0.652 | 0.702 | 0.878 | 15 / 60 |
+| reranked 8, title included | 0.872 | 0.794 | 0.912 | 0.966 | 0.864 | 0.880 | 0.877 | 29 / 17 |
+| reranked 20 | 0.629 | 0.487 | 0.809 | 0.916 | 0.637 | 0.620 | 0.819 | 11 / 65 |
+| reranked 20, title included | 0.817 | 0.747 | 0.869 | 0.916 | 0.828 | 0.806 | 0.840 | 28 / 27 |
+| score + 0.05 x reranker of 8, title included | 0.887 | 0.791 | 0.953 | 0.966 | 0.877 | 0.898 | 0.868 | 12 / 0 |
+| score + 0.1 x reranker of 8, title included | 0.894 | 0.803 | 0.953 | 0.966 | 0.877 | 0.910 | 0.882 | 13 / 0 |
+| score + 0.2 x reranker of 8, title included | 0.900 | 0.816 | 0.953 | 0.966 | 0.890 | 0.910 | 0.882 | 15 / 1 |
 
-So a 0.6B reranker is too slow here. Candidates, all to be downloaded with the owner's approval; times for 8 hits are
-**extrapolated** from the size of the layers, not measured:
+- **Its order alone is worse than the present one** without the title, and with it the gain shrinks as it sees more
+  hits: 0.895 for 5, 0.817 for 20. On plain same-language questions it lowers MRR from 0.85 to 0.73 with 5 hits.
+- **Added to the score with a low weight it helps**: at 0.10, 13 questions better and none worse, in both languages.
+  Nearly all of that is again in notes named only by their title and in manuals. Recall at 5 and 10 does not change.
+- **The cost is high for that gain.** Eight passages of 1,600 characters take 1.4 to 1.6 s (p95 1.8 to 2.9 s) on the
+  busy machine, against about 11 ms for the search without the embedding. The process grows by about 740 MB (batches of up to 20), where
+  4 GB are usually free, and loading takes 1.5 s, which the prompt hook would pay every time, as each call is a new process.
 
-| Model | Parameters | Download | Licence | 8 hits | Runs on |
-|---|---|---|---|---|---|
-| `cross-encoder/mmarco-mMiniLMv2-L12-H384-v1` | 118M | 113 MB (int8 ONNX) | Apache-2.0 | about 1 s | onnxruntime, already installed through MarkItDown; the tokenizer needs `tokenizers`, a new dependency |
-| `Alibaba-NLP/gte-multilingual-reranker-base` | 306M | 584 MB | Apache-2.0 | about 4 s | a new runtime |
-| `BAAI/bge-reranker-v2-m3` | 568M | 606 MB (Q8 GGUF) | Apache-2.0 | about 12 s | llama.cpp server |
-| `Qwen/Qwen3-Reranker-0.6B` | 596M | 610 MB (Q8 GGUF) | Apache-2.0 | about 17 s | llama.cpp server |
-| `jinaai/jina-reranker-v2-base-multilingual` | 278M | 267 MB (int8 ONNX) | CC-BY-NC-4.0 | - | excluded: non-commercial licence |
-
-Only the first is worth a trial. Until then there is no reranker.
+It would also add `onnxruntime` and `tokenizers` as direct dependencies. The larger candidates were not downloaded. A 0.6B
+model needs about 17 s for 8 hits, estimated from the embedding model (2.1 s for a pair of 401 tokens), so
+`BAAI/bge-reranker-v2-m3` and `Qwen/Qwen3-Reranker-0.6B` are out; `Alibaba-NLP/gte-multilingual-reranker-base` lies
+between them and the one tried. `jinaai/jina-reranker-v2-base-multilingual` has a non-commercial licence. Worth another
+look on a machine with a GPU or with more free memory.
 
 ## Threshold of the prompt hook (#24)
 
-Score of the best hit, with the title boost:
+**Result: `hooks.min_score` stays at 0.60.** Measured on a real store of 117,448 chunks, opened read-only, with Ollama
+0.40.25 ([threshold.py](../../bench/retrieval/threshold.py), which prints aggregate numbers only). 56 private questions
+have a known answer; 24 synthetic ones should have none. The hook shows at most three passages.
 
-| `min_score` | right hits shown | unanswerable questions that show something |
-|---|---|---|
-| 0.45 | 100% | 8% |
-| 0.50 | 94% | 4% |
-| 0.55 | 75% | 4% |
-| 0.60 (current) | 47% | 0% |
-| 0.65 | 28% | 0% |
+| `min_score` | right answer shown | same, without the title boost | right share of what is shown | no answer: shows something | no answer: items |
+|---|---|---|---|---|---|
+| 0.50 | 80% | 79% | 47% | 88% | 2.2 |
+| 0.55 | 77% | 71% | 49% | 62% | 1.5 |
+| **0.60** | **68%** | 66% | 52% | 38% | 0.9 |
+| 0.65 | 50% | 48% | 50% | 21% | 0.5 |
+| 0.70 | 27% | 21% | 50% | 8% | 0.1 |
 
-On this corpus 0.60 hides half of the right hits and 0.50 would be better. **The default is not changed:** with a
-thousand times more chunks, unrelated passages score higher by chance, so the value must come from the full corpus.
+- 0.60 has the widest gap between the two sides (68% against 38%). At 0.55 the hook finds 9 points more and adds noise
+  to 24 points more of the questions without an answer; at 0.65 it loses 18 points to save 17.
+- **The title boost helps on real data too**, by a small amount: 68% against 66% at 0.60, mostly on questions with several
+  answers (75% against 69%). It does not add noise there (38% in both cases).
+- On the small synthetic corpus 0.50 looked better. With many more chunks unrelated passages score higher (median best
+  score 0.578 against 0.371), so this value must not be set on a small corpus.
+- **Limits.** 56 questions, so one is almost 2 points. Some "no answer" questions may have something related in the store,
+  which makes the noise look higher. A right passage that nobody judged counts as wrong.
 
 ## Items of issue #22
 
@@ -131,7 +154,7 @@ thousand times more chunks, unrelated passages score higher by chance, so the va
 | Status and recency | superseded facts are never recalled (`facts.live_rows`); recency for documents rejected |
 | Small-to-big | in the product (`context`, title and date of each hit), measured above |
 | MMR, near-duplicate collapse | rejected |
-| Reranker | see above |
+| Reranker | one tried, not adopted (above) |
 | Contextual header | rejected as embedded text; replaced by the title boost |
 | Structure-aware chunking | in the product; better than fixed cuts (MRR 0.733 against 0.700) |
 | Near-duplicate detection | in the product (`find_duplicates`, `near=true`), by vector similarity instead of MinHash |

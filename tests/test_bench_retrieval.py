@@ -1,5 +1,6 @@
 """Offline tests of the retrieval benchmark: corpus, ranking variants, metrics. No model is called."""
 
+import json
 import sys
 from pathlib import Path
 
@@ -9,7 +10,7 @@ import pytest
 # `bench` is not installed with the package; it is imported from the checkout.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from bench.retrieval import corpus, run, scoring  # noqa: E402
+from bench.retrieval import corpus, run, scoring, threshold  # noqa: E402
 
 from knowledge_os.embedding import HashEmbedder  # noqa: E402
 from knowledge_os.ingest.chunking import chunk_text  # noqa: E402
@@ -81,3 +82,35 @@ def test_perfect_rerank_only_reorders_the_head():
 
 def test_threshold_table_counts_both_sides():
     assert scoring.threshold_table([0.7, 0.5], [0.4, 0.6], [0.55]) == [{"threshold": 0.55, "kept": 0.5, "noise": 0.5}]
+
+
+# --- Calibration on a real store ---
+
+def test_calibration_reads_the_store_only_and_prints_no_text(tmp_path, capsys):
+    documents, _ = corpus.build()
+    embedder = HashEmbedder(dimensions=128)
+    store = tmp_path / "live"
+    store.mkdir()
+    run.build_index(store, embedder, documents, chunk_text)["db"].close()
+    private = tmp_path / "questions.jsonl"
+    private.write_text(json.dumps({"query": "pressione della caldaia", "targets": [1]}) + "\n"
+                       + json.dumps({"query": "sparita", "targets": [99999]}) + "\n", encoding="utf-8")
+    db = threshold.open_store_readonly(store / "kos.db")
+    folder = tmp_path / "work"
+    folder.mkdir()
+    threshold.freeze(db, folder, embedder.dimensions)
+    questions = threshold.resolve_targets(db, threshold.read_questions(private))
+    assert [question["query"] for question in questions] == ["pressione della caldaia"]
+    questions.append({"query": "stelle lontane", "kind": "no answer", "conversation": None, "targets": set()})
+    threshold.report(db, embedder, str(folder), questions)
+    db.close()
+    printed = capsys.readouterr().out
+    assert "right answer shown" in printed
+    assert "caldaia" not in printed.lower() and "stelle" not in printed
+    assert not (store / "index").exists()
+
+
+def test_summary_of_what_the_hook_shows():
+    groups = [[(0.7, False), (0.65, True), (0.4, True)], [(0.5, True)]]
+    assert threshold.summary(groups, 0.6, 3) == {"answered": 0.5, "showing": 0.5, "items": 1.0, "precision": 0.5}
+    assert threshold.summary(groups, 0.6, 1)["answered"] == 0.0
