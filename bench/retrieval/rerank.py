@@ -2,8 +2,8 @@
 
 ``onnxruntime`` and ``tokenizers`` are not dependencies of the project: run this
 from a separate environment, with the ONNX weights and ``tokenizer.json`` in a
-folder. Quality is measured on the synthetic corpus, time on passages of the
-length the product stores.
+folder (tokenizers 0.x: version 1.0 has another interface). Quality is measured
+on the synthetic corpus, time on passages of the length the product stores.
 """
 
 import argparse
@@ -33,6 +33,12 @@ from knowledge_os.search import search
 DEPTHS = (5, 8, 20)
 
 
+# Stop rather than take memory the rest of the machine needs.
+def check_memory():
+    if available_mb() < MINIMUM_MB:
+        raise SystemExit(f"less than {MINIMUM_MB} MB of memory available; run it again later")
+
+
 class CrossEncoder:
     """Scores question and passage pairs with a local ONNX model."""
 
@@ -59,6 +65,7 @@ class CrossEncoder:
 def evaluate(index, embedder, encoder, queries, depth, with_title, weight):
     rows = []
     for query in queries:
+        check_memory()
         hits = search(index["db"], embedder, product_config(index), query["query"], k=20)
         head = hits[:depth]
         passages = []
@@ -84,6 +91,7 @@ def print_times(folder, repeats):
     for threads in (2, 6):
         encoder = CrossEncoder(folder, threads)
         for depth in DEPTHS:
+            check_memory()
             passages = [(note.format(s=f"Orione {number}", port=7000 + number, mem=256, n=2) * 2)[:1600]
                         for number in range(depth)]
             encoder.scores("warm up", passages[:1])
@@ -104,8 +112,7 @@ def main():
     documents, queries = corpus.build()
     queries = [query for query in queries if query["targets"]]
     with benchmark_lock(), tempfile.TemporaryDirectory() as folder:
-        if available_mb() < MINIMUM_MB:
-            raise SystemExit(f"less than {MINIMUM_MB} MB of memory available")
+        check_memory()
         embedder = CachedEmbedder(str(RESULTS / "retrieval_cache.sqlite"))
         index = build_index(folder, embedder, documents, chunk_text)
         before = process_mb("self")
