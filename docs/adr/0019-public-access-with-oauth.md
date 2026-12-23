@@ -41,7 +41,7 @@ Accepted risks:
 ## Decision
 
 1. **`[public]` in the configuration, `enabled = false` by default.** It only affects `kos mcp` over HTTP. When off, that
-   code is not loaded and the server behaves as before. stdio never needs a login.
+   code is not loaded, and the server works without a login as before, except for point 10. stdio never needs a login.
 2. **No public mode without a login.** The server does not start if the address is not `https`, or if the password hash
    or the callback list is missing, or if the token file is damaged or readable by others. It still binds to loopback only.
 3. **While on, every HTTP request needs the login**, from the tailnet and from this machine too. One rule is easier to
@@ -61,6 +61,11 @@ Accepted risks:
    because strangers can fill it.
 9. **`kos` never runs `tailscale`** (as in ADR 5). The user guide has the steps. Turning off starts with Funnel: with the
    login gone first, the address would be open.
+10. **While off, requests that came through Funnel get 403**, recognised by the `Tailscale-Funnel-Request` header, with
+    the check the dashboard uses (ADR 5, `funnel.py`). Requests from this machine and from `tailscale serve` pass as
+    before. This catches a mistaken `tailscale funnel`, and a wrong order when turning public mode off. It is a safety
+    net, not a login: Tailscale adds the header only when it forwards HTTP, so a raw TCP Funnel (`--tcp` or
+    `--tls-terminated-tcp`) is not recognised.
 
 ## Rejected
 
@@ -78,8 +83,7 @@ Accepted risks:
 - Seven small modules in `agents/public/`, no new dependency, no change to schema, tools or commands.
 - The code relies on two details of the library: `register_client` may change the client it receives, and `/revoke`
   wants an (empty) `client_secret` even from clients without one. Tests cover both.
-- With public mode off, a mistaken `tailscale funnel` on the MCP port still publishes an open server, as today. The
-  dashboard refuses requests with the `Tailscale-Funnel-Request` header (ADR 5); doing the same here would change the
-  behaviour of the server when off, so it is left to the owner.
+- **Not tried with a real Funnel**: neither the login nor the refusal of point 10. The tests send the headers Tailscale
+  adds. The user guide has a check to run before relying on it.
 - Disconnecting one client needs editing the file by hand. The smallest addition would be one command, `kos public`,
   with `clients`, `revoke <client>` and `password`. It needs the owner's approval.
