@@ -25,8 +25,9 @@ class ActionError(Exception):
         self.message = message
 
 
-# Read an optional string field of a JSON body and check its length.
-def _text_field(body, name, minimum, maximum):
+# Read an optional string field of a JSON body and check its length (also
+# used by review_api.py).
+def text_field(body, name, minimum, maximum):
     value = body.get(name, "")
     if not isinstance(value, str):
         raise ActionError(400, f"{name} must be a string")
@@ -47,9 +48,9 @@ def fact_action(config, fact_id, action, body, runtime_factory=open_runtime):
     reason = ""
     text = ""
     if action == "retire":
-        reason = _text_field(body, "reason", 0, MAX_REASON_CHARS)
+        reason = text_field(body, "reason", 0, MAX_REASON_CHARS)
     if action == "supersede":
-        text = _text_field(body, "text", 1, MAX_TEXT_CHARS)
+        text = text_field(body, "text", 1, MAX_TEXT_CHARS)
     runtime = runtime_factory(config["config_path"])
     try:
         db = runtime["db"]

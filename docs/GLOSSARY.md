@@ -137,6 +137,10 @@ restore replaces the live database.
 **Search diagnostics**: the stage times, search size and per-hit scores of one
 dashboard search, returned with its hits and never stored. Not a query log.
 
+**Review queue**: the proposals waiting for a decision, in `kos review` and in
+the dashboard's Review section; a fact with an open conflict is *contested* until
+one is decided.
+
 **Query history**: the optional, expiring file of past searches (ADR 14), off
 by default; the prompt hook is never recorded in it.
 

@@ -24,7 +24,7 @@ from ..config import database_path, is_loopback
 from ..embedding import make_embedder
 from ..ingest.remote import RemoteError
 from ..store.db import StoreError, open_store_readonly
-from . import actions, events, jobs, remote_folders, routes, security, sources, views
+from . import actions, events, jobs, remote_folders, routes, schema, security, sources, views
 
 STATIC_DIR = Path(__file__).parent / "static"
 CONTENT_TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
@@ -99,6 +99,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
     def _read(self, work):
         try:
             with closing(open_store_readonly(database_path(self.server.config))) as db:
+                schema.check(db)
                 return work(db)
         except StoreError as error:
             raise ServiceUnavailable(str(error)) from error

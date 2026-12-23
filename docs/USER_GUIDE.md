@@ -733,6 +733,16 @@ loading the index, finding the nearest chunks...), how many chunks were
 searched, and for each hit its dense score and whether the identifier boost
 raised it. They belong to that search only and are never stored.
 
+**Review and contested facts.** The nightly cycle compares facts. When two
+facts disagree and it cannot tell which is right, it opens a proposal instead
+of guessing; until it is decided, both facts are marked "contested" in Facts,
+each with the other side. The Review section lists the proposals with both
+facts, and the new facts the nightly cycle found in your sessions with the
+words they come from. Accept applies a resolution (the same as `kos review accept`): you see
+what it does first, and anything that withdraws or replaces a fact asks for
+confirmation. Reject means there is no conflict. If the dashboard says the
+database "needs its upgrade", run `kos init` once and reload.
+
 **Query history (optional, off by default).** With `[history] enabled = true`
 in `config.toml` (then restart the dashboard and `kos-mcp`), searches from the
 dashboard, `kos search` and the MCP `search` tool are kept in
@@ -747,6 +757,9 @@ per open Claude Code or Codex session, plus the shared `kos-mcp` server. After
 an upgrade it says how many still run the old code; restart those sessions
 to load the new one.
 
+**Hooks.** The Health card says for Claude Code and Codex whether the
+Knowledge OS hooks are installed, and counts the hook errors of the last day.
+
 **Embedding indicator.** The side bar always shows whether query embeddings
 work. It reflects the real outcome of the latest query embedding made by the
 hooks, the MCP server or the dashboard, so it turns amber when Ollama is
@@ -755,7 +768,8 @@ and red when Ollama cannot be reached. While it is not green, searches and
 the prompt hook use keyword matches only. "Test now" embeds one short query
 on demand. Documents lists everything indexed, with filters and sorting; a
 document page shows its text and the other documents that share passages
-with it. Queries are not stored, and the dashboard log leaves them out.
+with it. Queries are not stored unless you switch on the query history (above), and
+the dashboard log leaves them out.
 
 It is optional: stopping it changes nothing for the CLI, the MCP server, the
 hooks or the timers. `install.sh` installs its unit without enabling it:

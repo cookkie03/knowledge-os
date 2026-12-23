@@ -15,7 +15,7 @@ from contextlib import closing
 
 from ..config import database_path
 from ..store.db import StoreError, open_store_readonly
-from . import views
+from . import schema, views
 
 MAX_CLIENTS = 8
 HEARTBEAT_SECONDS = 15
@@ -69,6 +69,7 @@ def changed_parts(before, after):
 def _read_fingerprint(config):
     try:
         with closing(open_store_readonly(database_path(config))) as db:
+            schema.check(db)
             return views.fingerprint(config, db)
     except StoreError:
         return None

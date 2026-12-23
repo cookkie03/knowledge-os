@@ -99,7 +99,8 @@ function factsTable(facts) {
     const history = h("div", {});
     return h("tr", {},
       h("td", {}, String(f.id)),
-      h("td", {}, f.text, h("div", { class: "muted" }, [f.category, f.scope, f.origin].join(" · ")),
+      h("td", {}, f.text, h("div", { class: "muted" }, [f.category, f.scope, f.origin, validityText(f)].filter(Boolean).join(" · ")),
+        conflictNotes(f),
         h("button", { onclick: async () => {
           try {
             const data = await getJSON("/api/facts/" + f.id + "/history");
@@ -156,9 +157,19 @@ function healthTable(health) {
     row("Database", "ok", bytes(health.database_bytes) + " + WAL " + bytes(health.wal_bytes)),
     row("Disk", health.disk_free_bytes / health.disk_total_bytes < 0.05 ? "warn" : "ok", bytes(health.disk_free_bytes) + " free"),
     row("Backup", health.backup.last ? "ok" : "warn", health.backup.last ? ago(health.backup.last) : "none", " · " + health.backup.count + " kept (keep " + health.backup.keep + ")"),
+    hooksRow(health.hooks.installed, row),
     row("Hook errors", health.hooks.errors_24h ? "warn" : "ok", health.hooks.errors_24h + " in the last 24 h",
       health.hooks.last_error ? h("span", { class: "muted" }, " \u00B7 last ", ago(health.hooks.last_error)) : null),
     mcpRow(health.mcp_processes, row));
+}
+
+// Which agents have the hooks. Not having them is a choice, so it is no
+// warning; an agent without a settings file here is left out.
+function hooksRow(installed, row) {
+  const known = Object.entries(installed).filter(([, state]) => state !== null);
+  if (!known.length) return row("Hooks", "", h("span", { class: "muted" }, "no agent settings found"));
+  return row("Hooks", "ok", known.map(([client, state]) => h("div", {}, client + ": " + (state ? "installed" : "not installed"),
+    state ? null : h("span", { class: "muted" }, " (kos install " + client + ")"))));
 }
 
 // The latest documents written to the store: titles and sources only.
@@ -182,7 +193,8 @@ function overviewSection(o, candidates) {
     h("div", { class: "grid" },
       h("div", {}, card("Sources", sourcesTable(o.sources, false)), card("Recently indexed", recentTable(o.recent_documents)),
         card("Candidate facts to review", factsTable(candidates))),
-      h("div", {}, card("Actions", jobButtons(o)), card("Timers", unitsTable(o.units)), card("Health", healthTable(o.health)))),
+      h("div", {}, o.review_open ? card("Review", h("p", {}, number(o.review_open) + (o.review_open === 1 ? " proposal waits" : " proposals wait") + " for a decision. ", h("a", { href: "#/review" }, "Open the queue"))) : null,
+        card("Actions", jobButtons(o)), card("Timers", unitsTable(o.units)), card("Health", healthTable(o.health)))),
   ];
 }
 

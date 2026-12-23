@@ -54,6 +54,9 @@ def make_runtime(tmp_path, monkeypatch):
         write_config(config_file, tmp_path / "data", sources_toml)
         monkeypatch.setenv("KOS_CONFIG", str(config_file))
         monkeypatch.delenv("KOS_DATA_DIR", raising=False)
+        # The agents' own settings of this machine must not reach a test.
+        monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "no-claude"))
+        monkeypatch.setenv("CODEX_HOME", str(tmp_path / "no-codex"))
         config = load_config()
         db = open_store(tmp_path / "data" / "kos.db")
         opened.append(db)

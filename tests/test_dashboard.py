@@ -351,7 +351,8 @@ def test_hook_errors_and_disabled_mcp_in_status(dashboard, runtime, tmp_path, fa
     monkeypatch.setattr(system, "service_state", mcp_disabled)
     status, overview = dashboard.get("/api/overview")
     assert status == 200
-    assert overview["health"]["hooks"] == {"last_error": recent, "errors_24h": 1}
+    assert overview["health"]["hooks"] == {"last_error": recent, "errors_24h": 1,
+                                           "installed": {"claude-code": None, "codex": None}}
     assert overview["status"]["level"] == "warn"
     assert not any("MCP" in reason for reason in overview["status"]["reasons"])
     assert overview["recent_documents"] == []

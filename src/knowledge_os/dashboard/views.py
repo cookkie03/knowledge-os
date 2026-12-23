@@ -21,7 +21,7 @@ from ..scrub import scrub
 from ..store import runs, vectors
 from ..store import sources as stored
 from ..store.db import generation, get_meta
-from . import jobs, system
+from . import jobs, review_api, system
 from .sources import masked_settings
 
 # Log names a client may ask for, and where each one is read from.
@@ -196,7 +196,7 @@ def health(config, db):
         "index_model": get_meta(db, "embedding_model"),
         "embedder": dict(_embedder_info(config), queries=embedding_queries(config)),
         "backup": _backup_info(config),
-        "hooks": _hook_errors(config),
+        "hooks": dict(_hook_errors(config), installed=system.installed_hooks()),
         "mcp_processes": system.mcp_processes(),
     }
 
@@ -263,6 +263,7 @@ def overview(config, db):
         "status": _status(source_info, health_info, units),
         "totals": runs.totals(db),
         "candidates": candidates,
+        "review_open": review_api.counts(db)["open"],
         "recent_documents": recent_documents(db),
         "sources": source_info,
         "health": health_info,
@@ -354,6 +355,8 @@ def fingerprint(config, db):
         "store": generation(db),
         "sources": tuple(run_rows),
         "facts": (last_event, fact_count),
+        "proposals": tuple(sorted(review_api.counts(db).items())) + (
+            db.execute("SELECT COALESCE(MAX(id), 0) FROM proposals").fetchone()[0],),
         "logs": tuple(log_state),
         "jobs": jobs.fingerprint(db),
         "units": tuple(units),
