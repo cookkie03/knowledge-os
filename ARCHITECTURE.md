@@ -23,6 +23,7 @@ Terms are defined in [docs/GLOSSARY.md](docs/GLOSSARY.md); decisions are in
 | `review.py` | Decisions on proposals (`kos review`) |
 | `llm.py`, `nightshift.py` | The optional local model (ADR 12): provider and answer checking; the limits of a night (time budget; the resource check is `background.py`) |
 | `classifier.py` | Conflict classification with that model, called by `dreaming.py` when `[llm] conflicts` is on |
+| `extraction.py` | Proposals of new facts from new transcripts with that model, called by `dreaming.py` when `[llm] facts` is on |
 | `maintenance.py` | Duplicate reports, backups, re-indexing |
 | `backups.py` | The copy of a backup on `[backup] target`, and the check of the newest backup for `kos doctor` |
 | `restore.py`, `purge.py` | `kos restore` (ADR 8); deleting a removed source's documents (`python -m knowledge_os.purge`, ADR 9) |
@@ -96,9 +97,10 @@ result; look again at open conflicts. A report goes to `<data_dir>/dreams/`.
 
 When `[llm]` turns it on, the cycle ends with the model step
 (`classifier.run`): a second opinion on new proposals, then similar pairs the
-rules found nothing about. Every question goes through a `Shift`, which stops at
+rules found nothing about; then `extraction.run`, which reads the user's words in
+new transcript chunks and proposes facts with their quotation and sources. Every question goes through a `Shift`, which stops at
 the time budget or when `may_continue` reports too few resources. The position
-(`meta.dream_classifier`) is saved with each answer. The model can add a proposal
+(`meta.dream_classifier`, `meta.dream_extraction_chunk`) is saved with each result. The model can add a proposal
 or an opinion; it cannot change a fact, and its failure does not fail the cycle.
 `kos dream` passes the check of `background.py`; without one the step does not
 run and reports `skipped`.
