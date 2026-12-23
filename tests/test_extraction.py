@@ -202,15 +202,30 @@ def test_review_command_shows_the_quotation(rt, capsys):
     assert "accepted" in capsys.readouterr().out
 
 
-def test_the_command_accepts_a_new_fact_without_new_options(rt, capsys):
+@pytest.mark.parametrize("options, scope", [
+    ([], "global"), (["--resolution", "remember-in-project"], "/work/alpha"),
+])
+def test_the_command_accepts_a_new_fact(rt, capsys, options, scope):
     _session(rt, "one", TEA, "Va bene.")
     _dream(rt, FakeModel())
-    with pytest.raises(SystemExit):
-        cli.main(["review", "accept", "1", "--resolution", "remember-in-project"])
-    assert cli.main(["review", "accept", "1"]) == 0
+    assert cli.main(["review", "accept", "1", *options]) == 0
     capsys.readouterr()
     [fact] = memory.list_facts(rt["db"])
-    assert (fact["text"], fact["scope"]) == (STATEMENT, "global")
+    assert (fact["text"], fact["scope"]) == (STATEMENT, scope)
+
+
+def test_the_project_option_is_refused_where_it_does_not_apply(rt, capsys):
+    _session(rt, "one", TEA, "Va bene.", cwd=None)
+    _dream(rt, FakeModel())
+    command = ["review", "accept", "1", "--resolution", "remember-in-project"]
+    assert cli.main(command) == 1
+    assert "without a project folder" in capsys.readouterr().err
+    memory.remember(rt["db"], rt["embedder"], rt["config"], "The API port is 8080")
+    memory.remember(rt["db"], rt["embedder"], rt["config"], "The API port is 9090")
+    command[2] = "2"
+    assert cli.main(command) == 1
+    assert "does not apply" in capsys.readouterr().err
+    assert len(proposals.select(rt["db"])) == 2
 
 
 @pytest.mark.parametrize("statement, kept", [

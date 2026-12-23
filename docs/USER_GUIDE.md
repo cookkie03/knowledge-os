@@ -489,6 +489,7 @@ kos facts confirm 12
 kos facts supersede 12 "Use uv 0.9 or later, not pip"
 kos facts retire 12 "no longer true"
 kos facts history 12
+kos facts list --at 2026-05-01    # what Knowledge OS believed at the end of that day
 ```
 
 The lifecycle:
@@ -554,6 +555,7 @@ kos review --status all           # decisions already taken
 | `keep-both` | both stay active; with `--date`, the older ends and the newer starts that day |
 | `retire-older`, `retire-newer` | one of them is withdrawn |
 | `duplicate` | the older fact stays and takes over the evidence of the newer one |
+| `remember-in-project` | only for a proposed new fact: store it for the project folder of its session |
 
 Rejecting means "no conflict": both facts stay as they are, and the pair is not
 proposed again.
@@ -630,6 +632,7 @@ accept it. `--date` then says since when it holds:
 ```bash
 kos review show 7
 kos review accept 7      # store it, valid in every project
+kos review accept 7 --resolution remember-in-project   # only in the project of that session
 kos review reject 7      # never proposed again
 ```
 
