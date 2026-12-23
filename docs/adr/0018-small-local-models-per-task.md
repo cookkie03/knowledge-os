@@ -24,6 +24,7 @@ The installed models were measured on synthetic Italian, English and mixed cases
    gets.
 2. **No nightly job with a local model until its growth is bounded:** the night shift must unload a model that outgrows
    its estimate, or the prompt cache must be limited. This is a change to the product, not made here.
+   ADR 13, point 9, now unloads the model; it has not been tried with a real one yet.
 3. **After that, per task:**
 
    | Task | Smallest model that is good enough | Room needed | State |

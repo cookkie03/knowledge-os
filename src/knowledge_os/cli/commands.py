@@ -233,7 +233,8 @@ def cmd_dream(args, runtime):
         return runtime["background"].may_continue(settings["model"], settings["url"])
 
     report = dreaming.dream(runtime["db"], runtime["config"], runtime["embedder"].dimensions,
-                            progress=_progress(args), may_continue=may_continue)
+                            progress=_progress(args), may_continue=may_continue,
+                            watch=runtime["background"].watch)
     print_json(report)
     _summary(args, f"{len(report['promoted'])} promoted, {len(report['superseded'])} superseded, "
                    f"{len(report['review'])} to review, model {report['model']['status']}")

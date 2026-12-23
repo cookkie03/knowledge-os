@@ -624,8 +624,8 @@ model = "name-of-an-installed-ollama-model"
 ```
 
 **Neither task is recommended yet.** The memory Ollama takes grows with each
-question, and the check described below does not count that growth. On synthetic
-texts a 4B model found 14 of 24 real conflicts, with 2 false ones among 36 other
+question; the limits described below are new and have not been tried with a real
+model. On synthetic texts a 4B model found 14 of 24 real conflicts, with 2 false ones among 36 other
 pairs. For facts, its stored answers give 20 of 30 with the present questions, and
 nothing from the 12 texts without facts.
 
@@ -654,6 +654,10 @@ or answers nonsense, the result of the rules stands. The outcome is in the
 Before each question Knowledge OS checks that the model fits in the free memory
 and unloads the embedding model. If there is no room for 10 minutes, the step
 stops, the report says why, and the next night goes on from there.
+
+Ollama keeps old prompts in memory, about 100 MB for each question with a 4B
+model. So the model is unloaded every 8 questions, and a question is stopped when
+memory runs short while it is being answered; it is asked again the next night.
 
 ## 8. Duplicates
 

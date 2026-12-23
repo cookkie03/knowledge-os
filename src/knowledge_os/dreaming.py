@@ -68,9 +68,10 @@ def _prune_reports(folder):
 # Run one cycle and return its report. `progress(stage, done, total)`, when
 # given, hears about each fact (ADR 7). `may_continue()` checks the machine's
 # resources before every question to the local model, and returns "" or a
-# reason to stop; without it no model is ever used. `model` replaces the
+# reason to stop; without it no model is ever used. `watch(stop)` watches
+# memory during a question (see nightshift.Shift). `model` replaces the
 # configured provider in tests.
-def dream(db, config, dimensions, progress=None, may_continue=None, model=None):
+def dream(db, config, dimensions, progress=None, may_continue=None, model=None, watch=None):
     started = time.monotonic()
     stamp = datetime.datetime.now(datetime.UTC).strftime("%Y%m%d-%H%M%S-%f")
     path = Path(config["data_dir"]) / "dreams" / f"dream-{stamp}.json"
@@ -87,7 +88,7 @@ def dream(db, config, dimensions, progress=None, may_continue=None, model=None):
         _compare_changed(db, config, dimensions, report, progress)
         _reconsider_open(db, report)
         report["learned"] = _learn(db, config, progress)
-        report["model"] = _model_step(db, config, dimensions, progress, may_continue, model)
+        report["model"] = _model_step(db, config, dimensions, progress, may_continue, model, watch)
         report["review"] = _review_list(db)
         report["status"] = "ok"
     except BaseException as error:
@@ -163,7 +164,7 @@ def _learn(db, config, progress):
 
 # The optional model step. Whatever goes wrong with the model is written in
 # the report, and the results of the deterministic steps stand.
-def _model_step(db, config, dimensions, progress, may_continue, model):
+def _model_step(db, config, dimensions, progress, may_continue, model, watch):
     conflicts_on = llm.enabled(config, "conflicts")
     facts_on = llm.enabled(config, "facts")
     if not conflicts_on:
@@ -175,7 +176,8 @@ def _model_step(db, config, dimensions, progress, may_continue, model):
     if may_continue is None:
         return {"status": "skipped", "reason": "no check of the machine's memory is available"}
     settings = config["llm"]
-    shift = Shift(model or llm.make_model(config), may_continue, settings["budget_minutes"] * 60, settings["timeout"])
+    shift = Shift(model or llm.make_model(config), may_continue, settings["budget_minutes"] * 60, settings["timeout"],
+                  watch=watch)
     result = {"status": "ok", "name": shift.model.name, "calls": 0}
     try:
         if conflicts_on:

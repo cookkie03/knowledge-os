@@ -29,7 +29,7 @@ Terms are defined in [docs/GLOSSARY.md](docs/GLOSSARY.md); decisions are in
 | `backups.py` | The copy of a backup on `[backup] target`, and the check of the newest backup for `kos doctor` |
 | `restore.py`, `purge.py` | `kos restore` (ADR 8); deleting a removed source's documents (`python -m knowledge_os.purge`, ADR 9) |
 | `jobrun.py` | Runs a long command as a recorded job: progress, SIGTERM as cancel (ADR 7) |
-| `background.py` | Room for background work (ADR 13): wait for memory, give way to searches, one heavy model at a time, rest |
+| `background.py` | Room for background work (ADR 13): wait for memory, give way to searches, one heavy model at a time, unload it before its prompt cache grows, stop a question when memory runs short, rest |
 | `store/` | Persistent state: `db.py` (schema, connection, transactions, generation, embedding identity), `documents.py` (documents, chunks, provenance, lexical search), `facts.py` (facts, events, what was known at a past moment), `proposals.py` (proposals table, contested facts), `fact_sources.py` (the passages each fact comes from, ADR 21), `runs.py` (run status, counts), `vectors.py` (memory-mapped vector snapshot), `jobs.py` (jobs table), `sources.py` (sources table), `links.py` (explicit links between documents and their resolution) |
 | `embedding.py` | Ollama embedder and the deterministic offline embedder |
 | `scrub.py` | Secret scrubber applied before anything is stored or embedded |
@@ -107,7 +107,8 @@ When `[llm]` turns it on, the cycle ends with the model step
 (`classifier.run`): a second opinion on new proposals, then similar pairs the
 rules found nothing about; then `extraction.run`, which reads the user's words in
 new transcript chunks and proposes facts with their quotation and sources. Every question goes through a `Shift`, which stops at
-the time budget or when `may_continue` reports too few resources. The position
+the time budget, when `may_continue` reports too few resources, or when memory
+runs short during a question. The position
 (`meta.dream_classifier`, `meta.dream_extraction_chunk`) is saved with each result. The model can add a proposal
 or an opinion; it cannot change a fact, and its failure does not fail the cycle.
 `kos dream` passes the check of `background.py`; without one the step does not
