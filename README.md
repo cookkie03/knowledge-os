@@ -36,7 +36,7 @@ through three surfaces:
  JSON Lines      ─┘                                                      mmap vector snapshot (derived, atomic)
                                                                          facts (candidate → active → superseded)
 
- retrieval: dense cosine over the snapshot ─► + identifier boost (FTS5 exact match) ─► provenance + same-document context
+ retrieval: dense cosine over the snapshot ─► + identifier boost (FTS5 exact match) + title boost ─► provenance + same-document context
 ```
 
 ## What makes it robust
@@ -97,6 +97,11 @@ kept where it is strictly better: when the query contains an identifier (UUID,
 path, file name, error code, e-mail), chunks containing it verbatim get a score
 boost. Vectors are truncated to **512 Matryoshka dimensions** (a statistical tie
 with 1024 on this benchmark, at half the storage).
+
+Hits whose document title shares words with the query get a small bonus
+(`search.title_boost`), because the embedded text does not contain the title. This and
+the variants that were tried and rejected are measured in
+[retrieval-experiments.md](docs/research/retrieval-experiments.md).
 
 ## Quick start
 
@@ -282,7 +287,7 @@ src/knowledge_os/
   agents/           MCP server, lifecycle hooks, client registration
   ingest/           pipeline, chunking, file conversion
     sources/        one adapter per source type (scan + load)
-  search.py         dense retrieval, identifier boost, same-document context
+  search.py         dense retrieval, identifier and title boost, same-document context
   memory.py         facts: remember, recall, confirm, retire, supersede
   dreaming.py       nightly consolidation; conflicts.py, statements.py, validity.py: its rules
   review.py         decisions on proposed changes

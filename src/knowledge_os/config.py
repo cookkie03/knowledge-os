@@ -38,6 +38,7 @@ DEFAULTS = {
         "default_k": 8,
         "max_per_document": 3,
         "identifier_boost": 0.15,
+        "title_boost": 0.10,
     },
     "memory": {
         "near_duplicate": 0.92,

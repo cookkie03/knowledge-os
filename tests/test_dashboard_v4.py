@@ -24,7 +24,7 @@ def test_a_semantic_search_reports_its_stages_scores_and_provenance(dashboard, r
     diagnostics = body["diagnostics"]
     assert diagnostics["mode"] == "semantic" and diagnostics["fallback"] is False
     names = [stage["name"] for stage in diagnostics["stages"]]
-    assert names == ["filter", "embed query", "load index", "nearest", "identifier boost", "build hits"]
+    assert names == ["filter", "embed query", "load index", "nearest", "identifier boost", "title boost", "build hits"]
     for stage in diagnostics["stages"]:
         assert stage["ms"] >= 0
     assert diagnostics["total_ms"] >= max(stage["ms"] for stage in diagnostics["stages"])

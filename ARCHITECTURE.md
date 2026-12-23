@@ -14,7 +14,7 @@ Terms are defined in [docs/GLOSSARY.md](docs/GLOSSARY.md); decisions are in
 | `ingest/` | Sources to indexed documents: `pipeline.py` (scan, load, scrub, chunk, embed, write, deletion guard, lock), `chunking.py`, `convert.py` (files to text), `source_types.py` (settings of each source type), `remote.py` (receives a folder of another computer: plan, contents, commit), `openwhispr.py` (reads OpenWhispr's database) |
 | `ingest/links.py` | Outgoing explicit links of a loaded document: wikilinks, relative Markdown links, Notion relations and page links (issue #39) |
 | `ingest/sources/` | One adapter per source type (`scan`, `load`, optional `prepare`); `conversations.py` holds rendering, JSON Lines reading and session scanning shared by the conversation sources; the Notion adapter is `notion.py` (scan, load) over `notion_workspace.py` (discovery, chosen areas), `notion_api.py` (requests) and `notion_text.py` (rendering) |
-| `search.py` | Dense retrieval over the vector snapshot, identifier boost, same-document context |
+| `search.py` | Dense retrieval over the vector snapshot, identifier boost, title boost, same-document context |
 | `query_history.py` | Optional, expiring query history in its own 0600 file (ADR 14); off by default |
 | `memory.py` | Facts: lifecycle, history and recall |
 | `validity.py`, `statements.py`, `conflicts.py` | Pure rules: dates of validity, what one statement says of its subject, and whether two facts conflict and how (ADR 11, 15) |
@@ -81,7 +81,8 @@ continues where it was.
 
 **Search** (`kos search`, MCP `search`, prompt hook). Embed the query, score
 every chunk in the memory-mapped snapshot, add chunks that contain an
-identifier from the query, then attach provenance (every document holding the
+identifier from the query, raise candidates whose title shares words with the
+query, then attach provenance (every document holding the
 chunk) and optional neighbouring chunks of the same document.
 
 **Memory** (`kos remember`, MCP `remember` / `update_fact`). Facts are embedded

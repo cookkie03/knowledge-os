@@ -32,6 +32,10 @@ rebuilt when its generation is stale and published atomically.
 **Identifier boost**: a score bonus for chunks that contain, verbatim, an
 identifier found in the query (UUID, path, file name, error code, e-mail).
 
+**Title boost**: a score bonus for candidates whose document title shares words
+with the query (`search.title_boost` times the share of the query's words of four
+letters or more).
+
 **Fact**: a short durable statement for agents (a preference, a decision), with a
 status: `candidate`, `active`, `superseded` or `retired`, an evidence count and a
 full event history.

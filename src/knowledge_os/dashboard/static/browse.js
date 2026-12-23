@@ -70,7 +70,7 @@ function diagnosticsCard(d, open) {
     h("summary", {}, h("strong", {}, "Diagnostics"), h("span", { class: "muted" }, " · " + size)),
     table(["Stage", "", "#Time"], stages),
     d.hits.length ? table(["#Rank", "#Chunk", "#Score", "#Dense score", "", "#Documents"], hits) : null,
-    h("p", { class: "muted" }, "Score = dense (cosine) score, plus the identifier boost when the chunk contains an identifier of the query. ",
+    h("p", { class: "muted" }, "Score = dense (cosine) score, plus the identifier boost when the chunk contains an identifier of the query, plus the title boost for query words found in the title. ",
       "Keyword scores are BM25. Nothing here is stored."));
   return details;
 }
