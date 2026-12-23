@@ -1,0 +1,495 @@
+{
+ "note": "Invented questions on the corpus of bench/retrieval. A part without a target has no answer there.",
+ "questions": [
+  {
+   "lang": "it",
+   "question": "Quanto costa al mese l'affitto e quanto preavviso serve per disdirlo?",
+   "parts": [
+    {
+     "question": "Quanto costa al mese l'affitto?",
+     "target": "rent-contract",
+     "answer": "720 euro"
+    },
+    {
+     "question": "Quanto preavviso serve per lasciare l'appartamento?",
+     "target": "rent-contract",
+     "answer": "sei mesi"
+    }
+   ]
+  },
+  {
+   "lang": "it",
+   "question": "Prima dell'inverno cosa devo fare per la caldaia, per le gomme dell'auto e per il limone?",
+   "parts": [
+    {
+     "question": "Cosa fare alla caldaia prima dell'inverno?",
+     "target": "boiler-service",
+     "answer": "spurgare"
+    },
+    {
+     "question": "Quando si montano le gomme invernali?",
+     "target": "car-tyres",
+     "answer": "mid October"
+    },
+    {
+     "question": "Come si protegge il limone dal freddo?",
+     "target": "garden-lemon",
+     "answer": "fleece"
+    }
+   ]
+  },
+  {
+   "lang": "it",
+   "question": "Riassumi come sono protetti i miei dati: dischi in casa, copie fuori casa e prove di ripristino.",
+   "parts": [
+    {
+     "question": "Come sono configurati i dischi del NAS?",
+     "target": "nas-raid",
+     "answer": "mirror"
+    },
+    {
+     "question": "Dove va la copia fuori casa?",
+     "target": "nas-offsite",
+     "answer": "sister"
+    },
+    {
+     "question": "Ogni quanto si prova un ripristino?",
+     "target": "nas-offsite",
+     "answer": "first of each quarter"
+    }
+   ]
+  },
+  {
+   "lang": "it",
+   "question": "Quali scadenze ho per il saldo delle imposte e per l'indice della tesi?",
+   "parts": [
+    {
+     "question": "Entro quando si versa il saldo dell'imposta?",
+     "target": "tax-deadline",
+     "answer": "30 giugno"
+    },
+    {
+     "question": "Entro quando la relatrice vuole l'indice?",
+     "target": "thesis-topic",
+     "answer": "metà marzo"
+    }
+   ]
+  },
+  {
+   "lang": "it",
+   "question": "Per il ginocchio: quali esercizi, quali scarpe e quale medico mi ha operato?",
+   "parts": [
+    {
+     "question": "Quali esercizi servono per il ginocchio?",
+     "target": "knee-physio",
+     "answer": "quadricipite"
+    },
+    {
+     "question": "Quali scarpe fanno male al ginocchio?",
+     "target": "knee-shoes",
+     "answer": "stability model"
+    },
+    {
+     "question": "Quale medico mi ha operato al ginocchio?",
+     "target": "",
+     "answer": ""
+    }
+   ]
+  },
+  {
+   "lang": "it",
+   "question": "Che differenza c'è tra le dosi del pane e quelle della pizza, per farina e lievito?",
+   "parts": [
+    {
+     "question": "Quanta farina e quanto lievito nel pane?",
+     "target": "bread-sour",
+     "answer": "500 g"
+    },
+    {
+     "question": "Quanta farina e quanto lievito nella pizza?",
+     "target": "bread-pizza",
+     "answer": "One kilo"
+    }
+   ]
+  },
+  {
+   "lang": "it",
+   "question": "In mansarda come ho risolto il wifi, quanto è veloce ora e chi ha venduto il punto di accesso?",
+   "parts": [
+    {
+     "question": "Come è stato risolto il wifi in mansarda?",
+     "target": "wifi-dead",
+     "answer": "secondo punto di accesso"
+    },
+    {
+     "question": "Quanto è veloce ora la rete in mansarda?",
+     "target": "wifi-dead",
+     "answer": "310 megabit"
+    },
+    {
+     "question": "Dove è stato comprato il punto di accesso?",
+     "target": "",
+     "answer": ""
+    }
+   ]
+  },
+  {
+   "lang": "it",
+   "question": "Quanto ritarda il fornitore di Airone e a quanto ammonta il preventivo di Cormorano?",
+   "parts": [
+    {
+     "question": "Di quanti giorni ritarda il fornitore del progetto Airone?",
+     "target": "project-Airone-0",
+     "answer": ""
+    },
+    {
+     "question": "A quanto ammonta il preventivo del progetto Cormorano?",
+     "target": "project-Cormorano-1",
+     "answer": ""
+    }
+   ]
+  },
+  {
+   "lang": "it",
+   "question": "Confronta il medico di famiglia di adesso con quello del 2024.",
+   "parts": [
+    {
+     "question": "Chi è adesso il medico di famiglia?",
+     "target": "Medico di base-2026",
+     "answer": ""
+    },
+    {
+     "question": "Chi era il medico di famiglia nel 2024?",
+     "target": "Medico di base-2024",
+     "answer": ""
+    }
+   ]
+  },
+  {
+   "lang": "it",
+   "question": "Quali porte usano Orione del manuale Levante e Volpe del manuale Ponente?",
+   "parts": [
+    {
+     "question": "Quale porta usa il servizio Orione del manuale Levante?",
+     "target": "handbook-Levante",
+     "answer": "| porta | 7000 |"
+    },
+    {
+     "question": "Quale porta usa il servizio Volpe del manuale Ponente?",
+     "target": "handbook-Ponente",
+     "answer": "| porta | 7266 |"
+    }
+   ]
+  },
+  {
+   "lang": "it",
+   "question": "Cosa so del nuovo collega: stipendio massimo, giorno in ufficio e data di inizio?",
+   "parts": [
+    {
+     "question": "Qual è lo stipendio massimo del nuovo collega?",
+     "target": "meeting-hiring",
+     "answer": "38 mila"
+    },
+    {
+     "question": "In quale giorno si va tutti in ufficio?",
+     "target": "meeting-remote",
+     "answer": "Tuesday"
+    },
+    {
+     "question": "In che data comincia il nuovo collega?",
+     "target": "",
+     "answer": ""
+    }
+   ]
+  },
+  {
+   "lang": "it",
+   "question": "Per il viaggio a Lisbona: dove dormire, cosa mettere nel bagaglio e quanto è costato il volo?",
+   "parts": [
+    {
+     "question": "Dove conviene dormire a Lisbona?",
+     "target": "trip-lisbon",
+     "answer": "Intendente"
+    },
+    {
+     "question": "Cosa mettere nel bagaglio a mano?",
+     "target": "trip-packing",
+     "answer": "trousers"
+    },
+    {
+     "question": "Quanto è costato il volo per Lisbona?",
+     "target": "",
+     "answer": ""
+    }
+   ]
+  },
+  {
+   "lang": "en",
+   "question": "What does the cat eat, when is the litter changed, and what is her microchip number?",
+   "parts": [
+    {
+     "question": "How much does the cat eat a day?",
+     "target": "cat-diet",
+     "answer": "Quaranta grammi"
+    },
+    {
+     "question": "When is the litter changed?",
+     "target": "cat-sitter",
+     "answer": "evening"
+    },
+    {
+     "question": "What is the cat's microchip number?",
+     "target": "",
+     "answer": ""
+    }
+   ]
+  },
+  {
+   "lang": "en",
+   "question": "How do I practise the guitar and where do I record it?",
+   "parts": [
+    {
+     "question": "What is the daily guitar practice?",
+     "target": "music-guitar",
+     "answer": "Venti minuti"
+    },
+    {
+     "question": "How is the recording room arranged?",
+     "target": "music-room",
+     "answer": "long wall"
+    }
+   ]
+  },
+  {
+   "lang": "en",
+   "question": "Which offer for the boiler do we prefer, what was wrong with the old one, and when is the installer coming?",
+   "parts": [
+    {
+     "question": "Which boiler quote do we prefer?",
+     "target": "boiler-quote",
+     "answer": "second one"
+    },
+    {
+     "question": "What did the technician find on the old boiler?",
+     "target": "boiler-service",
+     "answer": "0,8 bar"
+    },
+    {
+     "question": "On which day does the installer come?",
+     "target": "",
+     "answer": ""
+    }
+   ]
+  },
+  {
+   "lang": "en",
+   "question": "Explain the two statistics rules I wrote down: what an interval means and when to stop an experiment.",
+   "parts": [
+    {
+     "question": "What does a 95 percent confidence interval mean?",
+     "target": "stats-ci",
+     "answer": "95 intervalli su 100"
+    },
+    {
+     "question": "When can an A/B test be stopped?",
+     "target": "stats-ab",
+     "answer": "sample size"
+    }
+   ]
+  },
+  {
+   "lang": "en",
+   "question": "Why did the car not start, how was it fixed, and how much did the mechanic charge?",
+   "parts": [
+    {
+     "question": "Why did the car not start?",
+     "target": "car-battery",
+     "answer": "assorbimento"
+    },
+    {
+     "question": "Which fuse was removed from the car?",
+     "target": "car-battery",
+     "answer": "fusibile 14"
+    },
+    {
+     "question": "How much did the mechanic charge?",
+     "target": "",
+     "answer": ""
+    }
+   ]
+  },
+  {
+   "lang": "en",
+   "question": "What do I need to invoice a German company, and when is the second tax payment due?",
+   "parts": [
+    {
+     "question": "What must an invoice to an EU business state?",
+     "target": "tax-invoice",
+     "answer": "reverse charge"
+    },
+    {
+     "question": "When is the second tax payment due?",
+     "target": "tax-deadline",
+     "answer": "30 novembre"
+    }
+   ]
+  },
+  {
+   "lang": "en",
+   "question": "How are the thesis interviews coded, and which cooperatives does the supervisor want?",
+   "parts": [
+    {
+     "question": "How are interview transcripts coded?",
+     "target": "thesis-method",
+     "answer": "coded twice"
+    },
+    {
+     "question": "Which cooperatives should the thesis cover?",
+     "target": "thesis-topic",
+     "answer": "dopo il 1990"
+    }
+   ]
+  },
+  {
+   "lang": "en",
+   "question": "What rules do guests have on the network, and what did the landlord promise about the damp?",
+   "parts": [
+    {
+     "question": "What can visitors reach on the guest network?",
+     "target": "wifi-guest",
+     "answer": "printer"
+    },
+    {
+     "question": "What did the landlord agree to pay for?",
+     "target": "rent-damp",
+     "answer": "insulation"
+    }
+   ]
+  },
+  {
+   "lang": "en",
+   "question": "How long was the Basalto outage and how many users did we interview for Falco?",
+   "parts": [
+    {
+     "question": "How long was the outage in project Basalto?",
+     "target": "project-Basalto-2",
+     "answer": ""
+    },
+    {
+     "question": "How many users were interviewed for project Falco?",
+     "target": "project-Falco-3",
+     "answer": ""
+    }
+   ]
+  },
+  {
+   "lang": "en",
+   "question": "Compare where the web site is hosted today with where it was in 2024.",
+   "parts": [
+    {
+     "question": "Where is the web site hosted today?",
+     "target": "Deployment host-2026",
+     "answer": ""
+    },
+    {
+     "question": "Where was the web site hosted in 2024?",
+     "target": "Deployment host-2024",
+     "answer": ""
+    }
+   ]
+  },
+  {
+   "lang": "en",
+   "question": "Which ports do Orione of the Northgate handbook and Corvo of the Southgate handbook use?",
+   "parts": [
+    {
+     "question": "Which port does service Orione of the Northgate handbook use?",
+     "target": "handbook-Northgate",
+     "answer": "| port | 7100 |"
+    },
+    {
+     "question": "Which port does service Corvo of the Southgate handbook use?",
+     "target": "handbook-Southgate",
+     "answer": "| port | 7377 |"
+    }
+   ]
+  },
+  {
+   "lang": "en",
+   "question": "For the tomatoes and the allotment: how to water, what is the yearly fee, and which seeds did I order?",
+   "parts": [
+    {
+     "question": "How should the tomatoes be watered?",
+     "target": "garden-tomato",
+     "answer": "tutte le mattine"
+    },
+    {
+     "question": "What is the yearly fee of the allotment society?",
+     "target": "Allotment society",
+     "answer": "45 pounds"
+    },
+    {
+     "question": "Which tomato seeds did I order?",
+     "target": "",
+     "answer": ""
+    }
+   ]
+  }
+ ],
+ "conflicts": [
+  {
+   "lang": "it",
+   "facts": [
+    "La porta del proxy è 8080",
+    "La porta del proxy è 9090"
+   ],
+   "question": "Come è configurato il proxy, e chi lo gestisce?",
+   "part": "Qual è la porta del proxy?"
+  },
+  {
+   "lang": "it",
+   "facts": [
+    "Il team usa vim come editor",
+    "Il team usa helix come editor"
+   ],
+   "question": "Che strumenti usa il team per scrivere e per provare il codice?",
+   "part": "Quale editor usa il team?"
+  },
+  {
+   "lang": "it",
+   "facts": [
+    "Lo zio vive a Torino",
+    "Lo zio vive a Bari"
+   ],
+   "question": "Dove abitano i miei parenti e quando li ho visti?",
+   "part": "Dove vive lo zio?"
+  },
+  {
+   "lang": "en",
+   "facts": [
+    "The backup window is 2 hours",
+    "The backup window is 5 hours"
+   ],
+   "question": "How do backups run, and who checks them?",
+   "part": "How long is the backup window?"
+  },
+  {
+   "lang": "en",
+   "facts": [
+    "The staging server is Fedora",
+    "The staging server is Debian"
+   ],
+   "question": "How are staging and production set up?",
+   "part": "Which system does the staging server run?"
+  },
+  {
+   "lang": "en",
+   "facts": [
+    "The site uses tabs",
+    "The site does not use tabs"
+   ],
+   "question": "What are the style rules of the site and of the handbook?",
+   "part": "Does the site use tabs?"
+  }
+ ]
+}

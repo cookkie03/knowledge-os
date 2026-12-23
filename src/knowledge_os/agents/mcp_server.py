@@ -34,7 +34,18 @@ agent memory files, plus durable facts (preferences, decisions) about the user.
 
 Use `search` before answering questions about the user's past work, projects, decisions
 or preferences, and cite the source titles you rely on. Use `get_document` to read a
-whole hit. Use `remember` only for durable facts worth keeping across sessions; pass
+whole hit.
+
+When a question has several parts, compares things or asks about a change:
+- search each part on its own; if one is missing, try other words, then mode="keyword"
+  for exact names;
+- a search always returns its nearest passages, even when none answers: check that a
+  passage says what you need, and read its document when it is not enough;
+- when facts are contested or sources disagree, give both sides with their dates;
+- cite the source of each claim, say which parts were not found, and never fill a gap
+  with a guess: if the evidence is not there, say that you cannot answer.
+
+Use `remember` only for durable facts worth keeping across sessions; pass
 confirmed=true only when the user explicitly stated or approved the fact.
 """
 
