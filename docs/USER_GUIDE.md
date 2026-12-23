@@ -726,7 +726,8 @@ raised it. They belong to that search only and are never stored.
 facts disagree and it cannot tell which is right, it opens a proposal instead
 of guessing; until it is decided, both facts are marked "contested" in Facts,
 each with the other side. The Review section lists the proposals with both
-facts. Accept applies a resolution (the same as `kos review accept`): you see
+facts, and the new facts the nightly cycle found in your sessions with the
+words they come from. Accept applies a resolution (the same as `kos review accept`): you see
 what it does first, and anything that withdraws or replaces a fact asks for
 confirmation. Reject means there is no conflict. If the dashboard says the
 database "needs its upgrade", run `kos init` once and reload.

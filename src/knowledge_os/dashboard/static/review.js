@@ -35,8 +35,35 @@ function conflictNotes(fact) {
       h("a", { href: "#/review" }, "proposal #" + c.proposal))));
 }
 
-// What a resolution would do to these two facts, in words, for the dialog.
+// A proposed new fact: its text, the project of the session, and the words of
+// the owner it comes from, each with a link to its document.
+function newFactSide(p) {
+  return h("div", { class: "fact-side" },
+    h("b", {}, "Proposed fact"),
+    h("p", {}, "“" + p.payload.text + "”"),
+    p.payload.project ? h("div", { class: "muted" }, "project of the session: " + p.payload.project) : null,
+    (p.evidence || []).map((e) => h("div", { class: "quote" },
+      h("div", {}, "“" + e.quote + "”"),
+      h("div", { class: "muted" }, e.source + " · ", h("a", { href: "#/documents/" + e.document_id }, e.title || "(untitled)"),
+        e.date ? " · " + e.date.slice(0, 10) : ""))));
+}
+
+// What the proposal is about: one proposed fact (and the stored one, once
+// accepted), or the older and the newer fact of a conflict.
+function proposalSides(p, byId) {
+  if (p.kind === "new-fact") return p.older ? [newFactSide(p), factSide("Stored", p.older)] : [newFactSide(p)];
+  return [factSide("Older", p.older, p.older && byId[p.older.id]), factSide("Newer", p.newer, p.newer && byId[p.newer.id])];
+}
+
+// What a resolution would do, in words, for the dialog.
 function outcomeText(p, resolution) {
+  if (p.kind === "new-fact") {
+    const compared = " It is compared with your other facts, like any fact you state.";
+    return {
+      "remember": "The fact is stored as active and applies everywhere." + compared,
+      "remember-in-project": "The fact is stored as active, only for " + p.payload.project + "." + compared,
+    }[resolution] || "Choose what to do.";
+  }
   const older = "fact #" + p.older.id, newer = "fact #" + p.newer.id;
   return {
     "supersede": newer + " replaces " + older + ": " + older + " becomes superseded" + (p.newer.status === "candidate" ? " and " + newer + " becomes active" : "") + ".",
@@ -52,7 +79,7 @@ function outcomeText(p, resolution) {
 function acceptDialog(p, data) {
   const choose = h("select", { class: "full", "aria-label": "resolution" },
     h("option", { value: "" }, "choose…"),
-    Object.entries(data.resolutions).map(([key, text]) => h("option", { value: key, selected: key === p.resolution, title: text }, key)));
+    p.choices.map((key) => h("option", { value: key, selected: key === p.resolution, title: data.resolutions[key] }, key)));
   const date = h("input", { placeholder: "YYYY-MM-DD (optional)", class: "full", maxlength: "10" });
   const effect = h("p", {}, outcomeText(p, p.resolution));
   const warn = h("p", { class: "warn-text" });
@@ -62,9 +89,9 @@ function acceptDialog(p, data) {
   };
   choose.addEventListener("change", update);
   update();
-  confirmAction("Accept proposal #" + p.id, [factSide("Older", p.older), factSide("Newer", p.newer),
+  confirmAction("Accept proposal #" + p.id, [...proposalSides(p, {}),
     h("label", {}, "Resolution", choose), effect, warn,
-    h("label", {}, "Date of the change, for supersede and keep-both", date)],
+    h("label", {}, p.kind === "new-fact" ? "True since" : "Date of the change, for supersede and keep-both", date)],
   () => {
     if (!choose.value) { toast("Accept: choose a resolution"); return; }
     const body = { resolution: choose.value, confirmed: true };
@@ -73,10 +100,13 @@ function acceptDialog(p, data) {
   });
 }
 
-// Reject: there is no conflict. The pair is not proposed again.
+// Reject: there is no conflict, or the fact is not worth keeping. The same
+// proposal is not opened again.
 function rejectDialog(p) {
+  const effect = p.kind === "new-fact" ? "Nothing is stored. This statement is not proposed again."
+    : "No fact changes. The two facts are not proposed again.";
   const reason = h("input", { maxlength: "500", placeholder: "reason (optional)", class: "full" });
-  confirmAction("Reject proposal #" + p.id, [h("p", { class: "muted" }, "No fact changes. The two facts are not proposed again."), reason],
+  confirmAction("Reject proposal #" + p.id, [h("p", { class: "muted" }, effect), reason],
     () => runAction("Reject #" + p.id, "/api/review/" + p.id + "/reject", { reason: reason.value }, refresh));
 }
 
@@ -92,7 +122,7 @@ function proposalCard(p, data) {
   return h("div", { class: "card" },
     h("h2", {}, "#" + p.id + " ", pill(p.kind, "warn"), " ", pill(p.status), p.score != null ? h("span", { class: "muted" }, " similarity " + p.score) : null),
     h("p", {}, p.reason || "(no reason recorded)"),
-    h("div", { class: "sides" }, factSide("Older", p.older, byId[p.fact_id]), factSide("Newer", p.newer, byId[p.other_id])),
+    h("div", { class: "sides" }, proposalSides(p, byId)),
     opinion,
     p.status === "open"
       ? h("div", { class: "actions" },
@@ -108,8 +138,8 @@ async function reviewSection(view) {
     h("button", { class: status === name ? "on" : "", onclick: () => { view.reviewStatus = name; refresh(); } },
       name + (name === "all" ? "" : " (" + number(data.counts[name]) + ")"))));
   const nodes = [h("div", { class: "card" }, h("h2", {}, "Review", filters),
-    h("p", { class: "muted" }, "The nightly cycle compares facts and cannot decide some conflicts by itself. Each proposal names both facts; "
-      + "accepting one applies a resolution (the same as kos review), rejecting it changes no fact. Until it is decided, both facts show as contested.")) ];
+    h("p", { class: "muted" }, "The nightly cycle proposes what it may not decide by itself: how to settle a conflict between two facts, which show as "
+      + "contested until then, and new facts it found in your sessions. Accepting applies a resolution (the same as kos review); rejecting changes no fact.")) ];
   if (!data.proposals.length) nodes.push(h("div", { class: "card" }, h("p", { class: "muted" }, status === "open" ? "Nothing to review." : "No proposals here.")));
   return nodes.concat(data.proposals.map((p) => proposalCard(p, data)));
 }

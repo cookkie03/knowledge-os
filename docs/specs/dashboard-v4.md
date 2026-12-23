@@ -105,6 +105,13 @@ functions (`review.py`, `store/proposals.py`): no table and no rule of its own.
 - **Queue:** proposals by status (open by default, with counts), each with
   the reason, both facts (text, status, origin, recorded date, validity), the
   evidence of the rules and any opinion of the local model.
+- **Proposed new facts** (`new-fact`): the proposed text, the project of the
+  session and the owner's own words, each with a link to its document.
+  Accepting stores the fact everywhere (`remember`) or only for that project
+  (`remember-in-project`, offered when the session had a project folder). It needs the
+  embedding model: without it the answer is a 503 and the proposal stays open.
+- **Choices:** each proposal carries the resolutions that apply to it
+  (`choices`), so a conflict never offers `remember` and the reverse.
 - **Accept:** choose a resolution (the suggested one is preselected; a
   contradiction has none, so the owner must choose), see in words what it does
   to the two facts, optionally give the date of the change. Decided by

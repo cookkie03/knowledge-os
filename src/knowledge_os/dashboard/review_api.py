@@ -7,6 +7,7 @@ confirmation the page promises, and writes the audit line.
 """
 
 from .. import review
+from ..embedding import EmbeddingError
 from ..runtime import open_runtime
 from ..store import proposals
 from . import jobs
@@ -29,9 +30,22 @@ def counts(db):
     return result
 
 
+# A proposal as the page needs it: with "choices", the resolutions that apply to
+# it. One about two facts and one that proposes a new fact have different ones,
+# and "only for the project" needs a session that had a project folder.
+def _with_choices(proposal):
+    if proposal["kind"] != "new-fact":
+        choices = list(review.PAIR_RESOLUTIONS)
+    elif proposal["payload"].get("project"):
+        choices = list(review.NEW_FACT_RESOLUTIONS)
+    else:
+        choices = [name for name in review.NEW_FACT_RESOLUTIONS if name != "remember-in-project"]
+    return dict(proposal, choices=choices)
+
+
 # The queue for the page: proposals of one status (default open; "all" for
-# every status) with both facts, the counts per status and the resolutions a
-# reviewer may choose. Raises ValueError for an unknown status.
+# every status) with their facts and choices, the counts per status and what
+# each resolution means. Raises ValueError for an unknown status.
 def queue_view(db, status=None, limit=None):
     status = status or proposals.OPEN
     if status != "all" and status not in proposals.STATUSES:
@@ -40,8 +54,9 @@ def queue_view(db, status=None, limit=None):
         limit = max(1, min(int(limit or MAX_LIST), MAX_LIST))
     except ValueError:
         raise ValueError("limit must be a whole number") from None
+    found = review.queue(db, None if status == "all" else status, limit)
     return {
-        "proposals": review.queue(db, None if status == "all" else status, limit),
+        "proposals": [_with_choices(proposal) for proposal in found],
         "counts": counts(db),
         "resolutions": review.RESOLUTIONS,
         "confirm_for": list(CONFIRM_FOR),
@@ -51,7 +66,7 @@ def queue_view(db, status=None, limit=None):
 # One proposal with its facts; ActionError(404) when it does not exist.
 def show_view(db, proposal_id):
     try:
-        return review.show(db, proposal_id)
+        return _with_choices(review.show(db, proposal_id))
     except review.ReviewError as error:
         raise _refused(error) from error
 
@@ -91,10 +106,16 @@ def review_action(config, proposal_id, action, body, runtime_factory=open_runtim
                 if chosen in CONFIRM_FOR and body.get("confirmed") is not True:
                     raise ActionError(400, f"{chosen} withdraws or replaces a fact: confirm it first "
                                            "(send \"confirmed\": true)")
-                result = review.accept(db, proposal_id, resolution=resolution or None, date=date or None, by=ORIGIN)
+                result = review.accept(db, proposal_id, resolution=resolution or None, date=date or None, by=ORIGIN,
+                                       embedder=runtime["embedder"], config=runtime["config"])
                 outcome = f"accepted ({result['decision'].split(' on ')[0]})"
         except ValueError as error:  # ReviewError and bad dates
             raise _refused(error) from error
+        except EmbeddingError as error:
+            # Only a new fact is embedded, before anything is written. The cause
+            # may name an internal address, so it is not repeated here.
+            raise ActionError(503, "the embedding model is not available, so the fact was not stored; "
+                                   "the proposal stays open, try again later") from error
     finally:
         runtime["db"].close()
     jobs.record(config, f"proposal {proposal_id} {outcome} by dashboard")

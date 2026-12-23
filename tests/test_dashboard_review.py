@@ -9,6 +9,7 @@ from pathlib import Path
 import test_dashboard
 import test_temporal_memory
 from knowledge_os.dashboard import views
+from knowledge_os.embedding import EmbeddingError, HashEmbedder
 from knowledge_os.store import facts, proposals
 from knowledge_os.store.db import SCHEMA_VERSION, open_store_readonly, set_meta
 
@@ -132,6 +133,74 @@ def test_decisions_are_written_to_the_audit_log(dashboard, runtime):
     log = (Path(runtime["config"]["data_dir"]) / "dashboard-jobs.log").read_text()
     assert f"proposal {proposal_id} rejected by dashboard" in log
     assert "private reason text" not in log
+
+
+# --- proposed new facts ------------------------------------------------------------------
+
+# A statement the nightly cycle found in a session: no older or newer fact, only
+# the text and its quotation. Returns the proposal id.
+def _new_fact(runtime, project="/work/demo"):
+    evidence = [{"chunk_id": 1, "document_id": 7, "source": "sessions", "uri": "demo", "title": "Demo session",
+                 "date": "2026-03-01T10:00:00+00:00", "quote": "please always use tabs"}]
+    return proposals.add(runtime["db"], "new-fact:demo", "new-fact", "extraction-1", resolution="remember",
+                         payload={"text": "The user prefers tabs", "project": project}, evidence=evidence, model="demo")
+
+
+def test_a_new_fact_is_listed_with_its_text_quotation_and_choices(dashboard, runtime):
+    _new_fact(runtime)
+    entry = dashboard.get("/api/review")[1]["proposals"][0]
+    assert entry["older"] is None and entry["newer"] is None
+    assert entry["payload"]["text"] == "The user prefers tabs"
+    assert entry["evidence"][0]["quote"] == "please always use tabs"
+    assert entry["choices"] == ["remember", "remember-in-project"]
+
+
+def test_each_proposal_offers_only_the_resolutions_that_apply(dashboard, runtime):
+    _older, _newer, pair = _conflict(runtime)
+    without_project = _new_fact(runtime, project=None)
+    assert dashboard.get(f"/api/review/{pair}")[1]["choices"] == [
+        "supersede", "keep-both", "retire-older", "retire-newer", "duplicate"]
+    assert dashboard.get(f"/api/review/{without_project}")[1]["choices"] == ["remember"]
+    # The server refuses the others too.
+    assert dashboard.post(f"/api/review/{pair}/accept", {"resolution": "remember"})[0] == 400
+    for resolution in ("remember-in-project", "keep-both"):
+        assert dashboard.post(f"/api/review/{without_project}/accept", {"resolution": resolution})[0] == 400
+    assert proposals.get(runtime["db"], without_project)["status"] == "open"
+
+
+def test_accepting_a_new_fact_stores_it_everywhere(dashboard, runtime):
+    proposal_id = _new_fact(runtime)
+    status, body = dashboard.post(f"/api/review/{proposal_id}/accept", {"date": "2026-03-01"})
+    assert status == 200 and body["status"] == "accepted" and body["decided_by"] == "dashboard"
+    fact = facts.get(runtime["db"], body["fact_id"])
+    assert (fact["text"], fact["status"], fact["scope"]) == ("The user prefers tabs", "active", "global")
+    assert fact["valid_from"] == "2026-03-01"
+
+
+def test_accepting_a_new_fact_for_its_project_only(dashboard, runtime):
+    proposal_id = _new_fact(runtime)
+    status, body = dashboard.post(f"/api/review/{proposal_id}/accept", {"resolution": "remember-in-project"})
+    assert status == 200
+    assert facts.get(runtime["db"], body["fact_id"])["scope"] == "/work/demo"
+
+
+def test_rejecting_a_new_fact_stores_nothing(dashboard, runtime):
+    proposal_id = _new_fact(runtime)
+    status, body = dashboard.post(f"/api/review/{proposal_id}/reject", {"reason": "not a preference"})
+    assert status == 200 and body["status"] == "rejected" and body["fact_id"] is None
+    assert runtime["db"].execute("SELECT COUNT(*) FROM facts").fetchone()[0] == 0
+
+
+def test_a_new_fact_stays_open_when_the_embedder_is_unavailable(dashboard, runtime, monkeypatch):
+    def unavailable(*_args, **_kwargs):
+        raise EmbeddingError("cannot reach the internal address")
+
+    proposal_id = _new_fact(runtime)
+    monkeypatch.setattr(HashEmbedder, "embed_documents", unavailable)
+    status, body = dashboard.post(f"/api/review/{proposal_id}/accept", {})
+    assert status == 503 and "embedding" in body["error"] and "stays open" in body["error"]
+    assert "internal address" not in body["error"]
+    assert proposals.get(runtime["db"], proposal_id)["status"] == "open"
 
 
 # --- contested facts -------------------------------------------------------------------
