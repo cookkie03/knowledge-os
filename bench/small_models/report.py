@@ -8,7 +8,7 @@ Only counts, rates and times are printed: no case text and no model output.
 import os
 
 from . import scoring
-from .run import RESULTS, read_rows
+from .run import RESULTS, load_cases, read_rows, score_answer
 
 LANGUAGES = ("it", "en", "mixed")
 # Verdicts of the classifier that are right for each kind of pair.
@@ -130,6 +130,7 @@ JUDGE_COLUMNS = ["Right", "IT / EN / mixed", "Conflicts found", "False conflicts
 CLASS_COLUMNS = ["Right", "IT / EN / mixed", "Per class"]
 SECTIONS = {
     "facts": ("Fact extraction", FACT_COLUMNS, facts_cells),
+    "extraction": ("Fact extraction, with the step of Knowledge OS", FACT_COLUMNS, facts_cells),
     "gate": ("Lines holding a fact, selected by a decision model", FACT_COLUMNS, facts_cells),
     "judge": ("Conflicts, with the classifier of Knowledge OS", JUDGE_COLUMNS, judge_cells),
     "judge_decision": ("Conflicts, same questions to a decision model", JUDGE_COLUMNS, judge_cells),
@@ -166,12 +167,22 @@ def table(task, models):
     return "\n".join([f"### {title}", "", "| " + " | ".join(head) + " |", "|" + "---|" * len(head), *lines, ""])
 
 
+# Score stored facts again, so that a corrected expected answer does not need
+# the model to run again.
+def rescore(rows):
+    cases = {case["id"]: case for case in load_cases("facts")["cases"]}
+    for row in rows:
+        if row["task"] in ("facts", "extraction") and row.get("valid"):
+            row.update(score_answer(row["raw"]["facts"], cases[row["id"]]))
+    return rows
+
+
 # Print every table that has results.
 def main():
     models = {}
     for name in sorted(os.listdir(RESULTS)):
         if name.endswith(".jsonl"):
-            models[name.removesuffix(".jsonl")] = read_rows(os.path.join(RESULTS, name))
+            models[name.removesuffix(".jsonl")] = rescore(read_rows(os.path.join(RESULTS, name)))
     for task in SECTIONS:
         text = table(task, models)
         if text:

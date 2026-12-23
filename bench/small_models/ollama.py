@@ -26,14 +26,6 @@ def call(path, payload=None, timeout=1800):
         raise OllamaError(str(error)) from error
 
 
-# Installed models: name -> size on disk in MB.
-def installed():
-    sizes = {}
-    for entry in call("/api/tags")["models"]:
-        sizes[entry["name"]] = entry["size"] // (1024 * 1024)
-    return sizes
-
-
 # What a model can do, for example "completion", "vision" or "decision".
 def capabilities(model):
     return call("/api/show", {"model": model}).get("capabilities", [])

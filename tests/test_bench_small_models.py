@@ -3,6 +3,7 @@
 import datetime
 import json
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -151,20 +152,40 @@ def test_quiet_period_covers_the_nightly_sync():
 
 
 def test_a_model_that_does_not_fit_is_refused(monkeypatch):
-    monkeypatch.setattr(machine, "available_mb", lambda: 1000)
+    class Check:
+        def may_continue(self, model, url, max_wait):
+            return reason
     monkeypatch.setattr(machine, "in_quiet_period", lambda now: False)
-    assert machine.wait_for_room(400, patience=0) == 1000
+    monkeypatch.setattr(machine, "sync_is_running", lambda: False)
+    reason = ""
+    machine.wait_for_room(Check(), "m", "http://x", 0)
+    reason = "memory too low"
+    with pytest.raises(machine.NotEnoughMemory, match="too low"):
+        machine.wait_for_room(Check(), "m", "http://x", 0)
+
+
+def test_the_sync_has_precedence(monkeypatch):
+    monkeypatch.setattr(machine, "in_quiet_period", lambda now: False)
+    monkeypatch.setattr(machine, "sync_is_running", lambda: True)
+    with pytest.raises(machine.NotEnoughMemory, match="sync"):
+        machine.wait_for_room(None, "m", "http://x", 0)
+
+
+def test_low_memory_interrupts_a_question_in_progress(monkeypatch):
+    monkeypatch.setattr(machine, "available_mb", lambda: machine.FLOOR_MB - 1)
+    started = time.monotonic()
     with pytest.raises(machine.NotEnoughMemory):
-        machine.wait_for_room(600, patience=0)
+        with machine.MemoryWatch(lambda: set(), interval=0.01):
+            time.sleep(5)  # stands for a slow request
+    assert time.monotonic() - started < 4
 
 
 def test_the_model_is_unloaded_even_when_a_task_fails(monkeypatch, tmp_path):
     unloaded = []
     monkeypatch.setattr(run, "RESULTS", str(tmp_path))
     monkeypatch.setattr(machine, "LOCK_PATH", str(tmp_path / "lock"))
-    monkeypatch.setattr(machine, "wait_for_room", lambda needed, patience: 9999)
+    monkeypatch.setattr(machine, "wait_for_room", lambda *args: None)
     monkeypatch.setattr(machine, "benchmark_lock", lambda: open(tmp_path / "lock", "a"))
-    monkeypatch.setattr(ollama, "installed", lambda: {"m": 100})
     monkeypatch.setattr(ollama, "capabilities", lambda name: [])
     monkeypatch.setattr(ollama, "weights_file", lambda name: "/none")
     monkeypatch.setattr(ollama, "unload", unloaded.append)

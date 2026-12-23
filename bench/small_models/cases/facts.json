@@ -73,8 +73,8 @@
       "User: We agreed that the Heron project will be hosted on our own server, not in the cloud.",
       "Assistant: Understood, I will write the deployment notes.",
       "User: The first release is planned for 20 May 2027."],
-      "facts": [{"line": 1, "must": [["heron", "project"], ["own server", "self-host", "not in the cloud", "own"]]},
-                {"line": 3, "must": [["release"], ["20 may", "may 20", "2027-05-20"]]}]},
+      "facts": [{"line": 1, "must": [["heron", "project"], ["own", "self-host", "not in the cloud", "propri", "nostro"]]},
+                {"line": 3, "must": [["release", "rilascio"], ["20 may", "may 20", "20 maggio", "2027-05-20"]]}]},
     {"id": "f-en-03", "lang": "en", "lines": [
       "User: I'm vegetarian, so skip the dishes with meat.",
       "Assistant: Then I suggest a chickpea curry for tonight.",
@@ -91,7 +91,7 @@
       "User: I moved to Trieste last month, so use Italian public holidays from now on.",
       "Assistant: Done. The next one is on 6 January.",
       "User: Great."],
-      "facts": [{"line": 1, "must": [["trieste", "italian"], ["holiday", "moved", "lives", "live"]]}]},
+      "facts": [{"line": 1, "must": [["trieste", "italian"], ["holiday", "moved", "live", "festiv", "trasferit", "vive"]]}]},
     {"id": "f-en-06", "lang": "en", "lines": [
       "User: Please keep commit messages under 60 characters, that is our team rule.",
       "User: Now write one for this change.",
@@ -101,12 +101,12 @@
       "Assistant: You could use Redis for the queue, or a table in the existing database.",
       "User: Let's go with the table, I don't want another service to maintain.",
       "Assistant: Fine, I will add the table."],
-      "facts": [{"line": 2, "must": [["table"], ["queue", "database", "redis", "service"]]}]},
+      "facts": [{"line": 2, "must": [["table", "tabella"], ["queue", "database", "redis", "service", "coda", "servizio"]]}]},
     {"id": "f-en-08", "lang": "en", "lines": [
       "User: My daughter Ottavia starts school on 13 September 2027.",
       "User: What should I buy for the first day?",
       "Assistant: A backpack, notebooks and a pencil case."],
-      "facts": [{"line": 1, "must": [["ottavia", "daughter"], ["school"]]}]},
+      "facts": [{"line": 1, "must": [["ottavia", "daughter", "figlia"], ["school", "scuola"]]}]},
     {"id": "f-en-09", "lang": "en", "lines": [
       "User: What is the capital of Mongolia?",
       "Assistant: Ulaanbaatar.",

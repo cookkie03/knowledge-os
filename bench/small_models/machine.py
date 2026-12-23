@@ -1,22 +1,31 @@
 """Keeps the benchmark from hurting the machine it runs on, and measures memory.
 
 The target machine has little free memory and other services, so a model is
-loaded only when it fits with a margin, one at a time, and never while the
-nightly sync is running.
+loaded only when the check of Knowledge OS for background work (ADR 13) lets
+it, one at a time, and never while the nightly sync is running. A watch stops
+the question in progress when memory runs short: an earlier version looked only
+between questions, and a 4B model started with a small margin froze the machine.
 """
 
 import contextlib
+import copy
 import datetime
 import fcntl
 import os
+import signal
+import subprocess
 import threading
 import time
 
+from knowledge_os.background import Background, memory_pressure
+from knowledge_os.config import DEFAULTS
+
 LOCK_PATH = "/tmp/kos-bench.lock"
-# Extra free memory that must remain once the model is loaded.
-MARGIN_MB = 500
-# Below this much available memory a running benchmark gives up.
-FLOOR_MB = 300
+# A question in progress is stopped under this much available memory, or after
+# this many seconds in a row above this memory pressure (percent).
+FLOOR_MB = 700
+PRESSURE_LIMIT = 30
+PRESSURE_SECONDS = 10
 # The nightly sync runs in this period (local time); nothing starts in it.
 QUIET_START = datetime.time(2, 55)
 QUIET_END = datetime.time(4, 35)
@@ -48,18 +57,33 @@ def benchmark_lock(path=LOCK_PATH):
         yield
 
 
-# Wait until `needed_mb` plus the margin is available and the nightly sync is
-# not running. Raises NotEnoughMemory after `patience` seconds.
-def wait_for_room(needed_mb, patience, poll=30):
+# True while the nightly sync service is working, for example when it is late.
+def sync_is_running():
+    state = subprocess.run(["systemctl", "--user", "is-active", "kos-sync.service"], capture_output=True, text=True,
+                           check=False).stdout.strip()
+    return state in ("active", "activating")
+
+
+# The check Knowledge OS makes before background work. It gets its own data
+# directory, so the benchmark never writes into the live one.
+def background_check(model, folder):
+    config = copy.deepcopy(DEFAULTS)
+    config["data_dir"] = str(folder)
+    config["llm"]["model"] = model
+    return Background(config)
+
+
+# Wait up to `patience` seconds until the next question may start; raises
+# NotEnoughMemory with the reason otherwise.
+def wait_for_room(background, model, url, patience, poll=30):
     deadline = time.monotonic() + patience
-    while True:
-        free = available_mb()
-        quiet = in_quiet_period(datetime.datetime.now())
-        if free >= needed_mb + MARGIN_MB and not quiet:
-            return free
+    while in_quiet_period(datetime.datetime.now()) or sync_is_running():
         if time.monotonic() >= deadline:
-            raise NotEnoughMemory(f"needs {needed_mb} MB plus {MARGIN_MB} MB, {free} MB available, quiet={quiet}")
+            raise NotEnoughMemory("the nightly sync has precedence")
         time.sleep(poll)
+    reason = background.may_continue(model, url, max_wait=max(0, deadline - time.monotonic()))
+    if reason:
+        raise NotEnoughMemory(reason)
 
 
 # Memory held by one process in MB, counting what was swapped out: on a full
@@ -93,11 +117,17 @@ def pids_running(text):
     return pids
 
 
-class MemoryWatch:
-    """Samples the memory of new processes in a thread and remembers the peak.
+# Turn the signal of the watch into an exception in the main thread. It breaks
+# a pending request, and Ollama stops generating when the connection closes.
+def _stop_question(signum, frame):
+    raise NotEnoughMemory("memory ran short during a question")
 
-    `find_pids` returns the processes to measure. `low` becomes True when the
-    machine falls under FLOOR_MB, so that the caller can stop.
+
+class MemoryWatch:
+    """Samples the memory of some processes in a thread and remembers the peak.
+
+    `find_pids` returns the processes to measure. When the machine runs short of
+    memory, the main thread gets NotEnoughMemory, even inside a request.
     """
 
     # Remember what to watch; sampling starts with the `with` block.
@@ -105,24 +135,32 @@ class MemoryWatch:
         self.find_pids = find_pids
         self.interval = interval
         self.peak_mb = 0
-        self.low = False
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._run, daemon=True)
 
-    # Take samples until asked to stop.
+    # Take samples until asked to stop, or until memory runs short.
     def _run(self):
+        strained_since = None
         while not self._stop.wait(self.interval):
             used = 0
             for pid in self.find_pids():
                 used += process_mb(pid)
             self.peak_mb = max(self.peak_mb, used)
-            if available_mb() < FLOOR_MB:
-                self.low = True
+            if (memory_pressure() or 0) <= PRESSURE_LIMIT:
+                strained_since = None
+            elif strained_since is None:
+                strained_since = time.monotonic()
+            strained = strained_since is not None and time.monotonic() - strained_since >= PRESSURE_SECONDS
+            if strained or available_mb() < FLOOR_MB:
+                os.kill(os.getpid(), signal.SIGUSR1)
+                return
 
     def __enter__(self):
+        self._previous = signal.signal(signal.SIGUSR1, _stop_question)
         self._thread.start()
         return self
 
     def __exit__(self, *exc_info):
         self._stop.set()
         self._thread.join()
+        signal.signal(signal.SIGUSR1, self._previous)

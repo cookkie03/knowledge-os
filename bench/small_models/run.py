@@ -44,20 +44,44 @@ def ask(model, prompt, schema, num_predict=700):
         return None, str(error)
 
 
-# Generate facts from a passage. A fact whose quotation is not in the passage
-# is dropped, as a job must do to keep the link to its source.
-def run_facts(model, case):
-    answer, error = ask(model, tasks.FACTS_PROMPT + tasks.numbered(case["lines"]), tasks.FACTS_SCHEMA)
+# Score extracted facts. A fact whose quotation is not in the passage is
+# dropped, as a job must do to keep the link to its source.
+def score_answer(facts, case):
     kept = []
     invented = 0
-    for fact in answer["facts"] if answer else []:
+    for fact in facts:
         line = tasks.line_of(fact["quote"], case["lines"])
         if line is None:
             invented += 1
         else:
             kept.append({"line": line, "statement": fact["statement"]})
-    return {"valid": answer is not None, "raw": answer or error, "invented": invented,
-            **scoring.score_facts(kept, case["facts"])}
+    return {"invented": invented, **scoring.score_facts(kept, case["facts"])}
+
+
+# Generate facts from a passage.
+def run_facts(model, case):
+    answer, error = ask(model, tasks.FACTS_PROMPT + tasks.numbered(case["lines"]), tasks.FACTS_SCHEMA)
+    return {"valid": answer is not None, "raw": answer or error,
+            **score_answer(answer["facts"] if answer else [], case)}
+
+
+# The fact extraction step of Knowledge OS itself (issue #11): only what the
+# user wrote is read, and every statement passes two checks.
+def run_extraction(model, case):
+    from knowledge_os import extraction  # not on every branch yet
+
+    session = "\n".join("**" + line.replace(":", ":**", 1) for line in case["lines"])
+    shift = DirectShift(model)
+    outcome = {"discarded": 0}
+    found, error = [], ""
+    try:
+        for passage in extraction.user_passages(session):
+            found += extraction.candidates(shift, passage, outcome)
+    except BadAnswer as bad:
+        error = str(bad)
+    facts = [{"quote": item["quote"], "statement": item["text"]} for item in found]
+    return {"valid": not error, "raw": {"facts": facts}, "calls": shift.calls, "discarded": outcome["discarded"],
+            **score_answer(facts, case)}
 
 
 # Select the lines that hold a fact, without generating anything.
@@ -208,6 +232,7 @@ def speech_cases():
 
 TASKS = {
     "facts": (run_facts, lambda: load_cases("facts")["cases"]),
+    "extraction": (run_extraction, lambda: load_cases("facts")["cases"]),
     "gate": (run_gate, lambda: load_cases("facts")["cases"]),
     "judge": (run_judge, lambda: load_cases("conflicts")["cases"]),
     "judge_decision": (run_judge_decision, lambda: load_cases("conflicts")["cases"]),
@@ -258,22 +283,22 @@ def append_row(path, row):
 def run_model(name, task_names, patience):
     path = rows_path(name)
     done = {(row["task"], row["id"]) for row in read_rows(path) if "id" in row}
-    size = ollama.installed()[name]
+    background = machine.background_check(name, os.path.join(RESULTS, "locks"))
     model = {"name": name, "thinking": "thinking" in ollama.capabilities(name)}
     with machine.benchmark_lock():
-        # The weights are read into memory; the rest is context and buffers.
-        free = machine.wait_for_room(int(size * 1.1), patience)
-        print(f"{name}: {size} MB on disk, {free} MB available", flush=True)
+        machine.wait_for_room(background, name, ollama.URL, patience)
+        print(f"{name}: {machine.available_mb()} MB available", flush=True)
         weights = ollama.weights_file(name)
         try:
             for task_name in task_names:
-                run_task(model, task_name, path, done, weights)
+                run_task(model, task_name, path, done, weights, background)
         finally:
             ollama.unload(name)
+            background.close()
 
 
 # Run one task, recording load time, peak memory and one row per case.
-def run_task(model, task_name, path, done, weights):
+def run_task(model, task_name, path, done, weights, background):
     function, cases = TASKS[task_name]
     todo = [case for case in cases() if (task_name, case["id"]) not in done]
     if not todo:
@@ -283,8 +308,7 @@ def run_task(model, task_name, path, done, weights):
         function(model, todo[0])
         first = time.monotonic() - started
         for case in todo:
-            if watch.low:
-                raise machine.NotEnoughMemory("available memory fell under the floor")
+            machine.wait_for_room(background, model["name"], ollama.URL, 600)
             started = time.monotonic()
             fields = function(model, case)
             row = {"task": task_name, "id": case["id"], "lang": case["lang"],
@@ -300,7 +324,8 @@ def run_whisper(size, python, patience):
     path = rows_path("whisper-" + size)
     cases = {case["file"]: case for case in speech_cases()}
     with machine.benchmark_lock():
-        machine.wait_for_room(1500, patience)
+        background = machine.background_check("", os.path.join(RESULTS, "locks"))
+        machine.wait_for_room(background, None, None, patience)
         child = subprocess.Popen([python, os.path.join(HERE, "whisper_worker.py"), size, *cases],
                                  stdout=subprocess.PIPE, text=True)
         with machine.MemoryWatch(lambda: {child.pid}) as watch:
