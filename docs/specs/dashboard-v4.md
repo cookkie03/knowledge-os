@@ -1,6 +1,6 @@
 # Dashboard v4: specification
 
-Status: Draft, on branch claude/dashboard-v4. Issue #36. Builds on ADR 4-9 and
+Status: Built, in three pull requests (#50, #56 and the review queue). Issue #36. Builds on ADR 4-9 and
 the [v1](dashboard-v1.md), [v2](dashboard-v2.md) and [v3](dashboard-v3.md)
 specs.
 
@@ -13,10 +13,9 @@ Close issue #36. v4 adds what v1-v3 left out (section 2):
 - an optional query history (section 8, ADR 14);
 - the consolidation review queue, built on the work of the memory session
   (section 6, #38);
-- the knowledge graph view (section 7, #37).
+- the knowledge graph view, if the graph passes its gate (section 7, #37).
 
-Sections 4, 5, 6 and 8 are built. Section 7 follows when its foundation
-lands; until then it is outlined here only.
+Sections 4, 5, 6 and 8 are built. Section 7 (the graph) is not: see there.
 
 ## 2. Issue #36 against v1-v3
 
@@ -41,10 +40,11 @@ lands; until then it is outlined here only.
 | Search: recent or sampled queries | Not shown (no query is stored) | Owner decision, section 8 |
 | Integrations: MCP server health | `kos-mcp` unit state | Kept |
 | Integrations: connected clients "where observable" | Not shown | **Section 5**: the running `kos mcp` processes |
-| Hooks, embedder, connectors | Hook errors, embedder and query embeddings, source checks | Kept |
+| Installed hooks and their health | Hook errors only | Health also says, per agent, whether the hooks are installed (the checks of `kos doctor`) |
+| Embedder, connectors | Embedder and query embeddings, source checks | Kept |
 | Database locks, stale jobs, disk, backups | Lock holders as running jobs, lost jobs, disk, backups | Kept |
 | Review candidate facts with evidence | Confirm, retire, supersede, history | Review queue and contested facts, **section 6** |
-| Knowledge graph | None | **Section 7** |
+| Knowledge graph (not in #36) | None | Not built, section 7 |
 
 ## 3. Code
 
@@ -53,8 +53,8 @@ lands; until then it is outlined here only.
 | `search.py` | `search(..., trace=None)`: fills an optional dict with stage times, search size, identifiers, dense scores and boosted chunks; hits unchanged |
 | `store/documents.py` | `chunk_count(db)` |
 | `dashboard/browse.py` | `search_view` returns `diagnostics` for the request |
-| `dashboard/system.py` | `mcp_processes()`: reads `/proc` |
-| `dashboard/views.py` | `health` lists the MCP processes |
+| `dashboard/system.py` | `mcp_processes()`: reads `/proc`; `installed_hooks()` |
+| `dashboard/views.py` | `health` lists the MCP processes and the installed hooks |
 | `static/browse.js`, `static/sections.js` | Diagnostics card on the search page; "MCP servers" row in Health |
 
 ## 4. Search diagnostics
@@ -134,14 +134,13 @@ functions (`review.py`, `store/proposals.py`): no table and no rule of its own.
 | `dashboard/views.py`, `dashboard/server.py`, `dashboard/events.py` | Open count in the overview, a `proposals` live signal, the schema check |
 | `static/review.js` (new), `sections.js`, `app.js`, `index.html`, `app.css` | Review section, contested facts in Facts, side bar count |
 
-## 7. Knowledge graph (#37): outline, built later
+## 7. Knowledge graph (#37): not built
 
-The graph session is adding explicit links (#39) and re-measuring whether the
-graph improves retrieval. What the page shows depends on that result:
-
-- If the graph is kept: a "Graph" section with neighbours of a document or
-  entity, the links with their provenance, and a link from each search hit.
-- If not: no section.
+The graph has to improve retrieval first (the gate of ADR 10). It has not
+passed that gate so far, so v4 has no graph page. #36 does not ask for one: it is tracked in
+#37. If the graph passes later, the page is a "Graph" section with neighbours
+of a document or entity, the links with their provenance, and a link from
+each search hit.
 
 ## 8. Query history (owner's decision, ADR 14)
 

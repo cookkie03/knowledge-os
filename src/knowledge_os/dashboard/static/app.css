@@ -74,7 +74,7 @@ th { font-weight: 600; color: var(--muted); font-size: 12px; text-transform: upp
 a { color: var(--accent); }
 .side a { color: var(--text); }
 progress { display: block; width: 100%; min-width: 120px; height: 8px; accent-color: var(--run); margin-bottom: 3px; }
-input.full { width: 100%; }
+input.full, select.full { width: 100%; }
 .field { margin: 0 0 12px; }
 .field > label { display: block; font-weight: 600; margin-bottom: 3px; }
 .field input.wide, .field .grow { flex: 1 1 260px; min-width: 0; }
@@ -105,7 +105,7 @@ dialog h3 { margin-top: 0; }
 }
 .count { color: var(--warn); font-weight: 600; }
 .sides { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
-.side { border-left: 3px solid var(--line); padding-left: 10px; }
+.fact-side { border-left: 3px solid var(--line); padding-left: 10px; }
 .conflicts { margin-top: 4px; }
 .conflict { border-left: 3px solid var(--warn); padding-left: 8px; margin: 4px 0; }
 @media (max-width: 820px) { .sides { grid-template-columns: 1fr; } }

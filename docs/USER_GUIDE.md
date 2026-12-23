@@ -678,6 +678,9 @@ per open Claude Code or Codex session, plus the shared `kos-mcp` server. After
 an upgrade it says how many still run the old code; restart those sessions
 to load the new one.
 
+**Hooks.** The Health card says for Claude Code and Codex whether the
+Knowledge OS hooks are installed, and counts the hook errors of the last day.
+
 **Embedding indicator.** The side bar always shows whether query embeddings
 work. It reflects the real outcome of the latest query embedding made by the
 hooks, the MCP server or the dashboard, so it turns amber when Ollama is
@@ -686,7 +689,8 @@ and red when Ollama cannot be reached. While it is not green, searches and
 the prompt hook use keyword matches only. "Test now" embeds one short query
 on demand. Documents lists everything indexed, with filters and sorting; a
 document page shows its text and the other documents that share passages
-with it. Queries are not stored, and the dashboard log leaves them out.
+with it. Queries are not stored unless you switch on the query history (above), and
+the dashboard log leaves them out.
 
 It is optional: stopping it changes nothing for the CLI, the MCP server, the
 hooks or the timers. `install.sh` installs its unit without enabling it:

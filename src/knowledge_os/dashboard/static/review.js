@@ -15,9 +15,9 @@ function validityText(fact) {
 
 // One fact of a conflict: its text and where it comes from.
 function factSide(label, fact, evidence) {
-  if (!fact) return h("div", { class: "side" }, h("b", {}, label), h("p", { class: "muted" }, "(none)"));
+  if (!fact) return h("div", { class: "fact-side" }, h("b", {}, label), h("p", { class: "muted" }, "(none)"));
   const proof = evidence ? evidence.origin + (evidence.confirmed ? ", confirmed" : ", not confirmed") : fact.origin;
-  return h("div", { class: "side" },
+  return h("div", { class: "fact-side" },
     h("b", {}, label + " · fact #" + fact.id + " "), pill(fact.status),
     h("p", {}, "“" + fact.text + "”"),
     h("div", { class: "muted" }, [proof, "recorded ", ago(fact.created_at), validityText(fact)].filter(Boolean).map((part, i) => [i ? " · " : "", part])));
@@ -40,7 +40,7 @@ function outcomeText(p, resolution) {
   const older = "fact #" + p.older.id, newer = "fact #" + p.newer.id;
   return {
     "supersede": newer + " replaces " + older + ": " + older + " becomes superseded" + (p.newer.status === "candidate" ? " and " + newer + " becomes active" : "") + ".",
-    "keep-both": "Both facts stay active. With a date, " + older + " ends and " + newer + " starts that day.",
+    "keep-both": "Neither fact is withdrawn: both keep their status. With a date, " + older + " ends and " + newer + " starts that day.",
     "retire-older": older + " is withdrawn and stops being recalled.",
     "retire-newer": newer + " is withdrawn and stops being recalled.",
     "duplicate": newer + " is merged into " + older + ", which keeps its evidence.",

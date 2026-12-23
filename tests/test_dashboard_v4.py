@@ -129,3 +129,20 @@ def test_the_overview_lists_mcp_processes(dashboard, monkeypatch):
                                                           "started_seconds_ago": 5, "older_than_code": False}])
     body = dashboard.get("/api/overview")[1]
     assert body["health"]["mcp_processes"][0]["pid"] == 7
+
+
+def test_the_overview_says_which_agents_have_the_hooks(dashboard, monkeypatch, tmp_path):
+    claude, codex = tmp_path / "claude", tmp_path / "codex"
+    claude.mkdir()
+    codex.mkdir()
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(claude))
+    monkeypatch.setenv("CODEX_HOME", str(codex))
+    installed = lambda: dashboard.get("/api/overview")[1]["health"]["hooks"]["installed"]  # noqa: E731
+    # No settings file: the agent is not used on this computer.
+    assert installed() == {"claude-code": None, "codex": None}
+    (claude / "settings.json").write_text('{"hooks": {"SessionEnd": [{"hooks": [{"command": "/x/kos hook session-end"}]}]}}')
+    (codex / "config.toml").write_text("# nothing of ours\n")
+    assert installed() == {"claude-code": True, "codex": False}
+    # A file that cannot be read as text must not break the overview.
+    (claude / "settings.json").write_bytes(b"\xff\xfe\xff")
+    assert installed()["claude-code"] is None

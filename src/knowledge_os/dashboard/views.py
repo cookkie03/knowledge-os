@@ -196,7 +196,7 @@ def health(config, db):
         "index_model": get_meta(db, "embedding_model"),
         "embedder": dict(_embedder_info(config), queries=embedding_queries(config)),
         "backup": _backup_info(config),
-        "hooks": _hook_errors(config),
+        "hooks": dict(_hook_errors(config), installed=system.installed_hooks()),
         "mcp_processes": system.mcp_processes(),
     }
 

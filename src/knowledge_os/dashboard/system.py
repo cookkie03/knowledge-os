@@ -15,6 +15,8 @@ import time
 from datetime import UTC, datetime
 from pathlib import Path
 
+from ..agents import integrations
+
 # The units the dashboard knows about. Requests can only name these keys.
 UNITS = {
     "sync": "kos-sync",
@@ -198,6 +200,20 @@ def mcp_processes(proc_root="/proc", code_changed_at=_UNSET):
         found.append({"pid": int(entry.name), "transport": transport, "started_seconds_ago": started_ago,
                       "older_than_code": older})
     found.sort(key=lambda process: process["pid"])
+    return found
+
+
+# Whether the Knowledge OS hooks are in each agent's settings, with the same
+# checks as `kos doctor`. None means the agent has no settings file here, or the
+# file cannot be read: the overview must still load.
+def installed_hooks():
+    checks = {"claude-code": integrations.claude_hooks_installed, "codex": integrations.codex_hooks_installed}
+    found = {}
+    for client, check in checks.items():
+        try:
+            found[client] = check()
+        except (OSError, UnicodeDecodeError):
+            found[client] = None
     return found
 
 
