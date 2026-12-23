@@ -165,6 +165,10 @@ def test_a_model_that_does_not_fit_is_refused(monkeypatch):
         machine.wait_for_room(Check(), "m", "http://x", 0)
 
 
+def test_the_check_never_unloads_the_embedding_model_of_the_live_service(tmp_path):
+    assert machine.background_check("m", tmp_path).models == {"m:latest"}
+
+
 def test_the_sync_has_precedence(monkeypatch):
     monkeypatch.setattr(machine, "in_quiet_period", lambda now: False)
     monkeypatch.setattr(machine, "sync_is_running", lambda: True)
