@@ -9,6 +9,7 @@ python -m bench.small_models.run --model NAME --tasks facts,judge,entities,pages
 python -m bench.small_models.run --whisper base --python /usr/bin/python3
 python -m bench.small_models.rules              # the deterministic rules, for comparison
 python -m bench.small_models.report             # aggregate tables
+python -m bench.small_models.limits --model NAME --check bounded   # memory limits of ADR 13; also growth, reload, interrupt
 ```
 
 - The model must be installed already: nothing is downloaded.

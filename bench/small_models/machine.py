@@ -23,12 +23,12 @@ from knowledge_os.config import DEFAULTS
 LOCK_PATH = "/tmp/kos-bench.lock"
 # A question in progress is stopped under this much available memory, or after
 # this many seconds in a row above this memory pressure (percent).
-FLOOR_MB = 700
+FLOOR_MB = 1000
 PRESSURE_LIMIT = 30
 PRESSURE_SECONDS = 10
 # The nightly sync runs in this period (local time); nothing starts in it.
 QUIET_START = datetime.time(2, 55)
-QUIET_END = datetime.time(4, 35)
+QUIET_END = datetime.time(6, 0)
 
 
 class NotEnoughMemory(RuntimeError):
@@ -65,11 +65,14 @@ def sync_is_running():
 
 
 # The check Knowledge OS makes before background work. It gets its own data
-# directory, so the benchmark never writes into the live one.
+# directory, so the benchmark never writes into the live one. For the same
+# reason it cannot see when a live job is using the embedding model, so that
+# model is left out of the configuration: the check would unload it each time.
 def background_check(model, folder):
     config = copy.deepcopy(DEFAULTS)
     config["data_dir"] = str(folder)
     config["llm"]["model"] = model
+    config["embedding"]["model"] = ""
     return Background(config)
 
 
