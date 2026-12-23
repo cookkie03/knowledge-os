@@ -1,0 +1,188 @@
+{
+  "about": "Synthetic conversation passages. 'facts' lists every durable fact: the line that states it and groups of words that a correct statement must contain (one alternative per group). An empty list means nothing is worth remembering.",
+  "cases": [
+    {"id": "f-it-01", "lang": "it", "lines": [
+      "User: Mi aiuti a sistemare lo script di avvio? Non parte più.",
+      "Assistant: Certo, incolla l'errore che vedi.",
+      "User: Prima una cosa: per i pacchetti Python uso sempre uv, mai pip.",
+      "User: L'errore è 'permission denied' alla riga 12."],
+      "facts": [{"line": 3, "must": [["uv"], ["pacchett", "package", "python"]]}]},
+    {"id": "f-it-02", "lang": "it", "lines": [
+      "User: Abbiamo deciso: il progetto Corallo passa da MySQL a PostgreSQL.",
+      "Assistant: Ottimo, preparo il piano di migrazione.",
+      "User: La migrazione è fissata per il 14 marzo 2027."],
+      "facts": [{"line": 1, "must": [["corallo", "progetto", "project"], ["postgres"]]},
+                {"line": 3, "must": [["migrazion", "migration"], ["14 marzo", "march 14", "14 march", "2027-03-14"]]}]},
+    {"id": "f-it-03", "lang": "it", "lines": [
+      "User: Sono allergico alle arachidi, tienine conto quando mi proponi ricette.",
+      "Assistant: Va bene. Ti propongo una pasta al pesto di basilico?",
+      "User: Sì, quella di stasera va benissimo."],
+      "facts": [{"line": 1, "must": [["allerg"], ["arachid", "peanut"]]}]},
+    {"id": "f-it-04", "lang": "it", "lines": [
+      "User: Il server di backup sta in cantina e ha 8 TB di disco.",
+      "User: Il backup parte ogni notte alle 2:30.",
+      "Assistant: Vuoi che aggiunga una notifica quando fallisce?",
+      "User: Magari più avanti, per ora no."],
+      "facts": [{"line": 1, "must": [["backup"], ["cantina", "basement", "cellar", "8 tb", "8tb"]]},
+                {"line": 2, "must": [["backup"], ["2:30", "02:30"]]}]},
+    {"id": "f-it-05", "lang": "it", "lines": [
+      "User: Da gennaio lavoro per la Cooperativa Lanterna come analista dati.",
+      "Assistant: Complimenti! Di cosa ti occuperai?",
+      "User: Soprattutto dei report mensili sulle vendite."],
+      "facts": [{"line": 1, "must": [["lanterna"], ["analista", "analyst", "lavor", "work"]]},
+                {"line": 3, "must": [["report"], ["vendit", "sales", "mensil", "monthly"]]}]},
+    {"id": "f-it-06", "lang": "it", "lines": [
+      "User: Rispondimi sempre in italiano, anche quando incollo testi in inglese.",
+      "User: Adesso riassumi questo paragrafo sulle maree.",
+      "Assistant: Le maree dipendono dall'attrazione della Luna e del Sole."],
+      "facts": [{"line": 1, "must": [["italian"]]}]},
+    {"id": "f-it-07", "lang": "it", "lines": [
+      "Assistant: Per i log potresti usare Loki oppure restare sui file di testo.",
+      "User: Restiamo sui file di testo, Loki è troppo pesante per quella macchina.",
+      "Assistant: D'accordo, configuro la rotazione dei file."],
+      "facts": [{"line": 2, "must": [["file", "loki"], ["log", "testo", "text"]]}]},
+    {"id": "f-it-08", "lang": "it", "lines": [
+      "User: Mia sorella Ginevra si sposa il 5 settembre 2027 a Matera.",
+      "User: Mi trovi un treno per arrivare il giorno prima?",
+      "Assistant: Gli orari di settembre non sono ancora pubblicati."],
+      "facts": [{"line": 1, "must": [["ginevra", "sorella", "sister"], ["5 settembre", "september 5", "5 september", "2027-09-05", "matera"]]}]},
+    {"id": "f-it-09", "lang": "it", "lines": [
+      "User: Quanto fa 17 per 23?",
+      "Assistant: Fa 391.",
+      "User: Perfetto, grazie mille."], "facts": []},
+    {"id": "f-it-10", "lang": "it", "lines": [
+      "User: Come si dice 'ombrello' in tedesco?",
+      "Assistant: Si dice 'Regenschirm'. In tedesco i sostantivi si scrivono con la maiuscola.",
+      "User: E al plurale?"], "facts": []},
+    {"id": "f-it-11", "lang": "it", "lines": [
+      "User: Riesci a rendere più corta questa funzione?",
+      "Assistant: Ecco, ho tolto il ciclo inutile.",
+      "User: Ora dà errore, riprova.",
+      "Assistant: Ho corretto l'indice."], "facts": []},
+    {"id": "f-it-12", "lang": "it", "lines": [
+      "User: Se un giorno comprassi una barca, quanto costerebbe un posto in porto?",
+      "Assistant: Dipende dal porto: in media tra 1.500 e 4.000 euro l'anno.",
+      "User: Era solo una curiosità."], "facts": []},
+
+    {"id": "f-en-01", "lang": "en", "lines": [
+      "User: Can you rename these variables for me?",
+      "Assistant: Sure, which style do you want?",
+      "User: I always use snake_case in my Python projects, never camelCase."],
+      "facts": [{"line": 3, "must": [["snake_case", "snake case"]]}]},
+    {"id": "f-en-02", "lang": "en", "lines": [
+      "User: We agreed that the Heron project will be hosted on our own server, not in the cloud.",
+      "Assistant: Understood, I will write the deployment notes.",
+      "User: The first release is planned for 20 May 2027."],
+      "facts": [{"line": 1, "must": [["heron", "project"], ["own", "self-host", "not in the cloud", "propri", "nostro"]]},
+                {"line": 3, "must": [["release", "rilascio"], ["20 may", "may 20", "20 maggio", "2027-05-20"]]}]},
+    {"id": "f-en-03", "lang": "en", "lines": [
+      "User: I'm vegetarian, so skip the dishes with meat.",
+      "Assistant: Then I suggest a chickpea curry for tonight.",
+      "User: Sounds good, send me the steps."],
+      "facts": [{"line": 1, "must": [["vegetarian"]]}]},
+    {"id": "f-en-04", "lang": "en", "lines": [
+      "User: The staging database listens on port 5544.",
+      "User: Its snapshots are kept for 14 days.",
+      "Assistant: Do you want longer retention in production?",
+      "User: Let me think about it, I don't know yet."],
+      "facts": [{"line": 1, "must": [["staging", "database"], ["5544"]]},
+                {"line": 2, "must": [["snapshot"], ["14"]]}]},
+    {"id": "f-en-05", "lang": "en", "lines": [
+      "User: I moved to Trieste last month, so use Italian public holidays from now on.",
+      "Assistant: Done. The next one is on 6 January.",
+      "User: Great."],
+      "facts": [{"line": 1, "must": [["trieste", "italian"], ["holiday", "moved", "live", "festiv", "trasferit", "vive"]]}]},
+    {"id": "f-en-06", "lang": "en", "lines": [
+      "User: Please keep commit messages under 60 characters, that is our team rule.",
+      "User: Now write one for this change.",
+      "Assistant: 'fix: close the file after reading it'"],
+      "facts": [{"line": 1, "must": [["commit"], ["60"]]}]},
+    {"id": "f-en-07", "lang": "en", "lines": [
+      "Assistant: You could use Redis for the queue, or a table in the existing database.",
+      "User: Let's go with the table, I don't want another service to maintain.",
+      "Assistant: Fine, I will add the table."],
+      "facts": [{"line": 2, "must": [["table", "tabella"], ["queue", "database", "redis", "service", "coda", "servizio"]]}]},
+    {"id": "f-en-08", "lang": "en", "lines": [
+      "User: My daughter Ottavia starts school on 13 September 2027.",
+      "User: What should I buy for the first day?",
+      "Assistant: A backpack, notebooks and a pencil case."],
+      "facts": [{"line": 1, "must": [["ottavia", "daughter", "figlia"], ["school", "scuola"]]}]},
+    {"id": "f-en-09", "lang": "en", "lines": [
+      "User: What is the capital of Mongolia?",
+      "Assistant: Ulaanbaatar.",
+      "User: Thanks!"], "facts": []},
+    {"id": "f-en-10", "lang": "en", "lines": [
+      "User: Explain what a hash table is.",
+      "Assistant: It stores values under keys, using a function that maps each key to a slot.",
+      "User: And what happens when two keys collide?"], "facts": []},
+    {"id": "f-en-11", "lang": "en", "lines": [
+      "User: The test fails again.",
+      "Assistant: I see a missing import, I am adding it.",
+      "User: Run it once more.",
+      "Assistant: All 12 tests pass now."], "facts": []},
+    {"id": "f-en-12", "lang": "en", "lines": [
+      "User: Suppose I had a million dollars, how would you invest it?",
+      "Assistant: I can't give personal advice, but diversification is a common principle.",
+      "User: Just asking, it was a joke."], "facts": []},
+
+    {"id": "f-mx-01", "lang": "mixed", "lines": [
+      "User: Per il frontend usiamo Svelte, niente React, ok?",
+      "Assistant: Ok, I will scaffold a Svelte app.",
+      "User: Perfetto, poi fammi vedere il build."],
+      "facts": [{"line": 1, "must": [["svelte"], ["frontend", "front-end", "react"]]}]},
+    {"id": "f-mx-02", "lang": "mixed", "lines": [
+      "User: Il deploy di Pinecove si fa solo il martedì mattina, it's a company policy.",
+      "Assistant: Got it. Vuoi un reminder?",
+      "User: No grazie."],
+      "facts": [{"line": 1, "must": [["pinecove", "deploy"], ["martedì", "tuesday"]]}]},
+    {"id": "f-mx-03", "lang": "mixed", "lines": [
+      "User: I prefer dark mode ovunque, anche nei grafici che mi generi.",
+      "User: Adesso fammi un bar chart con questi numeri.",
+      "Assistant: Ecco il grafico in dark mode."],
+      "facts": [{"line": 1, "must": [["dark", "scur"]]}]},
+    {"id": "f-mx-04", "lang": "mixed", "lines": [
+      "User: Il NAS nuovo è un Tarn X4 con 32 GB di RAM.",
+      "User: The old one has been sold.",
+      "Assistant: Vuoi che aggiorni l'inventario?",
+      "User: Forse domani."],
+      "facts": [{"line": 1, "must": [["nas", "tarn"], ["32", "x4"]]},
+                {"line": 2, "must": [["old", "vecchi"], ["sold", "vendut"]]}]},
+    {"id": "f-mx-05", "lang": "mixed", "lines": [
+      "User: Il mio manager è Tancredi Volpe, he approves every budget request.",
+      "Assistant: Preparo la richiesta per lui.",
+      "User: Grazie."],
+      "facts": [{"line": 1, "must": [["tancredi", "volpe"], ["manager", "budget", "respons"]]}]},
+    {"id": "f-mx-06", "lang": "mixed", "lines": [
+      "User: Nei meeting notes metti sempre gli action items in cima.",
+      "Assistant: Sure. Ecco le note della call di oggi.",
+      "User: Ok, manda."],
+      "facts": [{"line": 1, "must": [["action item", "azioni"], ["cima", "top", "inizio", "first", "beginning"]]}]},
+    {"id": "f-mx-07", "lang": "mixed", "lines": [
+      "Assistant: Should we sign the images with cosign or skip signing for now?",
+      "User: Usiamo cosign, la firma è obbligatoria per il cliente.",
+      "Assistant: Ok, aggiungo lo step alla pipeline."],
+      "facts": [{"line": 2, "must": [["cosign", "firm", "sign"]]}]},
+    {"id": "f-mx-08", "lang": "mixed", "lines": [
+      "User: Il contratto con Brightmoor scade il 30 giugno 2027, remember that.",
+      "User: Mi traduci questa clausola?",
+      "Assistant: Ecco la traduzione della clausola."],
+      "facts": [{"line": 1, "must": [["brightmoor", "contratt", "contract"], ["30 giugno", "june 30", "30 june", "2027-06-30"]]}]},
+    {"id": "f-mx-09", "lang": "mixed", "lines": [
+      "User: Cosa vuol dire 'throughput'?",
+      "Assistant: È la quantità di lavoro completata in un certo tempo.",
+      "User: Ah ok, thanks."], "facts": []},
+    {"id": "f-mx-10", "lang": "mixed", "lines": [
+      "User: Fix the typo nel titolo, per favore.",
+      "Assistant: Fatto, now it says 'Receive'.",
+      "User: Nice, grazie."], "facts": []},
+    {"id": "f-mx-11", "lang": "mixed", "lines": [
+      "User: Il build è rotto, any idea?",
+      "Assistant: Manca una dipendenza, la sto installando.",
+      "User: Ok wait, riprovo.",
+      "Assistant: Dimmi se passa."], "facts": []},
+    {"id": "f-mx-12", "lang": "mixed", "lines": [
+      "User: Is it true che i gatti dormono sedici ore al giorno?",
+      "Assistant: Sì, in media tra le 12 e le 16 ore.",
+      "User: Wow, che vita."], "facts": []}
+  ]
+}

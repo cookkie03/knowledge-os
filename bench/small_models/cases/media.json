@@ -1,0 +1,147 @@
+{
+  "about": "Text of the synthetic pages and recordings, and the scenes to describe. media.py draws and records them; the files themselves are not committed.",
+  "pages": [
+    {
+      "id": "p-it",
+      "lang": "it",
+      "lines": [
+        "Verbale della riunione del 12 aprile 2027",
+        "Presenti: Isotta Ferri, Tancredi Volpe",
+        "Il progetto Corallo passa a PostgreSQL entro giugno.",
+        "La spesa prevista è di 1.250,00 euro, IVA esclusa.",
+        "Perché? Il vecchio sistema non è più mantenuto.",
+        "Prossima riunione: lunedì 26 aprile, ore 9:30."
+      ]
+    },
+    {
+      "id": "p-en",
+      "lang": "en",
+      "lines": [
+        "Minutes of the meeting of 12 April 2027",
+        "Present: Maud Tilbury, Rowan Ashdown",
+        "The Heron project moves to PostgreSQL by June.",
+        "The planned cost is 1,250.00 euros, VAT excluded.",
+        "Why? The old system is no longer maintained.",
+        "Next meeting: Monday 26 April, 9:30 am."
+      ]
+    },
+    {
+      "id": "p-mx",
+      "lang": "mixed",
+      "lines": [
+        "Release notes - versione 2.4.1",
+        "Il deploy di Pinecove è previsto martedì mattina.",
+        "Breaking change: rinominata l'opzione --max-size.",
+        "Rollback: kestrel restore --from backup-0412.db",
+        "Qualità dei dati: 98,7% dei record è valido.",
+        "Contact: supporto@pinecove.example"
+      ]
+    }
+  ],
+  "scenes": [
+    {
+      "id": "s-chart",
+      "kind": "chart",
+      "must": [
+        [
+          "grafico",
+          "barre",
+          "istogramma",
+          "chart"
+        ],
+        [
+          "vendite"
+        ],
+        [
+          "marzo"
+        ]
+      ]
+    },
+    {
+      "id": "s-diagram",
+      "kind": "diagram",
+      "must": [
+        [
+          "diagramma",
+          "schema",
+          "flusso",
+          "fluss"
+        ],
+        [
+          "client"
+        ],
+        [
+          "server"
+        ],
+        [
+          "database"
+        ]
+      ]
+    },
+    {
+      "id": "s-drawing",
+      "kind": "drawing",
+      "must": [
+        [
+          "casa",
+          "casetta"
+        ],
+        [
+          "alber"
+        ],
+        [
+          "sole"
+        ]
+      ]
+    },
+    {
+      "id": "s-table",
+      "kind": "table",
+      "must": [
+        [
+          "tabella"
+        ],
+        [
+          "mele",
+          "mela"
+        ],
+        [
+          "pere",
+          "pera"
+        ]
+      ]
+    }
+  ],
+  "speech": [
+    {
+      "id": "a-it-1",
+      "lang": "it",
+      "text": "Da domani il backup parte alle tre di notte, perché alle due il server è troppo carico."
+    },
+    {
+      "id": "a-it-2",
+      "lang": "it",
+      "text": "Abbiamo deciso di rinviare la consegna del progetto Corallo alla seconda settimana di giugno."
+    },
+    {
+      "id": "a-it-3",
+      "lang": "it",
+      "text": "Mia sorella si sposa a settembre e devo ancora prenotare il treno per Matera."
+    },
+    {
+      "id": "a-it-4",
+      "lang": "it",
+      "text": "La stampante del secondo piano non funziona, chiama l'assistenza e chiedi quando possono venire."
+    },
+    {
+      "id": "a-mx-1",
+      "lang": "mixed",
+      "text": "Il deploy di oggi è fallito, facciamo un rollback e apriamo una pull request con la correzione."
+    },
+    {
+      "id": "a-mx-2",
+      "lang": "mixed",
+      "text": "Nel meeting di lunedì parliamo del frontend, del database e della nuova dashboard."
+    }
+  ]
+}
