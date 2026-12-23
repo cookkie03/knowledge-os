@@ -226,7 +226,7 @@ kos ingest [SOURCE...] [--force] [--allow-mass-delete] [--limit N]
 kos search QUERY [-k N] [--source S] [--kind K] [--since DATE] [--keyword] [--context N] [--json]
 kos show DOCUMENT_ID
 kos remember TEXT [--category C] [--scope PATH] [--candidate]
-kos recall QUERY | kos facts [list|confirm|retire|supersede|history] [ID] [TEXT]
+kos recall QUERY | kos facts [list|confirm|retire|supersede|history] [ID] [TEXT] [--at DATE]
 kos dream | kos review [list|show|accept|reject] [ID] [--resolution R] [--date DAY]
 kos duplicates [--near] | kos backup | kos reindex
 kos status | kos doctor | kos mcp [--transport streamable-http]

@@ -192,8 +192,14 @@ def cmd_recall(args, runtime):
 # List or modify stored facts.
 def cmd_facts(args, runtime):
     db = runtime["db"]
+    if args.at is not None and args.action != "list":
+        print("--at works only with `kos facts list`", file=sys.stderr)
+        return 2
     if args.action == "list":
-        facts = memory.list_facts(db, status=args.status, category=args.category, limit=args.limit)
+        if args.at is not None:
+            facts = memory.believed_on(db, args.at, status=args.status, category=args.category, limit=args.limit)
+        else:
+            facts = memory.list_facts(db, status=args.status, category=args.category, limit=args.limit)
         if args.json:
             print_json(facts)
         else:

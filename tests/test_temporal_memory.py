@@ -328,3 +328,34 @@ def test_proposals_of_the_previous_rules_are_still_settled(runtime):
     db.execute("UPDATE proposals SET process = 'rules-1'")
     memory.confirm(db, new["id"])
     assert memory.history(db, old["id"])[-1]["event"] == "superseded"
+
+
+def test_the_command_lists_what_was_believed_on_a_day(runtime, capsys):
+    old = _remember(runtime, OLD, day="2026-01-10")["fact"]
+    guess = _remember(runtime, "Backups run at noon", day="2026-01-12", status="candidate", category="ops")["fact"]
+    memory.retire(runtime["db"], old["id"])
+
+    def believed(*options):
+        assert cli.main(["facts", "list", "--json", *options]) == 0
+        return [fact["id"] for fact in json.loads(capsys.readouterr().out)]
+
+    assert believed("--at", "2026-01-08") == []
+    assert believed("--at", "2026-01-10") == [old["id"]], "the whole day counts"
+    assert believed("--at", "2026-01-20") == [guess["id"], old["id"]], "newest first, though one was retired since"
+    assert believed("--at", "2026-01-20", "--status", "candidate") == [guess["id"]]
+    assert believed("--at", "2026-01-20", "--category", "ops") == [guess["id"]]
+    assert believed("--at", "2026-01-20", "--limit", "1") == [guess["id"]]
+    assert believed("--status", "active") == [], "without --at nothing changes"
+
+
+@pytest.mark.parametrize("command, code, message", [
+    (["facts", "list", "--at", "last week"], 1, "use YYYY-MM-DD"),
+    (["facts", "list", "--at", "2026-02-30"], 1, "use YYYY-MM-DD"),
+    (["facts", "list", "--at", "2026-02-01", "--status", "retired"], 1, "live then"),
+    (["facts", "retire", "1", "--at", "2026-02-01"], 2, "works only with"),
+])
+def test_a_bad_use_of_at_is_explained(runtime, capsys, command, code, message):
+    _remember(runtime, OLD)
+    assert cli.main(command) == code
+    assert message in capsys.readouterr().err
+    assert _status(runtime, 1) == "active"
