@@ -132,6 +132,9 @@ restore replaces the live database.
 **Search diagnostics**: the stage times, search size and per-hit scores of one
 dashboard search, returned with its hits and never stored. Not a query log.
 
+**Query history**: the optional, expiring file of past searches (ADR 14), off
+by default; the prompt hook is never recorded in it.
+
 **Accepted host**: a host name the dashboard answers to: `localhost`,
 `127.0.0.1` or one listed in `[dashboard] allowed_hosts`. Requests for any other
 `Host` are refused, against DNS rebinding.
@@ -139,6 +142,12 @@ dashboard search, returned with its hits and never stored. Not a query log.
 **Graph layer**: nodes (chunks and documents) and edges derived from the
 store, used to widen search results (ADR 10). Deterministic edges are derived
 data, rebuilt for each generation like the vector snapshot.
+
+**Explicit link**: a link a document makes to another document of the same
+source: a `[[wikilink]]`, a relative Markdown link, or a Notion relation or
+page link. Stored per document in `document_links` with the target as the
+link names it, so a link to a document not indexed yet *dangles* and
+resolves once the target is indexed. Links never leave the source's root.
 
 **Edge evidence**: the chunks, documents or facts that justify an edge. An
 edge disappears when its last evidence goes.
@@ -171,6 +180,11 @@ validity) with its evidence, waiting for review with `kos review`.
 
 **Local model tasks**: the opt-in nightly uses of the local model
 (`conflicts`, `facts`, `graph`), each switched on by the owner (ADR 12).
+
+**Background work**: work nobody waits for (ingest, capture, reindex, the
+model step of a dream). It runs in small units that wait for room (ADR 13).
+
+**Waiting job**: a running job that has no room to go on; its stage says why.
 
 **Embedding-free fallback**: the search path used when the embedder is
 unavailable: keyword and identifier hits, plus projects named in the query,

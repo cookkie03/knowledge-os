@@ -19,12 +19,14 @@ from pathlib import Path
 UNITS = {
     "sync": "kos-sync",
     "capture": "kos-capture",
+    "backup": "kos-backup",
     "mcp": "kos-mcp",
     "dashboard": "kos-dashboard",
 }
 
 # The services a dashboard action may start (ADR 6).
-STARTABLE = {"ingest": "kos-sync.service", "capture": "kos-capture.service"}
+STARTABLE = {"ingest": "kos-sync.service", "capture": "kos-capture.service",
+             "backup": "kos-backup.service"}
 
 TIMEOUT_SECONDS = 5
 
@@ -96,12 +98,12 @@ def timer_times(timers):
     return times
 
 
-# State of the sync, capture and MCP units for the overview. Every value is
+# State of the sync, capture, backup and MCP units for the overview. Every value is
 # None when systemd cannot be asked.
 def unit_overview():
-    timers = timer_times(["kos-sync.timer", "kos-capture.timer"]) or {}
+    timers = timer_times(["kos-sync.timer", "kos-capture.timer", "kos-backup.timer"]) or {}
     overview = {}
-    for key in ("sync", "capture", "mcp"):
+    for key in ("sync", "capture", "backup", "mcp"):
         name = UNITS[key]
         entry = {"unit": name, "service": service_state(name + ".service")}
         if key != "mcp":

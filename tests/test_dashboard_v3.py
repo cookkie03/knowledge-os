@@ -102,6 +102,11 @@ def test_cancel_stops_the_unit_of_a_systemd_job_and_refuses_finished_ones(dashbo
     job_id = jobs.start(db, "ingest", [], "systemd", os.getpid())
     assert dashboard.post(f"/api/jobs/{job_id}/cancel")[0] == 200
     assert fake_system.stopped == ["kos-sync.service"]
+    backup_id = jobs.start(db, "backup", [], "systemd", os.getpid())
+    assert dashboard.post(f"/api/jobs/{backup_id}/cancel")[0] == 200
+    dream_id = jobs.start(db, "dream", [], "systemd", os.getpid())
+    assert dashboard.post(f"/api/jobs/{dream_id}/cancel")[0] == 200
+    assert fake_system.stopped[1:] == ["kos-backup.service", "kos-sync.service"]
     jobs.finish(db, job_id, "ok")
     assert dashboard.post(f"/api/jobs/{job_id}/cancel")[0] == 409
     assert dashboard.post("/api/jobs/9999/cancel")[0] == 404

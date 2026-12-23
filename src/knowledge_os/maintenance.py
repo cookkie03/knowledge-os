@@ -1,14 +1,16 @@
 """Maintenance operations: duplicate reports, backups and re-indexing."""
 
 import datetime
+import json
 import sqlite3
 from pathlib import Path
 
 import numpy as np
 
+from .backups import remove_stale_partials
 from .ingest.pipeline import IngestLock
 from .store import documents, vectors
-from .store.db import bump_generation, run_in_transaction, set_embedding_identity, set_meta
+from .store.db import bump_generation, generation, get_meta, run_in_transaction, set_embedding_identity, set_meta
 from .text import content_hash
 
 
@@ -139,6 +141,7 @@ def backup(db, config, keep=None):
     keep = int(config["backup"]["keep"] if keep is None else keep)
     folder = Path(config["data_dir"]) / "backups"
     folder.mkdir(parents=True, exist_ok=True)
+    remove_stale_partials(folder)
     moment = datetime.datetime.now()
     stamp = moment.strftime("%Y%m%d-%H%M%S")
     while (folder / f"kos-{stamp}.db").exists():
@@ -165,8 +168,8 @@ def backup(db, config, keep=None):
 # Re-embed every chunk and fact with the configured embedder, then record the
 # new embedding identity. Used after changing model or dimensions. Work is
 # done in batches, each in its own transaction; the identity is switched only
-# at the end, so an interrupted reindex is detected and can be resumed by
-# running it again from the start.
+# at the end, so an interrupted reindex is detected, and running it again
+# continues after the last batch written.
 def reindex(db, embedder, config, log=print, progress=None):
     # Exclusive like a full ingest: a timer run mixing old-model vectors into
     # a half re-embedded index would corrupt the snapshot.
@@ -178,16 +181,38 @@ def reindex(db, embedder, config, log=print, progress=None):
         lock.release()
 
 
+# What a reindex checkpoint is valid for: the same target model and an index
+# no other command has changed since (chunk ids can be reused after deletions).
+def _reindex_target(db, embedder):
+    return [embedder.model, embedder.dimensions, generation(db)]
+
+
+# Record the last chunk re-embedded (inside the transaction that wrote it).
+def _save_reindex_checkpoint(db, embedder, last_id):
+    set_meta(db, "reindex_checkpoint", json.dumps([_reindex_target(db, embedder), last_id]))
+
+
+# Chunk id to continue after: 0 starts from the beginning.
+def _reindex_checkpoint(db, embedder):
+    stored = get_meta(db, "reindex_checkpoint")
+    if not stored:
+        return 0
+    target, last_id = json.loads(stored)
+    return last_id if target == _reindex_target(db, embedder) else 0
+
+
 # Body of `reindex`, run under the ingest lock.
 # `progress(stage, done, total)`, when given, hears about every batch (ADR 7).
 def _reindex(db, embedder, log, progress=None):
     run_in_transaction(db, set_meta, "reindex_in_progress", "1")
     total = db.execute("SELECT COUNT(*) FROM chunks").fetchone()[0]
-    if progress is not None:
-        progress("re-embedding chunks", 0, total)
     batch = 64
-    last_id = 0
-    done = 0
+    last_id = _reindex_checkpoint(db, embedder)
+    done = db.execute("SELECT COUNT(*) FROM chunks WHERE id <= ?", (last_id,)).fetchone()[0]
+    if done:
+        log(f"continuing an interrupted reindex after {done} chunks")
+    if progress is not None:
+        progress("re-embedding chunks", done, total)
     while True:
         rows = db.execute("SELECT id, text FROM chunks WHERE id > ? ORDER BY id LIMIT ?", (last_id, batch)).fetchall()
         if not rows:
@@ -197,8 +222,9 @@ def _reindex(db, embedder, log, progress=None):
             texts.append(row["text"])
         matrix = embedder.embed_documents(texts)
 
-        # Write re-embedded chunk vectors.
+        # Write re-embedded chunk vectors and the checkpoint together.
         def write(db, rows=rows, matrix=matrix):
+            _save_reindex_checkpoint(db, embedder, rows[-1]["id"])
             for index, row in enumerate(rows):
                 db.execute("UPDATE chunks SET vector = ? WHERE id = ?", (matrix[index].tobytes(), row["id"]))
 
@@ -226,7 +252,7 @@ def _reindex(db, embedder, log, progress=None):
     # Finalize reindex and bump generation.
     def finish(db):
         set_embedding_identity(db, embedder.model, embedder.dimensions)
-        db.execute("DELETE FROM meta WHERE key = 'reindex_in_progress'")
+        db.execute("DELETE FROM meta WHERE key IN ('reindex_in_progress', 'reindex_checkpoint')")
         bump_generation(db)
 
     run_in_transaction(db, finish)

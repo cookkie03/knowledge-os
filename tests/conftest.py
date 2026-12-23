@@ -29,6 +29,12 @@ max_chars = 400
 [hooks]
 min_score = 0.3
 
+# Tests never wait for the memory of the machine they run on.
+[background]
+min_available_mb = 0
+max_memory_pressure = 100
+rest = 0
+
 [ingest]
 mass_delete_min_documents = 4
 

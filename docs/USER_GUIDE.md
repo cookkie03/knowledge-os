@@ -240,7 +240,13 @@ skipped without being read.
 
 The first run is the slow one, because every passage has to be embedded on the
 CPU. Expect about 1–4 seconds per chunk on a small machine. An interrupted run
-loses nothing: start it again and it continues.
+loses nothing: start it again and it continues, even in the middle of a long
+document.
+
+Indexing is deliberately calm. It waits when the machine is short of memory,
+gives way to searches and rests between passages, so it can run while you work.
+`kos status` says when a job is waiting and why. See "Running on a small
+machine" in section 9 to change this.
 
 There are two guards:
 
@@ -253,7 +259,14 @@ There are two guards:
 
 Secrets are removed before indexing: API keys, tokens, private keys, labelled
 passwords and credentials in URLs. They never reach the database, the embedder
-or an agent.
+or an agent. A key pasted with no label at all is recognised by how random it
+looks (20 or more characters mixing letters and digits). Hexadecimal keys are
+the exception: they look exactly like checksums, commit ids and UUIDs, which
+stay searchable, so an unlabelled one is not removed.
+
+A change to these rules applies to documents indexed from then on. To apply it
+to a source already indexed, run `kos ingest SOURCE --force`: it reads every
+document again, but only text that changed is embedded again.
 
 ## 5. Save your agent sessions and connect your agents
 
@@ -511,8 +524,9 @@ Only facts recorded after you turn it on are read. If the model is missing, slow
 or answers nonsense, the result of the rules stands. The outcome is in the
 `model` part of the dream report.
 
-The model runs only behind a check of the machine's free memory. This version
-does not include that check yet, so the report says `skipped`.
+Before each question Knowledge OS checks that the model fits in the free memory
+and unloads the embedding model. If there is no room for 10 minutes, the step
+stops, the report says why, and the next night goes on from there.
 
 ## 8. Duplicates
 
@@ -525,16 +539,18 @@ Use it to find the same notes copied across Drive, Notion and chats.
 
 ## 9. Operations
 
-`install.sh` enables two timers. Both catch up after a reboot.
+`install.sh` enables three timers. They catch up after a reboot.
 
 | Timer | When | What |
 |---|---|---|
-| `kos-sync.timer` | every night at 03:17 | `ingest`, then `dream`, then `backup`; a failed ingest does not stop the backup |
+| `kos-sync.timer` | every night at 03:17 | `ingest`, then `dream` |
+| `kos-backup.timer` | every night at 05:30 | `backup`, even when the sync failed or is still waiting |
 | `kos-capture.timer` | every 15 minutes | `kos capture`: saves new agent sessions |
 
 ```bash
 systemctl --user list-timers 'kos-*'
 journalctl --user -u kos-sync.service -n 50
+journalctl --user -u kos-backup.service -n 20
 journalctl --user -u kos-capture.service -n 20
 ```
 
@@ -550,6 +566,31 @@ journalctl --user -u kos-capture.service -n 20
 
 You can move the data with `KOS_DATA_DIR` or `data_dir` in the configuration.
 
+**A copy on another machine.** Backups are written next to the database, so
+they do not survive a broken disk. Give a folder on a mounted network share or
+another disk to keep a second copy of each one:
+
+```toml
+[backup]
+keep = 7                             # how many to keep, in both places; 0 keeps all
+target = "/mnt/nas/knowledge-os"     # create this folder yourself
+```
+
+The folder must be on another disk than the data directory and the system. That
+is how an unmounted share is noticed: `kos backup` then keeps the local copy,
+says what is wrong and exits with status 1. Use one folder for each machine,
+because old copies in it are deleted. The copies are not encrypted, and hold
+everything you indexed.
+
+`kos doctor` opens the newest backup in each place, runs SQLite's integrity
+check and compares its totals with the live database. It fails on a damaged or
+empty backup or a missing target, and warns when the newest one is older than
+48 hours or much smaller than the database. Over a slow network this can take
+some minutes.
+
+To restore from the target, copy the file into
+`~/.local/share/knowledge-os/backups/` and restore it as below.
+
 **Restoring a backup.** `kos restore kos-20261217-031700.db` shows the backup
 next to the live database and changes nothing; add `--yes` to restore. It
 refuses while an ingest runs, and refuses a damaged backup, one from a newer
@@ -560,7 +601,33 @@ the restored data at once. The dashboard's Jobs section offers the same.
 
 **Changing the embedding model.** Edit `[embedding] model` and `dimensions`.
 `kos ingest` then refuses to mix vectors from two models. Run `kos reindex`
-to embed everything again.
+to embed everything again. If it is interrupted, run it again and it continues.
+
+### Running on a small machine
+
+Ingest, capture, reindex and the nightly model questions wait instead of
+failing when there is no room, and use one model at a time (ADR 13):
+
+```toml
+[background]
+min_available_mb = 1000      # memory to leave to other programs
+max_memory_pressure = 20     # % of time programs may be stuck waiting for memory
+rest = 0.5                   # pause after each step, as a share of its duration
+```
+
+Raise `rest` for a cooler, quieter machine; set it to `0` for a first import on
+a machine nobody is using. A waiting job shows `waiting: ...` in `kos status`
+and in the dashboard. A capture started at the end of a session gives up after 10
+minutes (exit status 75) and the capture timer saves the session later.
+
+The systemd units also carry limits, in case something goes wrong: the nightly
+sync may use one CPU core, is slowed down above 2 GB of memory and killed at 3
+GB, and continues the next night. To change them, use
+`systemctl --user edit kos-sync.service`. Re-run `./install.sh` after an upgrade
+to install new unit files.
+
+Ollama is a separate service. On a machine with little memory, two settings of
+its own help: `OLLAMA_MAX_LOADED_MODELS=1` and `OLLAMA_NUM_PARALLEL=1`.
 
 ### Dashboard
 
@@ -587,6 +654,15 @@ Under the hits, "Diagnostics" shows where the time went (embedding the query,
 loading the index, finding the nearest chunks...), how many chunks were
 searched, and for each hit its dense score and whether the identifier boost
 raised it. They belong to that search only and are never stored.
+
+**Query history (optional, off by default).** With `[history] enabled = true`
+in `config.toml` (then restart the dashboard and `kos-mcp`), searches from the
+dashboard, `kos search` and the MCP `search` tool are kept in
+`<data_dir>/query-history.jsonl`, readable only by you, for `days` (default
+30) and up to `max_mb` (default 5). The prompt hook is never recorded. The
+History section lists them with their problems (no results, keyword fallback,
+low score, slow) and has "Delete history". Queries are scrubbed of secrets but
+are otherwise your own words on disk, and they are not part of backups (ADR 14).
 
 **MCP servers.** The Health card counts the running `kos mcp` processes: one
 per open Claude Code or Codex session, plus the shared `kos-mcp` server. After
@@ -667,6 +743,7 @@ the words of the prompt instead, without facts, and notes the fallback in
 | `kos doctor`: Ollama not reachable | start Ollama (`systemctl start ollama` or `ollama serve`) and pull the model in `[embedding] model` |
 | A session is missing from search | run `kos capture` and check `journalctl --user -u kos-capture.service`; the source must be in the configuration |
 | The prompt hook adds nothing | nothing cleared `min_score`, or Ollama was busy with an ingest past `timeout`; see `hooks.log` |
+| A job shows `waiting: ...` | it goes on by itself when there is room; close something, or lower `[background] min_available_mb` |
 | `another ingest is already running` | wait for it to finish (`kos status`), or check `systemctl --user list-units 'kos*'` |
 | `source ... would delete N of M documents` | a disk is unmounted or a token expired; fix the source, or pass `--allow-mass-delete` if the deletion is intended |
 | Drive: `rateLimitExceeded` | use your own rclone client ID (section 3) and run again; finished files are kept |

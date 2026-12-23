@@ -70,8 +70,15 @@ DEFAULTS = {
         "mass_delete_ratio": 0.5,
         "mass_delete_min_documents": 20,
     },
+    "background": {
+        "min_available_mb": 1000,
+        "max_memory_pressure": 20,
+        "rest": 0.5,
+    },
     "backup": {
         "keep": 7,
+        # Folder on another disk, such as a mounted NAS share; "" for none.
+        "target": "",
     },
     "dashboard": {
         "host": "127.0.0.1",
@@ -84,6 +91,14 @@ DEFAULTS = {
     },
     "mcp": {
         "allowed_hosts": [],
+    },
+    # Optional query history (ADR 14): off unless the owner switches it on.
+    "history": {
+        "enabled": False,
+        "days": 30,
+        "max_mb": 5,
+        "low_score": 0.5,
+        "slow_ms": 2000,
     },
     "sources": [],
 }
@@ -204,6 +219,51 @@ def _validate_llm(section):
         raise ConfigError("llm.enabled needs llm.model, the name of an installed Ollama model")
 
 
+# Validate the [background] table (ADR 13): three numbers, none negative. A
+# text value would otherwise fail in the middle of a nightly job.
+def _validate_background(section):
+    if not isinstance(section, dict):
+        raise ConfigError("[background] must be a table")
+    for key in ("min_available_mb", "max_memory_pressure", "rest"):
+        value = section.get(key)
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value < float("inf"):
+            raise ConfigError(f"background.{key} {value!r} must be a number, 0 or more")
+
+
+# Validate the [backup] table. The target is not resolved or looked at here:
+# every command loads the configuration, and none but the backup should wait
+# for a network share that does not answer.
+def _validate_backup(section):
+    if not isinstance(section, dict):
+        raise ConfigError("[backup] must be a table")
+    target = section.get("target")
+    if not isinstance(target, str):
+        raise ConfigError("backup.target must be a folder path")
+    if target and not os.path.isabs(os.path.expanduser(os.path.expandvars(target))):
+        raise ConfigError(f"backup.target {target!r} must be an absolute path")
+
+
+# Validate the [history] table (ADR 14); returns an error message or "".
+def _history_error(section):
+    if not isinstance(section, dict):
+        return "[history] must be a table"
+    if not isinstance(section.get("enabled"), bool):
+        return "history.enabled must be true or false"
+    days = section.get("days")
+    if isinstance(days, bool) or not isinstance(days, int) or not 1 <= days <= 3650:
+        return f"history.days {days!r} must be a whole number of days between 1 and 3650"
+    size = section.get("max_mb")
+    if isinstance(size, bool) or not isinstance(size, (int, float)) or not 0 < size <= 1024:
+        return f"history.max_mb {size!r} must be a number of megabytes above 0 and at most 1024"
+    low = section.get("low_score")
+    if isinstance(low, bool) or not isinstance(low, (int, float)) or not 0 <= low <= 1:
+        return f"history.low_score {low!r} must be a number between 0 and 1"
+    slow = section.get("slow_ms")
+    if isinstance(slow, bool) or not isinstance(slow, (int, float)) or slow <= 0:
+        return f"history.slow_ms {slow!r} must be a positive number of milliseconds"
+    return ""
+
+
 # Validate mcp.allowed_hosts: plain host names only. A scheme, path, port or
 # wildcard would silently never match the Host header the server compares it to.
 def _validate_allowed_hosts(hosts):
@@ -233,7 +293,12 @@ def load_config(path=None):
     _validate_sources(config["sources"])
     _validate_dashboard(config["dashboard"])
     _validate_llm(config["llm"])
+    _validate_background(config["background"])
+    _validate_backup(config["backup"])
     _validate_allowed_hosts(config["mcp"]["allowed_hosts"])
+    problem = _history_error(config["history"])
+    if problem:
+        raise ConfigError(problem)
     data_dir = os.environ.get("KOS_DATA_DIR") or config["data_dir"]
     config["data_dir"] = str(expand_path(data_dir))
     config["config_path"] = str(path)

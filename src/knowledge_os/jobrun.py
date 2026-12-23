@@ -14,6 +14,7 @@ import threading
 import time
 from contextlib import contextmanager
 
+from .background import Postponed
 from .store import jobs
 
 PROGRESS_SECONDS = 1.0
@@ -34,18 +35,30 @@ class Job:
         self._last_write = None
         self._last_stage = None
         self._pending = None
+        self._last = ("running", 0, 0)
 
     # Record progress. A new stage is always written; the same stage at most
     # once per PROGRESS_SECONDS. Skipped while the connection is inside a
     # transaction. A skipped value is kept and written by the next call or by
     # flush(), so the row always ends with the last value reported.
     def progress(self, stage, done=0, total=0):
+        self._last = (stage, done, total)
         now = time.monotonic()
         recent = self._last_write is not None and now - self._last_write < PROGRESS_SECONDS
         if (stage == self._last_stage and recent) or self.db.in_transaction:
             self._pending = (stage, done, total)
             return
         self._write(stage, done, total, now)
+
+    # Show that the job waits and why, keeping its counts; an empty reason
+    # brings the real stage back. Not throttled: waits are checked seconds apart.
+    def waiting(self, reason):
+        if self.db.in_transaction:
+            return
+        stage, done, total = self._last
+        if reason:
+            stage = jobs.WAITING_PREFIX + reason
+        self._write(stage, done, total, time.monotonic())
 
     # Write a pending progress value, if any (when the job ends).
     def flush(self):
@@ -88,6 +101,9 @@ def tracked(db, kind, args):
         yield job
     except KeyboardInterrupt:
         _close(db, job, "cancelled", "interrupted")
+        raise
+    except Postponed as error:
+        _close(db, job, "cancelled", f"postponed: {error}")
         raise
     except BaseException as error:
         _close(db, job, "failed", str(error) or type(error).__name__)

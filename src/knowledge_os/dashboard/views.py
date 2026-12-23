@@ -13,7 +13,7 @@ import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from .. import embedding_status, maintenance, memory
+from .. import backups, embedding_status, maintenance, memory
 from ..config import database_path
 from ..embedding import EmbeddingError, make_embedder
 from ..logfiles import tail
@@ -27,13 +27,12 @@ from .sources import masked_settings
 # Log names a client may ask for, and where each one is read from.
 FILE_LOGS = {"hooks": "hooks.log", "capture": "capture.log", "dashboard-jobs": "dashboard-jobs.log"}
 JOURNAL_LOGS = {"journal-sync": "sync", "journal-capture": "capture", "journal-mcp": "mcp",
-                "journal-dashboard": "dashboard"}
+                "journal-backup": "backup", "journal-dashboard": "dashboard"}
 MAX_LOG_LINES = 1000
 MAX_FACTS = 500
 MAX_FACT_TEXT_FILTER = 200
 FACT_STATUSES = ("candidate", "active", "superseded", "retired")
 
-BACKUP_WARN_HOURS = 48
 DISK_WARN_RATIO = 0.05
 EMBEDDER_CACHE_SECONDS = 60
 
@@ -226,8 +225,8 @@ def _status(sources, health_info, units):
     last_backup = health_info["backup"]["last"]
     if last_backup is None:
         warn.append("no backup yet")
-    elif _now() - datetime.fromisoformat(last_backup) > timedelta(hours=BACKUP_WARN_HOURS):
-        warn.append("last backup is older than 48 h")
+    elif _now() - datetime.fromisoformat(last_backup) > timedelta(hours=backups.WARN_HOURS):
+        warn.append(f"last backup is older than {backups.WARN_HOURS} h")
     if health_info["disk_total_bytes"] and health_info["disk_free_bytes"] / health_info["disk_total_bytes"] < DISK_WARN_RATIO:
         warn.append("less than 5% free disk")
     if bad:
@@ -348,7 +347,7 @@ def fingerprint(config, db):
         except FileNotFoundError:
             log_state.append((file_name, 0, 0))
     units = []
-    for key in ("sync", "capture"):
+    for key in ("sync", "capture", "backup"):
         state = system.service_state(system.UNITS[key] + ".service")
         units.append(state["active_state"] if state else None)
     return {

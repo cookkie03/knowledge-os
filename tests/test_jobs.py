@@ -163,5 +163,5 @@ def test_shipped_units_mark_their_jobs_as_systemd():
     from pathlib import Path
 
     units = Path(__file__).parent.parent / "deploy" / "systemd"
-    for name in ("kos-sync.service", "kos-capture.service"):
+    for name in ("kos-sync.service", "kos-capture.service", "kos-backup.service"):
         assert "Environment=KOS_JOB_ORIGIN=systemd" in (units / name).read_text(encoding="utf-8")

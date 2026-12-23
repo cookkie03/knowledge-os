@@ -4,6 +4,7 @@ import json
 
 from ..text import now_iso
 from .db import MissingVectorError, bump_generation, run_in_transaction
+from .links import replace_links
 
 
 # Map uri -> fingerprint for one source. The ingest compares these with the
@@ -43,6 +44,21 @@ def existing_chunk_hashes(db, hashes):
         for row in db.execute(f"SELECT hash FROM chunks WHERE hash IN ({marks})", part):
             found.add(row["hash"])
     return found
+
+
+# Checkpoint of a long document: store some of its chunks before the document
+# itself, so that an interrupted run does not embed them again (ADR 13). Until
+# the document is written they belong to no document: searches skip them and
+# collect_garbage removes them.
+def store_chunks(db, chunks, vectors):
+    return run_in_transaction(db, _store_chunks, chunks, vectors)
+
+
+# Insert chunks that are not stored yet. A concurrent capture may have added one.
+def _store_chunks(db, chunks, vectors):
+    for chunk in chunks:
+        db.execute("INSERT OR IGNORE INTO chunks (hash, text, vector) VALUES (?, ?, ?)",
+                   (chunk["hash"], chunk["text"], vectors[chunk["hash"]]))
 
 
 # Insert or replace one document with its ordered chunks.
@@ -98,6 +114,8 @@ def _write_document(db, source, doc, fingerprint, content_hash, chunks, vectors)
             "INSERT INTO document_chunks (document_id, position, chunk_id) VALUES (?, ?, ?)",
             (document_id, position, found["id"]),
         )
+    # The document's explicit links (issue #39), replaced with it.
+    replace_links(db, document_id, doc.get("links"))
     bump_generation(db)
     return document_id
 

@@ -1,5 +1,5 @@
 [Unit]
-Description=Knowledge OS nightly sync (ingest, memory consolidation, backup)
+Description=Knowledge OS nightly sync (ingest, memory consolidation)
 After=network-online.target
 Wants=network-online.target
 
@@ -7,13 +7,27 @@ Wants=network-online.target
 Type=oneshot
 Nice=10
 IOSchedulingClass=idle
+# Second line of defence (ADR 13): kos already waits for memory and rests
+# between units of work. MemoryHigh slows the job down well before MemoryMax
+# kills it; a run peaks at about 1.4G, file cache included. CPUQuota is
+# one of the machine's cores, CPUWeight lets everything else go first, and the
+# kernel prefers this job as a victim over a program in use. Embedding runs
+# inside Ollama and is not covered by these limits.
+CPUQuota=100%
+CPUWeight=20
+MemoryHigh=2G
+MemoryMax=3G
+MemorySwapMax=1G
+# A step killed for memory must not skip the next ones; it goes on tomorrow.
+OOMPolicy=continue
+OOMScoreAdjust=500
 # install.sh writes the PATH it ran with, so tools like rclone are found.
 Environment=PATH=@PATH@
 # Recorded as the origin of the jobs this unit runs (ADR 7).
 Environment=KOS_JOB_ORIGIN=systemd
-# A failing source must not skip consolidation and backup: "-" ignores the
+# The backup has a unit of its own, so a job that waits here for memory never
+# holds it up. A failing source must not skip consolidation: "-" ignores the
 # exit status of each step, and every step logs its own result to journald.
 ExecStart=-@KOS@ ingest
-ExecStart=-@KOS@ dream
-ExecStart=@KOS@ backup
+ExecStart=@KOS@ dream
 TimeoutStartSec=infinity

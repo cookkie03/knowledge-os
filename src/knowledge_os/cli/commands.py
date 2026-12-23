@@ -3,12 +3,11 @@
 import sys
 from pathlib import Path
 
-from .. import dreaming, maintenance, memory, restore
+from .. import backups, dreaming, maintenance, memory, query_history, restore
 from ..agents import hooks, integrations
 from ..ingest import pipeline
 from ..ingest.sources import SESSION_TYPES
-from ..search import search
-from ..store import documents, runs
+from ..store import documents, jobs, runs
 from ..text import preview
 from .output import log, print_json
 
@@ -18,6 +17,7 @@ def cmd_ingest(args, runtime):
     results = pipeline.run(
         runtime["db"], runtime["embedder"], runtime["config"], names=args.sources or None, log=log,
         force=args.force, allow_mass_delete=args.allow_mass_delete, limit=args.limit, progress=_progress(args),
+        background=runtime["background"],
     )
     if args.json:
         print_json(results)
@@ -72,7 +72,8 @@ def cmd_capture(args, runtime):
         log("capture: no session sources configured")
         return 0
     results = pipeline.run(runtime["db"], runtime["embedder"], config, names=names, log=log,
-                         targeted=True, only=args.items or None, progress=_progress(args))
+                         targeted=True, only=args.items or None, progress=_progress(args),
+                         background=runtime["background"])
     _summary(args, _results_summary(results))
     log(f"capture {' '.join(args.items) or 'all sessions'}: {results}")
     return _exit_status(results)
@@ -82,8 +83,9 @@ def cmd_capture(args, runtime):
 def cmd_status(args, runtime):
     summary = runs.source_summary(runtime["db"])
     totals = runs.totals(runtime["db"])
+    running = jobs.list_jobs(runtime["db"], status="running")
     if args.json:
-        print_json({"totals": totals, "sources": summary})
+        print_json({"totals": totals, "sources": summary, "running_jobs": running})
         return 0
     print(f"{totals['documents']} documents, {totals['chunks']} chunks ({totals['chunk_links']} links), {totals['live_facts']} live facts")
     configured = []
@@ -98,6 +100,9 @@ def cmd_status(args, runtime):
         error = f"  error: {run['error']}" if run.get("error") else ""
         marker = "" if name in configured else "  (not in config)"
         print(f"  {name:18} {entry['documents']:7} docs {entry['chunks']:8} chunks  {state} {when}{error}{marker}")
+    for job in running:
+        count = f" {job['done']}/{job['total']}" if job["total"] else ""
+        print(f"job #{job['id']} {job['kind']}: {job['stage'] or 'starting'}{count}")
     return 0
 
 
@@ -113,9 +118,9 @@ def _print_hits(hits):
 
 # Search the knowledge base.
 def cmd_search(args, runtime):
-    hits = search(runtime["db"], runtime["embedder"], runtime["config"], args.query, k=args.k,
-                  sources=args.source, kinds=args.kind, since=args.since,
-                  mode="keyword" if args.keyword else "semantic", context=args.context)
+    hits = query_history.search_and_record("cli", runtime["db"], runtime["embedder"], runtime["config"], args.query,
+                                           k=args.k, sources=args.source, kinds=args.kind, since=args.since,
+                                           mode="keyword" if args.keyword else "semantic", context=args.context)
     facts = [] if args.keyword else memory.recall(runtime["db"], runtime["embedder"], args.query, k=3,
                                                    min_score=runtime["config"]["hooks"]["min_score"])
     if args.json:
@@ -215,8 +220,14 @@ def cmd_facts(args, runtime):
 
 # Run one dreaming cycle.
 def cmd_dream(args, runtime):
+    settings = runtime["config"]["llm"]
+
+    # Asked before every question to the local model (ADR 13).
+    def may_continue():
+        return runtime["background"].may_continue(settings["model"], settings["url"])
+
     report = dreaming.dream(runtime["db"], runtime["config"], runtime["embedder"].dimensions,
-                            progress=_progress(args))
+                            progress=_progress(args), may_continue=may_continue)
     print_json(report)
     _summary(args, f"{len(report['promoted'])} promoted, {len(report['superseded'])} superseded, "
                    f"{len(report['review'])} to review, model {report['model']['status']}")
@@ -246,11 +257,16 @@ def cmd_duplicates(args, runtime):
     return 0
 
 
-# Create a database backup.
+# Create a database backup, then copy it to `backup.target` when one is set. A
+# failed copy fails the command, but the local backup stays.
 def cmd_backup(args, runtime):
     path = maintenance.backup(runtime["db"], runtime["config"], keep=args.keep)
     print(path)
     _summary(args, f"wrote {Path(path).name}")
+    copy = backups.copy_to_target(runtime["config"], path, keep=args.keep)
+    if copy is not None:
+        print(copy)
+        _summary(args, f"wrote {Path(path).name}, copied to the backup target")
     return 0
 
 

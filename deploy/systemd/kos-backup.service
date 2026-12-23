@@ -1,0 +1,21 @@
+[Unit]
+Description=Knowledge OS nightly backup
+
+[Service]
+Type=oneshot
+Nice=10
+IOSchedulingClass=idle
+# A backup copies the database page by page, so it needs little memory of its
+# own (ADR 13).
+CPUQuota=100%
+CPUWeight=20
+MemoryHigh=1G
+MemoryMax=2G
+MemorySwapMax=512M
+OOMScoreAdjust=500
+Environment=PATH=@PATH@
+# Recorded as the origin of the jobs this unit runs (ADR 7).
+Environment=KOS_JOB_ORIGIN=systemd
+ExecStart=@KOS@ backup
+# A network share that stops answering must not block the next nights.
+TimeoutStartSec=2h

@@ -18,7 +18,7 @@ from knowledge_os import search
 from knowledge_os.ingest import pipeline
 from knowledge_os.ingest.sources import notion, notion_api
 from knowledge_os.ingest.sources.notion_text import page_id, strip_signatures
-from knowledge_os.store import documents
+from knowledge_os.store import documents, links
 
 EDITED = "2026-01-01T10:00:00.000Z"
 LATER = "2026-01-02T10:00:00.000Z"
@@ -316,6 +316,31 @@ def test_connection_check_says_what_is_shared(setup):
 
 
 # -------------------------------------------------------------------- content
+
+
+# Explicit links (issue #39): relation values, read whole even when the page
+# response cuts them short, and page links in the body, keyed by page id.
+def test_relations_and_page_links_become_explicit_links(api, setup):
+    rt, (space,) = setup("alpha")
+    space.database(30, 31, "Tasks", {"type": "workspace", "workspace": True})
+    space.page(1, "Greenhouse", f'See <page url="https://app.notion.com/p/{uid(2).replace("-", "")}">the heater</page>.')
+    space.page(3, "Shed", "Tools.")
+    space.properties["rel%3A"] = [{"type": "relation", "relation": {"id": uid(number)}} for number in (1, 3, 40)]
+    space.page(2, "Fix the heater", "Before winter.", row_of=31, properties={
+        "Project": {"id": "rel%3A", "type": "relation", "relation": [{"id": uid(1)}], "has_more": True}})
+    ingest(rt)
+    resolved = {}
+    for row in links.resolved_links(rt["db"]):
+        source = rt["db"].execute("SELECT title FROM documents WHERE id = ?", (row["document_id"],)).fetchone()
+        target = None
+        if row["target_id"] is not None:
+            target = rt["db"].execute("SELECT title FROM documents WHERE id = ?", (row["target_id"],)).fetchone()["title"]
+        resolved[(source["title"], row["target"])] = target
+    digits = {number: uid(number).replace("-", "") for number in (1, 2, 3, 40)}
+    assert resolved[("Fix the heater", digits[1])] == "Greenhouse"
+    assert resolved[("Fix the heater", digits[3])] == "Shed"  # beyond the first page of values
+    assert resolved[("Fix the heater", digits[40])] is None  # a page the integration cannot see
+    assert resolved[("Greenhouse", digits[2])] == "Fix the heater"
 
 
 def test_row_properties_relations_and_place_reach_the_search_results(api, setup):
