@@ -284,7 +284,7 @@ src/knowledge_os/
     sources/        one adapter per source type (scan + load)
   search.py         dense retrieval, identifier boost, same-document context
   memory.py         facts: remember, recall, confirm, retire, supersede
-  dreaming.py       nightly consolidation; conflicts.py, validity.py: its rules
+  dreaming.py       nightly consolidation; conflicts.py, statements.py, validity.py: its rules
   review.py         decisions on proposed changes
   backups.py        copy to the backup target, check of the newest backup
   maintenance.py    duplicate reports, backups, re-indexing

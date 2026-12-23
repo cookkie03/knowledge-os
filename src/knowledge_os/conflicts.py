@@ -10,7 +10,7 @@ a negation (ADR 11), so nothing is ever resolved on similarity alone.
 import re
 
 from . import validity
-from .text import normalize
+from .statements import is_negation, several_values, single_value, split_copula, words_of
 
 CONTRADICTION = "contradiction"
 UPDATE = "update"
@@ -18,29 +18,9 @@ SUPERSESSION = "supersession"
 RETRACTION = "retraction"
 DUPLICATE = "duplicate"
 
-_ARTICLES = {"the", "a", "an", "il", "lo", "la", "i", "gli", "le", "un", "uno", "una"}
-_NEGATIONS = {"not", "no", "never", "cannot", "non", "mai"}
 # Words that only accompany a negation ("does not", "no longer", "non ... più").
 _NEGATION_HELPERS = {"do", "does", "did", "longer", "anymore", "più"}
 _NO_LONGER = {"longer", "anymore", "più"}
-_STRIPPED = ".,;:!?()[]{}\"'`"
-# "Subject is value", "Subject: value", "Subject = value". Plural verbs are
-# left out: "the admins are X" and "the admins are Y" can both be true.
-_SUBJECT = re.compile(r"^(.+?)(?:\s+(?:is|è)\s+|:\s+|\s+=\s+)(.+)$")
-
-
-# Words of a statement, lower case, without punctuation and articles.
-def _words(core):
-    words = []
-    for word in normalize(core).casefold().split():
-        word = word.strip(_STRIPPED)
-        if word and word not in _ARTICLES:
-            words.append(word)
-    return words
-
-
-def _is_negation(word):
-    return word in _NEGATIONS or word.endswith("n't")
 
 
 # The statement without its negation, for "uses tabs" against "does not use
@@ -48,24 +28,10 @@ def _is_negation(word):
 def _without_negation(words):
     kept = []
     for word in words:
-        if _is_negation(word) or word in _NEGATION_HELPERS:
+        if is_negation(word) or word in _NEGATION_HELPERS:
             continue
         kept.append(word[:-1] if len(word) > 3 and word.endswith("s") else word)
     return kept
-
-
-# Split "The API port is 8080" into (["api", "port"], "8080"). None when the
-# statement has another form, or a subject of one word: "the user is X" and
-# "the user is Y" usually describe two different attributes.
-def subject_and_value(core):
-    found = _SUBJECT.match(normalize(core).casefold())
-    if not found:
-        return None
-    subject = _words(found.group(1))
-    value = " ".join(_words(found.group(2)))
-    if len(subject) < 2 or not value or _is_negation(value.split()[0]):
-        return None
-    return subject, value
 
 
 # True when two values are the same text apart from their numbers ("8080" and
@@ -77,6 +43,28 @@ def _same_kind_of_number(first, second):
     return re.sub(r"\d+", "0", first) == re.sub(r"\d+", "0", second)
 
 
+# Whether two statements give different values of the same thing, as a pair:
+# (same subject, certainly the same attribute). The second one opens the way to
+# the automatic rule, so only "subject is value" with a subject of two words or
+# more can set it (ADR 15).
+def _same_subject(old_core, new_core):
+    old, new = split_copula(old_core), split_copula(new_core)
+    if old and new and old[0] == new[0]:
+        numbers = _same_kind_of_number(old[1], new[1])
+        # "The user is X" and "the user is Y" usually describe two attributes,
+        # so a subject of one word counts only when just a number changes.
+        if len(old[0]) > 1:
+            return True, numbers
+        if numbers:
+            return True, False
+    old, new = single_value(old_core), single_value(new_core)
+    if old and new and old[0] == new[0]:
+        # "Milano" and "Milano Lambrate" can both be true.
+        shared = min(len(old[1]), len(new[1]))
+        return old[1][:shared] != new[1][:shared], False
+    return False, False
+
+
 # True when `shorter` appears in `longer` in the same order, and the extra
 # words carry neither a negation nor a number.
 def _is_refinement(shorter, longer):
@@ -84,7 +72,7 @@ def _is_refinement(shorter, longer):
     for word in longer:
         if position < len(shorter) and word == shorter[position]:
             position += 1
-        elif _is_negation(word) or re.search(r"\d", word):
+        elif is_negation(word) or re.search(r"\d", word):
             return False
     return position == len(shorter)
 
@@ -140,8 +128,8 @@ def compare(first, second, similar, today):
     older, newer = first, second
     old_core = validity.from_text(first["text"])["core"]
     new_core = validity.from_text(second["text"])["core"]
-    old_words = _words(old_core)
-    new_words = _words(new_core)
+    old_words = words_of(old_core)
+    new_words = words_of(new_core)
 
     if old_words == new_words:
         if _dates_differ(first, second):
@@ -149,24 +137,23 @@ def compare(first, second, similar, today):
                             "(a retroactive correction?)", "supersede")
         return _finding(older, newer, DUPLICATE, "same statement in other words", "duplicate")
 
-    old_negated = any(_is_negation(word) for word in old_words)
-    new_negated = any(_is_negation(word) for word in new_words)
+    old_negated = any(is_negation(word) for word in old_words)
+    new_negated = any(is_negation(word) for word in new_words)
     if old_negated != new_negated and _without_negation(old_words) == _without_negation(new_words):
         if new_negated and _NO_LONGER & set(new_words):
             return _finding(older, newer, RETRACTION, "the newer fact says the older one no longer holds", "supersede")
         return _finding(older, newer, CONTRADICTION, "one fact is the negation of the other")
 
-    old_split = subject_and_value(old_core)
-    new_split = subject_and_value(new_core)
-    same_subject = bool(old_split and new_split and old_split[0] == new_split[0])
+    same_subject, same_attribute = _same_subject(old_core, new_core)
     if not same_subject and not similar:
         return None
     if _is_refinement(old_words, new_words) or _is_refinement(new_words, old_words):
         return _finding(older, newer, DUPLICATE, "one statement adds detail to the other", "duplicate")
+    if not same_subject and several_values(old_core, new_core):
+        return None  # "usa Python" and "usa Rust": similar, but both can be true
 
     older, newer = _world_order(first, second)
-    return _changed_value(older, newer, same_subject,
-                          same_subject and _same_kind_of_number(old_split[1], new_split[1]), today)
+    return _changed_value(older, newer, same_subject, same_attribute, today)
 
 
 # True when both facts give a date and the dates disagree.

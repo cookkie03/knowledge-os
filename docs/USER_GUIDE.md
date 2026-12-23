@@ -525,6 +525,13 @@ When a new fact conflicts with one you already have, both are kept and both
 become **contested**: `recall`, `search` and the context hooks show each with the
 other, its origin and its dates, until you decide.
 
+Without a model, a conflict is recognised between nearly identical sentences,
+between a sentence and its negation, and between two values of the same subject:
+"The API port is ...", and in Italian "... si trova a Milano", "... vive a
+Milano", "... si chiama ...", "... usa vim come editor", "... preferisce il tè al
+caffè". "Il team usa Python" and "Il team usa Rust" can both be true, so they are
+not a conflict.
+
 Only one case is settled without you: both facts have the form "subject is
 value" with the same subject and scope, the values differ only in their numbers,
 the new one says since when it holds, that day has come, and you stated or

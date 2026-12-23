@@ -37,7 +37,8 @@ that are both true overlap with them, so no threshold separates the two.
 2. **Two facts are compared** when they have the same scope and periods that may
    overlap, and one of these holds: similarity reaches the threshold; both have
    the form "subject is value" (also "subject: value") with the same subject of
-   two words or more; or one is the negation of the other.
+   two words or more; both have the same Italian form of the
+   table below; or one is the negation of the other.
 3. **Kinds.** An explicit later start makes an *update*; a later confirmed
    statement without a date, a *supersession*; "no longer", a *retraction*; the
    same words or added detail, a *duplicate*; the rest, including a start
@@ -52,6 +53,32 @@ that are both true overlap with them, so no threshold separates the two.
    same form also fits "The staging server is offline".
 5. **A decision is final for its pair.** The key of a proposal is the pair of
    facts, so a rejected proposal is not opened again.
+
+## Italian forms (added 2026-12-23)
+
+"Subject is value" misses how Italian states most facts: "La serra si trova a
+Milano" and "La serra si trova a Genova" were not compared. `statements.py` reads
+these forms, also with a subject of one word and in the first person ("Vivo a
+Milano"):
+
+| Form | Compared when |
+|---|---|
+| "si trova", "è situato/a", "ha sede" + place | both name a city, or both a street |
+| "vive", "abita", "risiede" + place | the same |
+| "si chiama" + name | always |
+| "usa", "utilizza", "preferisce" + X "come" role | same role |
+| "preferisce" X "a" Y, "usa" X "al posto di" Y | the same two alternatives, in the opposite order |
+| one-word subject + "è" / "is" + value | only the numbers differ ("La porta è 8080") |
+
+A verb that takes several values is not a conflict by itself. "Usa Python" and
+"usa Rust" are left alone even when their embeddings are close, unless one says
+"solo" or "sempre". Also left alone: a city against a region or a street, a
+place with a condition ("d'estate"), lists ("a Milano e a Genova"), "anche",
+and vague subjects ("un cliente").
+
+A city is recognised by its capital letter. "In Italia" and "in Francia" are not
+compared, because "in Italia" and "in Lombardia" have the same form and are both
+true. These forms always go to review: the automatic rule of point 4 is unchanged.
 
 ## Differences from Graphiti
 

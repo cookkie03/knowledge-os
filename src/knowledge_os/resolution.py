@@ -10,7 +10,7 @@ from .store import facts, proposals
 from .text import now_iso
 
 # Version of the comparison rules, recorded on every proposal they open.
-RULES = "rules-1"
+RULES = "rules-2"
 AUTOMATIC = "rule: later start from a confirmed source"
 
 
@@ -93,7 +93,7 @@ def reconsider(db, proposal_id):
     proposal = proposals.get(db, proposal_id)
     if proposal["status"] != proposals.OPEN or proposal["kind"] not in proposals.CONTESTING_KINDS:
         return None
-    if proposal["process"] != RULES:
+    if not proposal["process"].startswith("rules-"):
         return None  # only the rules may lead to an automatic change, never a pair a model found
     pair = load_pair(db, proposal["fact_id"], proposal["other_id"])
     # The pair was already judged worth comparing when the proposal was opened.
