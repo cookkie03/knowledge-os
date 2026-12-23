@@ -113,11 +113,11 @@ def candidates(shift, passage, outcome):
 
 
 # Read as many new chunks as the shift allows and return what was done:
-# {"read" (chunks), "proposed", "reinforced" (proposal ids), "discarded"
-# (statements), "failed" (passages without a usable answer), "stopped"}. The
-# proposals of a chunk and the new position commit together.
+# {"read" (chunks), "proposed", "reinforced" (proposal ids), "restated" (fact ids),
+# "discarded" (statements), "failed" (passages without a usable answer),
+# "stopped"}. The proposals of a chunk and the new position commit together.
 def run(db, shift):
-    outcome = {"read": 0, "proposed": [], "reinforced": [], "discarded": 0, "failed": 0, "stopped": ""}
+    outcome = {"read": 0, "proposed": [], "reinforced": [], "restated": [], "discarded": 0, "failed": 0, "stopped": ""}
     after = position(db, POSITION)
     run_in_transaction(db, set_meta, POSITION, after)
 

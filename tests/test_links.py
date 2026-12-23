@@ -160,5 +160,5 @@ def test_an_older_database_gains_the_links_table(tmp_path):
     db.execute("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
     db.execute("INSERT INTO meta VALUES ('schema_version', '2')")
     ensure_schema(db)
-    assert int(get_meta(db, "schema_version")) == SCHEMA_VERSION == 4
+    assert int(get_meta(db, "schema_version")) == SCHEMA_VERSION == 5
     assert db.execute("SELECT COUNT(*) FROM document_links").fetchone()[0] == 0

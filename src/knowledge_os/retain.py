@@ -13,14 +13,15 @@ Each reader keeps its own position, saved in the same transaction as the
 proposals of a chunk, so an interruption neither repeats nor loses work.
 """
 
+import datetime
 import re
 
 from . import cues
 from .memory import fact_hash
 from .scrub import scrub
-from .store import documents, proposals
+from .store import documents, fact_sources, facts, proposals
 from .store.db import get_meta, run_in_transaction, set_meta
-from .text import normalize
+from .text import normalize, now_iso
 
 PROCESS = "cues-1"
 KIND = "new-fact"
@@ -33,6 +34,8 @@ MAX_PER_CHUNK = 3
 # Reading waits while this many proposed facts are undecided. It goes on from
 # the same place, so nothing is lost and the queue stays readable.
 MAX_WAITING = 50
+# How the event of a fact restated in a later session begins.
+RESTATED = "restated in a session"
 
 _SPEAKER = re.compile(r"^\*\*(User|Assistant):\*\* ?")
 _FENCE = re.compile(r"^\s*(```|~~~)")
@@ -110,12 +113,14 @@ def next_chunk(db, after):
 def _sources(db, chunk_id):
     sources = []
     project = None
+    chunk_hash = db.execute("SELECT hash FROM chunks WHERE id = ?", (chunk_id,)).fetchone()["hash"]
     for entry in documents.provenance(db, [chunk_id]).get(chunk_id, []):
         if entry["kind"] != "transcript" or len(sources) >= MAX_SOURCES:
             continue
         project = project or entry["meta"].get("cwd")
-        sources.append({"chunk_id": chunk_id, "document_id": entry["id"], "source": entry["source"],
-                        "uri": entry["uri"], "title": entry["title"], "date": entry["updated_at"]})
+        sources.append({"chunk_id": chunk_id, "chunk_hash": chunk_hash, "document_id": entry["id"], "source": entry["source"],
+                        "uri": entry["uri"], "title": entry["title"], "date": entry["updated_at"],
+                        "began": entry["created_at"]})
     return sources, project
 
 
@@ -130,13 +135,53 @@ def _quoted(db, chunk_id):
     return quoted
 
 
+# A moment as a datetime, or None when it is missing, malformed or without a
+# time zone, and so cannot be compared.
+def _moment(text):
+    try:
+        moment = datetime.datetime.fromisoformat(text or "")
+    except ValueError:
+        return None
+    return moment if moment.tzinfo else None
+
+
+# True when every session began after the fact was last stated or confirmed in
+# another way. A session already open at that moment is probably the one in which
+# it was done, and a session without a start could be.
+def _independent(db, fact_id, evidence):
+    row = db.execute(
+        "SELECT MAX(at) FROM fact_events WHERE fact_id = ? AND event IN ('created', 'reinforced', 'promoted', "
+        "'confirmed') AND detail NOT LIKE ?", (fact_id, RESTATED + "%")).fetchone()
+    stated = _moment(row[0])
+    for entry in evidence:
+        began = _moment(entry["began"])
+        if began is None or stated is None or began <= stated:
+            return False
+    return True
+
+
+# Record a session as a source of a stored fact. It counts as one more piece of
+# evidence only when it is independent and the fact does not cite it yet; what
+# the model found never counts, because the model cannot change a fact (ADR 12).
+# Returns True when a source was new.
+def _support(db, fact_id, evidence, process, counts):
+    counts = counts and not fact_sources.cites(db, fact_id, evidence) and _independent(db, fact_id, evidence)
+    if not fact_sources.add(db, fact_id, evidence):
+        return False
+    if counts:
+        db.execute("UPDATE facts SET evidence = evidence + 1, updated_at = ? WHERE id = ?", (now_iso(), fact_id))
+        facts.event(db, fact_id, "reinforced", f"{RESTATED}, {process}")
+    return True
+
+
 # Store what a reader found in one chunk, inside the caller's transaction. `found`
 # holds {"text", "quote", "confidence", "category", "in_project"}; the last two
-# are optional. Ids of the proposals opened or reinforced go into `outcome`.
+# are optional. Ids of the proposals opened or reinforced, and of the stored facts
+# that gained a source (`restated`), go into `outcome`.
 #
-# A statement already stored as a fact is skipped: the session is often the one
-# in which it was stored, so it is no independent evidence. One that was retired
-# or superseded is skipped too, because somebody already decided about it.
+# A statement already stored as a fact is not proposed: the session becomes a
+# source of that fact (`_support`). One that was retired or superseded is
+# skipped, because somebody already decided about it.
 def record(db, chunk, found, process, reason, outcome, model=""):
     sources, project = _sources(db, chunk["id"])
     if not sources:
@@ -145,16 +190,21 @@ def record(db, chunk, found, process, reason, outcome, model=""):
     for candidate in found:
         digest = fact_hash(candidate["text"])
         key = f"{KIND}:{digest}"
-        if db.execute("SELECT 1 FROM facts WHERE hash = ?", (digest,)).fetchone():
-            continue
-        quote = normalize(candidate["quote"]).casefold()
-        if any(other != key and (quote in known or known in quote) for known, other in quoted.items()):
-            continue
         # Where the quotation is in the chunk, or None when scrubbing or line
         # breaks changed it.
         start = chunk["text"].find(candidate["quote"])
         span = {"start": start, "end": start + len(candidate["quote"])} if start >= 0 else {"start": None, "end": None}
         evidence = [dict(source, quote=candidate["quote"], **span) for source in sources]
+        stored = db.execute("SELECT * FROM facts WHERE hash = ? ORDER BY id", (digest,)).fetchall()
+        if stored:
+            for fact in stored:
+                if (fact["status"] in facts.LIVE_STATUSES and facts.scope_applies(fact["scope"], project)
+                        and _support(db, fact["id"], evidence, process, counts=not model)):
+                    outcome["restated"].append(fact["id"])
+            continue
+        quote = normalize(candidate["quote"]).casefold()
+        if any(other != key and (quote in known or known in quote) for known, other in quoted.items()):
+            continue
         in_project = bool(candidate.get("in_project") and project)
         proposal_id = proposals.add(
             db, key, KIND, process, evidence=evidence, model=model, reason=reason, confidence=candidate["confidence"],
@@ -181,9 +231,10 @@ def _announced(text):
 
 
 # Read every new chunk with the rules. Returns {"process", "read" (chunks),
-# "proposed", "reinforced" (proposal ids), "stopped" ("" or the reason)}.
+# "proposed", "reinforced" (proposal ids), "restated" (fact ids), "stopped" (""
+# or the reason)}.
 def run(db):
-    outcome = {"process": PROCESS, "read": 0, "proposed": [], "reinforced": [], "stopped": ""}
+    outcome = {"process": PROCESS, "read": 0, "proposed": [], "reinforced": [], "restated": [], "stopped": ""}
     after = position(db, POSITION)
     run_in_transaction(db, set_meta, POSITION, after)
 

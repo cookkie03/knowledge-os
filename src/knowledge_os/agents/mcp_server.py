@@ -19,7 +19,7 @@ from mcp.types import ToolAnnotations
 from .. import __version__, maintenance, memory, query_history
 from ..config import is_loopback
 from ..runtime import open_runtime
-from ..store import documents, runs
+from ..store import documents, fact_sources, runs
 
 INSTRUCTIONS = """\
 Knowledge OS is the user's personal, local knowledge base: past ChatGPT and Claude
@@ -113,10 +113,11 @@ def build_server(runtime=None):
         A fact with contested=true disagrees with the facts listed in its `conflicts`:
         weigh both, with their origin and dates, and do not state either as certain.
         `valid_from` and `valid_to` say when a fact holds, and applies_now=false marks one
-        that does not hold today.
+        that does not hold today. `sources` lists up to 5 passages a fact comes from, the
+        last recorded first; `document_id` is null when that document is no longer indexed.
         """
         with lock:
-            return memory.recall(db, embedder, query, k=max(1, min(int(k), 20)), scope=scope)
+            return fact_sources.attach(db, memory.recall(db, embedder, query, k=max(1, min(int(k), 20)), scope=scope))
 
     # Remember tool: store a durable fact.
     @server.tool(annotations=WRITE)
@@ -155,9 +156,13 @@ def build_server(runtime=None):
     # List tool: return stored facts.
     @server.tool(annotations=READ_ONLY)
     def list_facts(status: str | None = None, category: str | None = None, limit: int = 50) -> list[dict]:
-        """List stored facts, newest first, optionally filtered by status or category."""
+        """List stored facts, newest first, optionally filtered by status or category.
+
+        Each fact has its `sources`, as in `recall`.
+        """
         with lock:
-            return memory.list_facts(db, status=status, category=category, limit=max(1, min(int(limit), 500)))
+            facts = memory.list_facts(db, status=status, category=category, limit=max(1, min(int(limit), 500)))
+            return fact_sources.attach(db, facts)
 
     # List tool: return source summaries.
     @server.tool(annotations=READ_ONLY)
