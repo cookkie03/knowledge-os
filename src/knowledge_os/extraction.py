@@ -6,8 +6,9 @@ pasted machine output are not statements of the user. For each passage:
 
 1. the model copies the sentences that state something durable, and rewrites
    each as a statement that can be understood alone;
-2. two yes/no questions check each statement: is it what the sentence says, and
-   will it still matter in some months?
+2. one question checks each statement: is it what the sentence says? Whether it
+   is worth keeping is for the reviewer: asked "will it still matter in six
+   months?", a small model said no to nearly everything, allergies included.
 
 What passes becomes a proposal of kind ``new-fact``, with the quotation and the
 documents it comes from. It is not a fact: `recall` does not return it, and it
@@ -26,7 +27,7 @@ from .store import documents, proposals
 from .store.db import get_meta, run_in_transaction, set_meta
 from .text import normalize
 
-PROCESS = "extraction-2"
+PROCESS = "extraction-3"
 KIND = "new-fact"
 # The last chunk read. Chunk ids grow, so a session that continues only has
 # its new chunks read.
@@ -56,6 +57,9 @@ CHECK = {
     "type": "object", "required": ["answer"],
     "properties": {"answer": {"type": "string", "enum": ["yes", "no", "unsure"]}},
 }
+# Confidence of a statement for each answer to the check. "no" drops it, a doubt
+# is left to the reviewer.
+SUPPORT = {"yes": 1.0, "unsure": 0.5, "no": 0.0}
 
 
 # What the user wrote in one chunk of a transcript, split in passages of
@@ -108,16 +112,10 @@ def _supported_prompt(quote, statement):
             "Does the sentence say what the statement says, without anything added or changed?")
 
 
-def _durable_prompt(statement):
-    return (f"Statement: {json.dumps(statement, ensure_ascii=False)}\n"
-            "Will this statement still be true and useful to know in six months?")
-
-
 # Candidate facts of one passage: [{"text", "quote", "confidence"}]. A quotation
 # that is not in the passage means the model invented it, so it is dropped. So is
 # a statement the model translated: a fact stays in the user's language.
-# Confidence is the share of checks answered "yes"; one "no", or no "yes" at
-# all, drops the statement.
+# The check decides the confidence, see SUPPORT.
 def candidates(shift, passage, outcome):
     found = []
     source = normalize(passage).casefold()
@@ -130,15 +128,11 @@ def candidates(shift, passage, outcome):
         if languages_differ(quote, statement):
             outcome["discarded"] += 1
             continue
-        answers = []
-        for prompt in (_supported_prompt(quote, statement), _durable_prompt(statement)):
-            answers.append(shift.ask(prompt, CHECK)["answer"])
-            if answers[-1] == "no":
-                break
-        if "no" in answers or "yes" not in answers:
+        confidence = SUPPORT[shift.ask(_supported_prompt(quote, statement), CHECK)["answer"]]
+        if not confidence:
             outcome["discarded"] += 1
             continue
-        found.append({"text": statement, "quote": scrub(quote), "confidence": answers.count("yes") / len(answers)})
+        found.append({"text": statement, "quote": scrub(quote), "confidence": confidence})
     return found
 
 

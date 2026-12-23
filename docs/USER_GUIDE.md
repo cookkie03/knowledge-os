@@ -585,10 +585,11 @@ model = "name-of-an-installed-ollama-model"
 # options = { num_ctx = 4096, presence_penalty = 0 }
 ```
 
-**`conflicts` is not recommended yet.** In a test on synthetic facts, no small
-model found enough real conflicts. The question it asks has been changed since, but
-not measured again. The questions behind `facts` have not been measured with a real
-model either: read its proposals with care.
+**Neither task is recommended yet.** The memory Ollama takes grows with each
+question, and the check described below does not count that growth. On synthetic
+texts a 4B model found 14 of 24 real conflicts, with 2 false ones among 36 other
+pairs. For facts, its stored answers give 20 of 30 with the present questions, and
+nothing from the 12 texts without facts.
 
 Set `options` as shown. `num_ctx` limits the memory the model takes for its
 context. Some models come with a `presence_penalty` meant for chat, which pushes
