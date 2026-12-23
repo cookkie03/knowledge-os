@@ -23,8 +23,8 @@ that learns must work without a model.
 | Exact spans in document and chunk | **was missing, added here**: `start` and `end` in the chunk |
 | Preferences, decisions, experiences told apart | **was missing, added here**: the category of the fact |
 | Claims, agent observations and hypotheses told apart | **partly**: only the user's words are read here; what an agent infers is a *candidate* through `remember`; guesses ("forse", "I think") are dropped |
-| Repeated evidence | **partly**: counted on an open proposal; a statement already stored gains nothing |
-| From a stored fact back to its sources | **partly**: fact, event, proposal, evidence; it takes three steps and MCP does not show it |
+| Repeated evidence | **covered** since ADR 21; before, only on an open proposal |
+| From a stored fact back to its sources | **covered** since ADR 21; before, in three steps and not over MCP |
 | Dates of events | **partly**: only written dates ("dal 2026-05-01"); not "da maggio" or "last week" |
 | Entities and relationships | **missing**: needs the tables of ADR 10, issue #37 |
 | Other sources (exported chats, notes) | **missing**: only agent sessions are read |
@@ -64,7 +64,7 @@ same path.
 
 ## What the owner is asked, in order of value
 
-None of this is done here.
+None of this is done here. Points 1 and 2 were approved and are done in ADR 21.
 
 1. **Schema:** a table `fact_sources` (fact, document, chunk, quotation, position, date, proposal). It gives a fact its
    sources directly, lets repeated evidence reach stored facts, and shows what a changed document touches. #44 and #45

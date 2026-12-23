@@ -31,7 +31,7 @@ def test_a_version_1_database_is_upgraded_in_place(tmp_path):
     db.execute("INSERT INTO meta (key, value) VALUES ('keep', 'me')")
     db.close()
     db = open_store(path)
-    assert get_meta(db, "schema_version") == str(SCHEMA_VERSION) == "4"
+    assert get_meta(db, "schema_version") == str(SCHEMA_VERSION) == "5"
     assert get_meta(db, "keep") == "me"
     db.execute("SELECT * FROM jobs")
     db.execute("SELECT * FROM sources")

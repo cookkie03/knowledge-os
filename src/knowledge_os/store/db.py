@@ -24,12 +24,14 @@ import sqlite3
 import urllib.parse
 from pathlib import Path
 
+from . import fact_sources
+
 # Version 2 added the jobs table (ADR 7) and the sources table (ADR 9);
 # version 3 the proposals table and the dates of validity of facts (ADR 11);
-# version 4 the document_links table (issue #39). Every change so far only adds
-# tables or nullable columns, so an older file is upgraded in place by the
-# schema script and _ADDED_COLUMNS.
-SCHEMA_VERSION = 4
+# version 4 the document_links table (issue #39); version 5 the fact_sources table
+# (ADR 21). Every change so far only adds tables or nullable columns, so an older
+# file is upgraded in place by the schema script and _upgrade.
+SCHEMA_VERSION = 5
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (
@@ -208,16 +210,21 @@ def ensure_schema(db):
         run_in_transaction(db, _upgrade)
 
 
-# Add the missing columns and record the version in one transaction. The write
-# lock is held while looking, so two programs opening the same old file at once
-# cannot both add a column.
+# Add the missing columns, create and fill fact_sources, and record the version,
+# all in one transaction: an interruption leaves the older version, and the next
+# opening starts again. The write lock is held while looking, so of two programs
+# opening the same old file at once only the first upgrades it.
 def _upgrade(db):
+    if int(get_meta(db, "schema_version", "0")) >= SCHEMA_VERSION:
+        return
     for table, column, declaration in _ADDED_COLUMNS:
         present = []
         for row in db.execute(f"PRAGMA table_info({table})"):
             present.append(row["name"])
         if column not in present:
             db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {declaration}")
+    db.execute(fact_sources.CREATE_TABLE)
+    fact_sources.fill_from_proposals(db)
     set_meta(db, "schema_version", str(SCHEMA_VERSION))
 
 

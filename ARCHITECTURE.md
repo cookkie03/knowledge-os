@@ -30,7 +30,7 @@ Terms are defined in [docs/GLOSSARY.md](docs/GLOSSARY.md); decisions are in
 | `restore.py`, `purge.py` | `kos restore` (ADR 8); deleting a removed source's documents (`python -m knowledge_os.purge`, ADR 9) |
 | `jobrun.py` | Runs a long command as a recorded job: progress, SIGTERM as cancel (ADR 7) |
 | `background.py` | Room for background work (ADR 13): wait for memory, give way to searches, one heavy model at a time, rest |
-| `store/` | Persistent state: `db.py` (schema, connection, transactions, generation, embedding identity), `documents.py` (documents, chunks, provenance, lexical search), `facts.py` (facts, events, what was known at a past moment), `proposals.py` (proposals table, contested facts), `runs.py` (run status, counts), `vectors.py` (memory-mapped vector snapshot), `jobs.py` (jobs table), `sources.py` (sources table), `links.py` (explicit links between documents and their resolution) |
+| `store/` | Persistent state: `db.py` (schema, connection, transactions, generation, embedding identity), `documents.py` (documents, chunks, provenance, lexical search), `facts.py` (facts, events, what was known at a past moment), `proposals.py` (proposals table, contested facts), `fact_sources.py` (the passages each fact comes from, ADR 21), `runs.py` (run status, counts), `vectors.py` (memory-mapped vector snapshot), `jobs.py` (jobs table), `sources.py` (sources table), `links.py` (explicit links between documents and their resolution) |
 | `embedding.py` | Ollama embedder and the deterministic offline embedder |
 | `scrub.py` | Secret scrubber applied before anything is stored or embedded |
 | `language.py` | Tells Italian from English by common words, to notice a translated statement |
@@ -89,7 +89,9 @@ and stored with a status and, when stated, their dates of validity; every
 transition is appended to `fact_events`. In the same transaction a new fact is
 compared with the live facts of its scope (`resolution.detect`): a conflict opens
 a row in `proposals`, which makes both facts contested, or is settled by the
-automatic rule. `recall` attaches the open conflicts to each fact.
+automatic rule. `recall` attaches the open conflicts to each fact. Accepting a proposed
+fact writes its citations to `fact_sources`; the MCP tools `recall` and `list_facts`
+attach the last five.
 
 **Dreaming** (`kos dream`, after the nightly ingest). Promote candidates with
 enough evidence; compare every fact with events after the checkpoint

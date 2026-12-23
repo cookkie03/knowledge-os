@@ -76,8 +76,11 @@ suggested resolution, never the facts or their contested state.
 
 **Proposed new fact**: a proposal of kind `new-fact`: a statement found
 in the user's words of a new session, by the rules or by the local model, with the
-quotation, its position and the documents it comes from. It becomes a fact only when accepted; the fact's `sourced` event then
-names the proposal.
+quotation, its position and the documents it comes from. It becomes a fact only when
+accepted; the fact's `sourced` event then names the proposal.
+
+**Source of a fact**: a citation in `fact_sources`: the document, the quotation and
+the date. It keeps its own copy, so it stays when the document is deleted (ADR 21).
 
 **Cue**: words that announce a statement worth remembering ("abbiamo deciso", "I
 always use"). The rules propose only sentences that contain one (ADR 20).

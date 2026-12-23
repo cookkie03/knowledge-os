@@ -67,8 +67,13 @@ Run it again whenever you want: it is idempotent.
 To update an existing install:
 
 ```bash
+kos backup
 cd knowledge-os && git pull
 ```
+
+The backup is the way back: an update may upgrade the database the next time any `kos`
+command or timer runs, and an older version then refuses to open it (see section 9,
+"Going back to an older version").
 
 The package is installed in editable mode, so a pull is enough. Re-run
 `./install.sh` only when the dependencies change.
@@ -470,7 +475,7 @@ Agents call the same search through the MCP tools:
 |---|---|
 | `search` | query the index, optionally by source, kind or date |
 | `get_document` | read a whole document, page by page (`offset`, `max_chars`) |
-| `recall` | find the facts relevant to a query and a project |
+| `recall` | find the facts relevant to a query and a project, each with the passages it comes from |
 | `remember` | store a fact (it starts as a candidate unless `confirmed`) |
 | `update_fact` | confirm, retire or supersede a fact |
 | `list_facts`, `list_sources`, `find_duplicates` | inspect |
@@ -593,7 +598,8 @@ kos review reject 7      # never proposed again
 ```
 
 It misses facts you state without such words, so keep using `kos remember` for what
-matters. Sessions from before you turned it on are not read. When 50 proposed facts
+matters. When you say again something already stored, the session is added to the
+sources of that fact. Sessions from before you turned it on are not read. When 50 proposed facts
 are waiting it pauses, and goes on after you have decided on some.
 
 ### Optional: a local model at night
@@ -720,6 +726,13 @@ version or one built with another embedding model. It first writes a safety
 copy `pre-restore-<time>.db` next to the backups, so a restore can be undone
 the same way. Nothing has to be stopped: the MCP server and the dashboard see
 the restored data at once. The dashboard's Jobs section offers the same.
+
+**Going back to an older version.** `kos restore` upgrades what it restores, so it
+cannot do this. Run `kos backup` to keep the newer data, then stop everything that uses the database (`systemctl --user stop
+'kos-*.timer' 'kos-*.service'`, and close the agent sessions), go back to the older
+version of the code, delete `kos.db-wal` and `kos.db-shm` in
+`~/.local/share/knowledge-os/`, and copy the backup taken before the update over
+`kos.db`. What was indexed or remembered since is only in the newer backup. Then start the timers and services again.
 
 **Changing the embedding model.** Edit `[embedding] model` and `dimensions`.
 `kos ingest` then refuses to mix vectors from two models. Run `kos reindex`
