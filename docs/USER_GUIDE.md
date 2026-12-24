@@ -883,6 +883,12 @@ version of the code, delete `kos.db-wal` and `kos.db-shm` in
 `kos ingest` then refuses to mix vectors from two models. Run `kos reindex`
 to embed everything again. If it is interrupted, run it again and it continues.
 
+**Changing the size of the passages.** Edit `[chunking]`. New and changed
+documents use the new sizes; the others keep their passages and stay searchable.
+`kos ingest` and `kos doctor` say so. `kos ingest --force` reads every document
+again, which takes as long as the first time. The notice ends when no document
+is left with the old sizes: those whose original is gone keep them.
+
 ### Running on a small machine
 
 Ingest, capture, reindex and the nightly model questions wait instead of

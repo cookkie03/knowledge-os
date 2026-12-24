@@ -9,6 +9,7 @@ from .. import backups, restore
 from ..agents import integrations
 from ..config import config_path, database_path, load_config
 from ..embedding import EmbeddingError, make_embedder
+from ..ingest import index_format
 from ..ingest.sources import adapter_for, notion
 from ..runtime import attach_sources, open_runtime
 from ..store import runs
@@ -118,6 +119,9 @@ def cmd_doctor(args):
             checks.append(("FAIL", f"index built with {model}; run `kos reindex`"))
         else:
             checks.append(("ok", f"database {database_path(config)}: {totals['documents']} documents, {totals['chunks']} chunks, {totals['live_facts']} facts"))
+        changed = index_format.difference(db, config)
+        if changed:
+            checks.append(("warn", changed))
         if get_meta(db, "reindex_in_progress"):
             checks.append(("FAIL", "an interrupted reindex was detected: run `kos reindex` again"))
         db.close()

@@ -37,7 +37,7 @@ from ..scrub import scrub
 from ..store import documents, runs, vectors
 from ..store.db import MissingVectorError, check_embedding_identity
 from ..text import content_hash
-from . import chunking
+from . import chunking, index_format
 from .links import extract_links
 from .sources import adapter_for, keeps_missing
 from .sources.errors import SourceUnavailable
@@ -326,12 +326,23 @@ def ingest_source(db, embedder, config, source, log, force=False, allow_mass_del
         raise
 
 
+# True when a forced run has cut every document of the index again: each source
+# that has documents was in the run, and none of them kept an older copy.
+def _read_everything(db, results):
+    for row in db.execute("SELECT source, COUNT(*) AS documents FROM documents GROUP BY source"):
+        stats = results.get(row["source"], {"error": "not in this run"})
+        if "error" in stats or stats["added"] + stats["updated"] != row["documents"]:
+            return False
+    return True
+
+
 # Ingest the selected sources (all enabled ones by default). A failing source
 # is reported and the next one still runs; the call returns
 # {source name: stats or {"error": message}}.
 def run(db, embedder, config, names=None, log=print, force=False, allow_mass_delete=False,
         targeted=False, only=None, limit=None, progress=None, background=None):
     check_embedding_identity(db, embedder.model, embedder.dimensions)
+    index_format.check(db, config, log)
     selected = []
     for source in config["sources"]:
         if names:
@@ -377,6 +388,8 @@ def run(db, embedder, config, names=None, log=print, force=False, allow_mass_del
             # source, and not when the embedder gave out: orphans can also be
             # the checkpoint of a long document, which the next run reuses.
             documents.collect_garbage(db)
+        if force and not targeted and limit is None and _read_everything(db, results):
+            index_format.record(db, config)
         vectors.refresh(db, config["data_dir"], embedder.dimensions)
     finally:
         lock.release()

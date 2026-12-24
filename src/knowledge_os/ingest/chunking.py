@@ -17,6 +17,10 @@ Guarantees:
 
 import re
 
+# Raise this when the rules below cut the same text in another way: it is
+# recorded in the index (index_format.py).
+CHUNKING_VERSION = 1
+
 _FENCE = re.compile(r"^\s*(```|~~~)")
 _HEADING = re.compile(r"^#{1,6}\s")
 _SENTENCE_END = re.compile(r"(?<=[.!?])\s+")

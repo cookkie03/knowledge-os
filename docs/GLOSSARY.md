@@ -23,6 +23,9 @@ belong to many documents; every link is kept.
 **Embedding identity**: the model name and vector dimensions the whole index was
 built with. Mixing identities is refused; `kos reindex` changes it.
 
+**Index format**: the chunk sizes, chunking version and header the whole index was
+built with, recorded in `meta.chunking`. A change is reported, not refused.
+
 **Generation**: a counter increased by every committed change to chunks.
 Derived data (the vector snapshot) is valid for exactly one generation.
 
