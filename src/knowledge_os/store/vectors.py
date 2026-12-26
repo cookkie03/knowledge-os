@@ -25,6 +25,7 @@ from pathlib import Path
 
 import numpy as np
 
+from ..shared_files import share
 from .db import generation
 
 # Per-process cache: data dir -> {"generation", "ids", "vectors"}.
@@ -65,6 +66,7 @@ def _export(db, index_dir, target_generation, dimensions):
     index_dir.mkdir(parents=True, exist_ok=True)
     work_dir = Path(tempfile.mkdtemp(prefix="build-", dir=index_dir))
     try:
+        share(work_dir)
         db.execute("BEGIN")
         try:
             count = db.execute("SELECT COUNT(*) FROM chunks").fetchone()[0]
@@ -84,6 +86,8 @@ def _export(db, index_dir, target_generation, dimensions):
         vectors.flush()
         del vectors
         np.save(work_dir / "ids.npy", ids[:row_index])
+        share(work_dir / "ids.npy")
+        share(work_dir / "vectors.npy")
         final_dir = index_dir / f"gen-{target_generation}"
         if final_dir.exists():
             shutil.rmtree(final_dir)
@@ -91,6 +95,7 @@ def _export(db, index_dir, target_generation, dimensions):
         handle, temp_name = tempfile.mkstemp(dir=index_dir, prefix="CURRENT.")
         with os.fdopen(handle, "w", encoding="utf-8") as current:
             current.write(final_dir.name + "\n")
+        share(temp_name)
         os.replace(temp_name, index_dir / "CURRENT")
     except BaseException:
         shutil.rmtree(work_dir, ignore_errors=True)

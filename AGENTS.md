@@ -27,7 +27,7 @@ Put a short comment before each function and class saying why it exists, and doc
 
 ## Non-negotiable safety requirements
 
-- **Atomic writes**: database changes go through `BEGIN IMMEDIATE` transactions; other files are written with `tempfile.mkstemp` and `os.replace`; shared state is guarded with `fcntl.flock`.
+- **Atomic writes**: database changes go through `BEGIN IMMEDIATE` transactions; other files are written with `tempfile.mkstemp` and `os.replace`, and files in the data directory that are not secrets call `shared_files.share` before the rename so a second account keeps access; shared state is guarded with `fcntl.flock`.
 - **Provenance**: deduplication must never lose a source; every document keeps its links to its chunks.
 - **Path validation**: resolve paths before reading or writing; never follow symlinks out of a configured root.
 - **Secrets**: scrub before chunking; never log tokens.

@@ -31,6 +31,8 @@ def _results_summary(results):
     for name, stats in results.items():
         if "error" in stats:
             parts.append(f"{name}: failed: {stats['error']}")
+        elif "skipped" in stats:
+            parts.append(f"{name}: skipped: {stats['skipped']}")
         else:
             parts.append(f"{name}: {stats['added']} added, {stats['updated']} updated, {stats['deleted']} deleted")
     return "; ".join(parts) or "no sources"

@@ -21,6 +21,7 @@ from pathlib import Path
 from ..config import database_path
 from ..ingest import source_types
 from ..ingest.sources import notion
+from ..shared_files import share
 from ..store import jobs as job_rows
 from ..store import sources as rows
 from ..store.db import open_store
@@ -277,6 +278,7 @@ def upload(config, name, filename, stream, length):
                     raise SourceError(400, "the upload ended early")
                 file.write(chunk)
                 remaining -= len(chunk)
+        share(temporary)
         os.replace(temporary, target)
     except BaseException:
         if os.path.exists(temporary):

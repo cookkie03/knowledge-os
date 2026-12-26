@@ -19,6 +19,8 @@ import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
 
+from .shared_files import share
+
 STATUS_FILE = "embedding_status.json"
 
 # A recorded outcome older than this is reported as stale, so the reader
@@ -90,6 +92,7 @@ def _write(path, status):
     try:
         with os.fdopen(handle, "w", encoding="utf-8") as output:
             json.dump(status, output)
+        share(temporary)
         os.replace(temporary, path)
     except BaseException:
         try:
