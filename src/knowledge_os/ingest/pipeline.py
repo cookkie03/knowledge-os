@@ -40,7 +40,7 @@ from ..text import content_hash
 from . import chunking, index_format
 from .links import extract_links
 from .sources import adapter_for, keeps_missing
-from .sources.errors import SourceUnavailable
+from .sources.errors import SourceAbsent, SourceUnavailable
 
 # A document needing at least this many new embeddings is announced in the
 # log before the work starts: on a CPU it can take hours, and the periodic
@@ -378,6 +378,10 @@ def run(db, embedder, config, names=None, log=print, force=False, allow_mass_del
             except (KeyboardInterrupt, Postponed):
                 raise
             except Exception as error:
+                if targeted and isinstance(error, SourceAbsent):
+                    results[source["name"]] = {"skipped": str(error)}
+                    log(f"{source['name']}: skipped: {error}")
+                    continue
                 unfinished = unfinished or isinstance(error, EmbeddingError)
                 results[source["name"]] = {"error": str(error)}
                 log(f"{source['name']}: FAILED: {error}")

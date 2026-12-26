@@ -21,14 +21,18 @@ import sqlite3
 from ...config import expand_path
 from ...text import iso_from_epoch
 from .conversations import transcript_document
+from .errors import SourceAbsent
 
 DEFAULT_PATH = "~/.local/share/opencode/opencode.db"
 
 
 # Open the OpenCode database read-only; a missing file is an error, not an
 # empty source, so a moved database cannot look like "every session deleted".
+# A missing folder means OpenCode was never used by this account.
 def _connect(source):
     path = expand_path(source.get("path") or DEFAULT_PATH)
+    if not path.parent.exists():
+        raise SourceAbsent(f"OpenCode is not installed here: {path.parent} does not exist")
     if not path.exists():
         raise FileNotFoundError(f"OpenCode database not found: {path}")
     return sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=10)

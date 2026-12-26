@@ -8,3 +8,10 @@ class SourceUnavailable(RuntimeError):
     document: every following document would fail the same way. Nothing is
     deleted, and the next run continues where this one stopped.
     """
+
+
+class SourceAbsent(FileNotFoundError):
+    """The program a session source reads is not installed for this account.
+
+    A capture skips the source; a full ingest reports it like any failure.
+    """

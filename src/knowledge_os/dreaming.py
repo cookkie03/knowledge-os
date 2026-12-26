@@ -35,6 +35,7 @@ from pathlib import Path
 
 from . import classifier, extraction, llm, resolution, retain
 from .nightshift import Shift
+from .shared_files import share
 from .store import facts, proposals
 from .store.db import get_meta, run_in_transaction, set_meta
 from .text import now_iso
@@ -52,6 +53,7 @@ def _write_report(path, report):
     try:
         with os.fdopen(handle, "w", encoding="utf-8") as stream:
             json.dump(report, stream, indent=2, ensure_ascii=False)
+        share(partial)
         os.replace(partial, path)
     except BaseException:
         os.unlink(partial)

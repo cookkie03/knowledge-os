@@ -536,3 +536,14 @@ def test_allowed_hosts_must_be_plain_host_names(tmp_path):
         path.write_text(f"[mcp]\nallowed_hosts = [{bad}]\n")
         with pytest.raises(ConfigError):
             load_config(path)
+
+
+def test_cli_capture_skips_a_program_that_is_not_installed_for_this_user(make_runtime, tmp_path, capsys):
+    # A second account sharing the data directory has no OpenCode at all: its
+    # captures must not fail for that. A full ingest still reports it.
+    path = tmp_path / "not-installed" / "opencode.db"
+    make_runtime(f'[[sources]]\nname = "oc"\ntype = "opencode"\npath = "{path}"\n')
+    assert cli.main(["capture"]) == 0
+    assert "oc: skipped" in capsys.readouterr().err
+    assert cli.main(["ingest"]) == 1
+    assert "oc: FAILED" in capsys.readouterr().err
