@@ -18,7 +18,7 @@ import zipfile
 from ...config import expand_path
 from ...text import iso_from_epoch
 from .conversations import render_conversation
-from .memories import claude_memory_refs, pasted_refs
+from .memories import cited_memory_refs, claude_memory_refs, pasted_refs
 
 MAX_MEMBER_BYTES = 512 * 1024 * 1024
 
@@ -159,6 +159,7 @@ def _chatgpt_scan(source, config):
             "fingerprint": _fingerprint([conversation.get("update_time"), conversation.get("current_node")]),
             "conversation": conversation,
         })
+    refs.extend(cited_memory_refs(conversations))
     refs.extend(pasted_refs(expand_path(source["path"])))
     return refs
 
