@@ -99,12 +99,13 @@ def test_claude_export_conversations_projects_memory_design(tmp_path):
     by_uri = {}
     for ref in refs:
         by_uri[ref["uri"]] = claude_adapter.load({}, ref)
-    assert set(by_uri) == {"claude:u1", "claude-project:p1", "claude-design:d1", "claude-memory:acc"}
+    assert set(by_uri) == {"claude:u1", "claude-project:p1", "claude-design:d1", "claude-memory:acc",
+                           "claude-memory:acc:project:p1", "claude-memory:acc:file:/areas/x.md"}
     assert "**User:** Suggest a soup" in by_uri["claude:u1"]["text"]
     assert "Be concise." in by_uri["claude-project:p1"]["text"]
     assert "Chapter one" in by_uri["claude-project:p1"]["text"]
-    memory_text = by_uri["claude-memory:acc"]["text"]
-    assert "Project memory: Thesis" in memory_text and "Likes short answers." in memory_text
+    assert "Likes short answers." in by_uri["claude-memory:acc"]["text"]
+    assert by_uri["claude-memory:acc:project:p1"]["title"] == "Claude memory: project Thesis"
     assert by_uri["claude-design:d1"]["text"].endswith("**User:** Make a logo")
 
 
@@ -489,3 +490,83 @@ def test_notion_call_survives_date_retry_after_and_bad_json(monkeypatch):
     replies.append(_FakeResponse(b"<html>gateway</html>"))
     with pytest.raises(notion.NotionError, match="not valid JSON"):
         notion_api.call("t", "GET", "/x")
+
+
+# ----------------------------------------------- what the services remember
+
+
+def claude_memory_export(root, cards, summary="Talked about soup."):
+    (root / "memories" / "acc").mkdir(parents=True, exist_ok=True)
+    dump(root / "conversations.json", [
+        {"uuid": "u1", "name": "Soup", "summary": summary, "chat_messages": [{"sender": "human", "text": "Soup?"}]},
+        {"uuid": "u2", "name": "Bread", "summary": "", "chat_messages": [{"sender": "human", "text": "Bread?"}]},
+    ])
+    dump(root / "memories" / "acc.json", {"account_uuid": "acc", "conversations_memory": "Likes short answers."})
+    dump(root / "memories" / "acc" / "memory_files.json", {"account_uuid": "acc", "memory_files": cards})
+
+
+def load_all(adapter, path):
+    return {ref["uri"]: adapter.load({}, ref) for ref in adapter.scan({"path": str(path)}, {})}
+
+
+def test_claude_memory_is_one_dated_document_per_card_without_people(tmp_path):
+    claude_memory_export(tmp_path, [
+        {"path": "/topics/cooking.md", "content": "Cooks soup.", "updated_at": "2025-03-04T00:00:00Z"},
+        {"path": "/people/someone.md", "content": "A friend.", "updated_at": "2025-03-04T00:00:00Z"},
+        {"path": "/projects/p9/people/other.md", "content": "A colleague."},
+        {"path": "/topics/empty.md", "content": ""},
+    ])
+    docs = load_all(claude_adapter, tmp_path)
+    memory = {uri for uri, doc in docs.items() if doc["kind"] == "memory"}
+    assert memory == {"claude-memory:acc", "claude-memory:acc:file:/topics/cooking.md"}
+    card = docs["claude-memory:acc:file:/topics/cooking.md"]
+    assert card["title"] == "Claude memory: topics/cooking.md"
+    assert card["updated_at"] == "2025-03-04T00:00:00Z"
+    assert card["meta"] == {"service": "claude", "path": "/topics/cooking.md"}
+
+
+def test_claude_summary_is_labelled_inside_its_conversation(tmp_path):
+    claude_memory_export(tmp_path, [])
+    docs = load_all(claude_adapter, tmp_path)
+    assert docs["claude:u1"]["text"] == (
+        "# Soup\n\n## Summary written by Claude\n\nTalked about soup.\n\n## Conversation\n\n**User:** Soup?")
+    assert docs["claude:u2"]["text"] == "# Bread\n\n**User:** Bread?"
+
+
+def test_claude_reimport_changes_only_what_changed(tmp_path):
+    cards = [{"path": "/a.md", "content": "one"}, {"path": "/b.md", "content": "two"}]
+
+    def fingerprints():
+        return {ref["uri"]: ref["fingerprint"] for ref in claude_adapter.scan({"path": str(tmp_path)}, {})}
+
+    claude_memory_export(tmp_path, cards)
+    first = fingerprints()
+    assert fingerprints() == first
+    cards[1]["content"] = "three"
+    claude_memory_export(tmp_path, cards, summary="Talked about stew.")
+    changed = {uri for uri, value in fingerprints().items() if first[uri] != value}
+    assert changed == {"claude-memory:acc:file:/b.md", "claude:u1"}
+
+
+def test_chatgpt_reads_pasted_memory_next_to_the_export(tmp_path):
+    export = tmp_path / "export"
+    export.mkdir()
+    dump(export / "conversations.json", [])
+    assert load_all(chatgpt_adapter, export) == {}
+    (tmp_path / "chatgpt-memory.md").write_text("Prefers metric units.\n", encoding="utf-8")
+    (tmp_path / "chatgpt-instructions.md").write_text("  \n", encoding="utf-8")
+    docs = load_all(chatgpt_adapter, export)
+    assert list(docs) == ["chatgpt-memory:pasted"]
+    doc = docs["chatgpt-memory:pasted"]
+    assert doc["kind"] == "memory"
+    assert doc["updated_at"]
+    assert doc["text"].endswith("Prefers metric units.")
+
+
+def test_chatgpt_pasted_symlink_is_not_followed(tmp_path):
+    export = tmp_path / "export"
+    export.mkdir()
+    dump(export / "conversations.json", [])
+    (tmp_path / "elsewhere.txt").write_text("private", encoding="utf-8")
+    os.symlink(tmp_path / "elsewhere.txt", tmp_path / "chatgpt-memory.md")
+    assert load_all(chatgpt_adapter, export) == {}

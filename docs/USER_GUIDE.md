@@ -105,7 +105,7 @@ path = "~/Downloads/chatgpt-export"   # the unzipped folder or the .zip
 | Type | Point it at | Notes |
 |---|---|---|
 | `chatgpt-export` | the ChatGPT data export (Settings → Data controls → Export) | archive: deleted chats are kept |
-| `claude-export` | the claude.ai export (Settings → Privacy → Export data) | conversations, projects, memory; archive |
+| `claude-export` | the claude.ai export (Settings → Privacy → Export data) | conversations, projects, [memory](#what-chatgpt-and-claude-remember); archive |
 | `claude-code` | `~/.claude/projects/*/*.jsonl` (default) | Claude Code sessions; archive |
 | `codex` | `~/.codex/sessions/**/rollout-*.jsonl` (default) | Codex sessions, without injected context or sub-agent threads; archive. Codex compresses older ones: install `zstd` to read those too |
 | `opencode` | `~/.local/share/opencode/opencode.db` (default) | OpenCode sessions, read-only; archive |
@@ -128,6 +128,22 @@ Technical folders are always left out, without any setting: `.git`,
 `node_modules`, `venv` and `.venv`, `__pycache__`, caches, trash, and the
 `@eaDir`, `#recycle` and `#snapshot` folders of a NAS. This also holds for
 Notion pages with such a name, which appear when a folder is imported there.
+
+### What ChatGPT and Claude remember
+
+A Claude export brings its memory along: the general summary, one summary per
+project and every memory file become separate documents of kind `memory`, each
+with its path and date. Memory files in a `people` folder, which describe other
+people, are left out. The summary Claude wrote of a conversation is shown at
+the top of that conversation, labelled as such.
+
+A ChatGPT export has no memory in it. To add it, copy the text by hand into
+files next to the export file (the `path` of the source):
+
+- `chatgpt-memory.md`: ChatGPT → Settings → Personalization → Memory
+- `chatgpt-instructions.md`: ChatGPT → Settings → Personalization → Custom instructions
+
+They are read at the next ingest. None of this becomes a fact by itself.
 
 ### Google Drive
 
