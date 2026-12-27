@@ -183,8 +183,8 @@ type = "opencode"
 
 | Source type | Reads | Fingerprint |
 |---|---|---|
-| `chatgpt-export` | `conversations*.json` (sharded or not), current branch of each message tree | `update_time` + `current_node` |
-| `claude-export` | conversations, project instructions and documents, account memory, design chats | `updated_at` + message count |
+| `chatgpt-export` | `conversations*.json` (sharded or not), current branch of each message tree; [memory and instructions pasted by hand](docs/USER_GUIDE.md#what-chatgpt-and-claude-remember) | `update_time` + `current_node` |
+| `claude-export` | conversations with their summaries, project instructions and documents, one document per memory entry, design chats | `updated_at` + message count + summary |
 | `claude-code` | `~/.claude/projects/*/*.jsonl`: prompts and text replies only | size + mtime |
 | `codex` | `~/.codex/sessions/**/rollout-*.jsonl`: prompts and replies, without injected context or sub-agent threads; older ones that Codex compressed (`.jsonl.zst`) need the `zstd` program | size + mtime |
 | `opencode` | `~/.local/share/opencode/opencode.db` (read-only): top-level sessions, prompts and reply text | session update time |

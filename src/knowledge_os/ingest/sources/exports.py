@@ -7,6 +7,7 @@ members are read, with a size cap, so a hostile archive cannot exhaust memory.
 ChatGPT stores each conversation as a tree of messages (edits and
 regenerations create branches). Only the branch that ends at
 ``current_node`` is rendered: it is the conversation as the user last saw it.
+What the services remember about the user is handled in ``memories``.
 """
 
 import hashlib
@@ -17,6 +18,7 @@ import zipfile
 from ...config import expand_path
 from ...text import iso_from_epoch
 from .conversations import render_conversation
+from .memories import claude_memory_refs, pasted_refs
 
 MAX_MEMBER_BYTES = 512 * 1024 * 1024
 
@@ -157,11 +159,14 @@ def _chatgpt_scan(source, config):
             "fingerprint": _fingerprint([conversation.get("update_time"), conversation.get("current_node")]),
             "conversation": conversation,
         })
+    refs.extend(pasted_refs(expand_path(source["path"])))
     return refs
 
 
 # Load one ChatGPT conversation.
 def _chatgpt_load(source, ref):
+    if ref.get("item") == "memory":
+        return ref["document"]
     conversation = ref["conversation"]
     messages = chatgpt_messages(conversation)
     if not messages:
@@ -181,7 +186,8 @@ def _chatgpt_load(source, ref):
 # ----------------------------------------------------------------- Claude
 
 _CLAUDE_PROJECT_FILE = re.compile(r"(^|/)projects/[^/]+\.json$")
-_CLAUDE_MEMORY_FILE = re.compile(r"(^|/)memories/[^/]+\.json$")
+# The memory files sit one folder deeper than the summaries.
+_CLAUDE_MEMORY_FILE = re.compile(r"(^|/)memories/([^/]+/)?[^/]+\.json$")
 _CLAUDE_DESIGN_FILE = re.compile(r"(^|/)design_chats/[^/]+\.json$")
 
 
@@ -234,20 +240,14 @@ def _render_project(project):
     return "\n\n".join(parts)
 
 
-# Render the account memory: the global summary, per-project summaries
-# (titled with the project name when known) and the memory files.
-def _render_memory(memory, project_names):
-    parts = ["# Claude memory"]
-    if memory.get("conversations_memory"):
-        parts.append(memory["conversations_memory"])
-    for project_id, summary in sorted((memory.get("project_memories") or {}).items()):
-        if summary:
-            name = project_names.get(project_id, project_id)
-            parts.append(f"## Project memory: {name}\n\n{summary}")
-    for memory_file in memory.get("memory_files") or []:
-        if memory_file.get("content"):
-            parts.append(f"## Memory file {memory_file.get('path', '')}\n\n{memory_file['content']}")
-    return "\n\n".join(parts)
+# A conversation with the summary claude.ai wrote of it, labelled so that it is
+# never read as something that was said in the chat.
+def _render_claude_conversation(title, summary, messages):
+    if not summary:
+        return render_conversation(title, messages)
+    return "\n\n".join([
+        "# " + title, "## Summary written by Claude", summary, "## Conversation", render_conversation("", messages),
+    ])
 
 
 # Scan a Claude export.
@@ -257,9 +257,14 @@ def _claude_scan(source, config):
         conversation_id = conversation.get("uuid")
         if not conversation_id:
             continue
+        # The summary joins the fingerprint only when there is one, so a
+        # conversation without it is not indexed again.
+        state = [conversation.get("updated_at"), len(conversation.get("chat_messages") or [])]
+        if conversation.get("summary"):
+            state.append(conversation["summary"])
         refs.append({
             "uri": f"claude:{conversation_id}",
-            "fingerprint": _fingerprint([conversation.get("updated_at"), len(conversation.get("chat_messages") or [])]),
+            "fingerprint": _fingerprint(state),
             "item": "conversation",
             "data": conversation,
         })
@@ -291,32 +296,21 @@ def _claude_scan(source, config):
     memories, problems = _json_objects(source["path"], _CLAUDE_MEMORY_FILE)
     refs.extend(problems)
     for memory in memories:
-        account = memory.get("account_uuid") or "account"
-        refs.append({
-            "uri": f"claude-memory:{account}",
-            "fingerprint": _fingerprint(memory),
-            "item": "memory",
-            "data": memory,
-            "project_names": project_names,
-        })
+        refs.extend(claude_memory_refs(memory, project_names))
     return refs
 
 
 # Load one Claude export item.
 def _claude_load(source, ref):
-    data = ref["data"]
     item = ref["item"]
+    if item == "memory":
+        return ref["document"]
+    data = ref["data"]
     if item == "project":
         return {
             "uri": ref["uri"], "title": "Project: " + (data.get("name") or "Untitled"), "kind": "instructions",
             "text": _render_project(data), "created_at": data.get("created_at"),
             "updated_at": data.get("updated_at"), "meta": {"documents": len(data.get("docs") or [])},
-        }
-    if item == "memory":
-        return {
-            "uri": ref["uri"], "title": "Claude memory", "kind": "memory",
-            "text": _render_memory(data, ref.get("project_names") or {}), "created_at": None,
-            "updated_at": None, "meta": {},
         }
     raw_messages = data.get("chat_messages") if item == "conversation" else data.get("messages")
     messages = claude_messages(raw_messages)
@@ -327,7 +321,7 @@ def _claude_load(source, ref):
         "uri": ref["uri"],
         "title": title,
         "kind": "conversation",
-        "text": render_conversation(title, messages),
+        "text": _render_claude_conversation(title, data.get("summary"), messages),
         "created_at": data.get("created_at"),
         "updated_at": data.get("updated_at"),
         "meta": {"messages": len(messages)},
