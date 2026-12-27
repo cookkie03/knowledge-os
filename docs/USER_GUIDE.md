@@ -137,7 +137,10 @@ with its path and date. Memory files in a `people` folder, which describe other
 people, are left out. The summary Claude wrote of a conversation is shown at
 the top of that conversation, labelled as such.
 
-A ChatGPT export has no memory in it. To add it, copy the text by hand into
+A ChatGPT export holds no memory list. It does hold the fragments of memory and
+custom instructions that ChatGPT quoted in its answers: each distinct one becomes
+a document, marked as partial and dated by the last answer that quotes it. For
+the complete text, copy it by hand into
 files next to the export file (the `path` of the source):
 
 - `chatgpt-memory.md`: ChatGPT → Settings → Personalization → Memory

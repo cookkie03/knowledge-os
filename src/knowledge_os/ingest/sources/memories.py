@@ -5,8 +5,9 @@ that names the service it came from. These kinds are never read by the fact
 extraction, which only reads session transcripts: nothing here turns into a
 fact by itself.
 
-Claude's export holds the memory. ChatGPT's export does not, so the user may
-paste it into the files named in ``PASTED_FILES``, next to the export.
+Claude's export holds the memory. ChatGPT's export holds only the fragments that
+an answer cited, so the user may paste the complete text into the files named in
+``PASTED_FILES``, next to the export.
 """
 
 import hashlib
@@ -20,12 +21,24 @@ PEOPLE_FOLDER = "people"
 
 # File next to a ChatGPT export: (uri, document kind, title).
 PASTED_FILES = {
-    "chatgpt-memory.md": ("chatgpt-memory:pasted", "memory", "ChatGPT memory (copied by hand)"),
+    "chatgpt-memory.md": ("chatgpt-memory:pasted", "memory", "ChatGPT memory (copied by hand, full version)"),
     "chatgpt-instructions.md": (
-        "chatgpt-instructions:pasted", "instructions", "ChatGPT custom instructions (copied by hand)",
+        "chatgpt-instructions:pasted", "instructions", "ChatGPT custom instructions (copied by hand, full version)",
     ),
 }
 MAX_PASTED_BYTES = 1024 * 1024
+
+# The citation types of a ChatGPT answer that quote what ChatGPT holds about the
+# user: (uri prefix, document kind, title). Every other type, such as the
+# excerpts of past chats, repeats text that is already indexed.
+CITATION_TYPES = {
+    "general_memory": ("chatgpt-memory:cited", "memory", "ChatGPT memory"),
+    "user_instructions": ("chatgpt-instructions:cited", "instructions", "ChatGPT custom instructions"),
+}
+CITATION_NOTE = (
+    "Fragment quoted by ChatGPT in one of its answers. It is not the complete list and may be out of date. "
+    "The text copied by hand, when present, is the complete version."
+)
 
 
 # One ref that already carries its whole document. The fingerprint covers
@@ -81,6 +94,49 @@ def claude_memory_refs(memory, project_names):
         title = "Claude memory: " + _readable_path(path, project_names)
         refs.append(_ref(f"{base}:file:{path}", "memory", title, content, memory_file.get("updated_at"),
                          {"service": "claude", "path": path}))
+    return refs
+
+
+# The (citation type, text) pairs one ChatGPT message cites. Citations marked as
+# deleted and damaged entries are ignored.
+def _cited_texts(message):
+    entries = (message.get("metadata") or {}).get("conversation_context_citation_metadata")
+    if not isinstance(entries, list):
+        return []
+    found = []
+    for entry in entries:
+        if not isinstance(entry, dict) or entry.get("deleted"):
+            continue
+        citation = entry.get("citation")
+        if not isinstance(citation, dict):
+            continue
+        cited_type = citation.get("conversation_context_type")
+        snippet = citation.get("snippet")
+        if cited_type in CITATION_TYPES and isinstance(snippet, str) and snippet.strip():
+            found.append((cited_type, snippet.strip()))
+    return found
+
+
+# Refs for the memory and instruction fragments quoted in ChatGPT answers, on any
+# branch of a conversation. One document per distinct text, identified by the
+# text itself and dated by the newest answer that quotes it.
+def cited_memory_refs(conversations):
+    newest = {}
+    for conversation in conversations:
+        for node in (conversation.get("mapping") or {}).values():
+            message = node.get("message") or {}
+            for key in _cited_texts(message):
+                when = message.get("create_time") or conversation.get("update_time") or 0
+                newest[key] = max(newest.get(key, 0), when)
+    refs = []
+    for (cited_type, text), when in sorted(newest.items()):
+        prefix, kind, name = CITATION_TYPES[cited_type]
+        digest = hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
+        date = iso_from_epoch(when or None)
+        # The title never holds the text: titles show up in lists and messages.
+        title = f"{name}: cited fragment {digest[:6]}"
+        refs.append(_ref(f"{prefix}:{digest}", kind, title, f"{CITATION_NOTE}\n\n{text}", date,
+                         {"service": "chatgpt", "origin": "citation"}))
     return refs
 
 

@@ -570,3 +570,48 @@ def test_chatgpt_pasted_symlink_is_not_followed(tmp_path):
     (tmp_path / "elsewhere.txt").write_text("private", encoding="utf-8")
     os.symlink(tmp_path / "elsewhere.txt", tmp_path / "chatgpt-memory.md")
     assert load_all(chatgpt_adapter, export) == {}
+
+
+def _cite(conversation, node, cited_type, snippet, when, deleted=False):
+    message = conversation["mapping"][node]["message"]
+    message["create_time"] = when
+    message.setdefault("metadata", {}).setdefault("conversation_context_citation_metadata", []).append(
+        {"deleted": deleted, "citation": {"conversation_context_type": cited_type, "snippet": snippet}}
+    )
+
+
+def test_chatgpt_cited_memory_and_instructions_become_one_document_each(tmp_path):
+    first = chatgpt_conversation("a", "First", [("user", "q"), ("assistant", "a")])
+    second = chatgpt_conversation("b", "Second", [("user", "q"), ("assistant", "a")])
+    _cite(first, "a-1", "general_memory", "Prefers metric units.", 1_700_000_000.0)
+    _cite(second, "b-1", "general_memory", " Prefers metric units. ", 1_800_000_000.0)
+    _cite(second, "b-1", "user_instructions", "Answer briefly.", 1_800_000_000.0)
+    _cite(second, "b-1", "past_conversation", "An old chat.", 1_800_000_000.0)
+    _cite(second, "b-1", None, "Another old chat.", 1_800_000_000.0)
+    _cite(second, "b-1", "general_memory", "Removed by the user.", 1_800_000_000.0, deleted=True)
+    export = tmp_path / "chatgpt.zip"
+    with zipfile.ZipFile(export, "w") as handle:
+        handle.writestr("conversations.json", json.dumps([first, second]))
+    docs = load_all(chatgpt_adapter, export)
+    cited = [doc for uri, doc in docs.items() if ":cited:" in uri]
+    assert sorted(doc["kind"] for doc in cited) == ["instructions", "memory"]
+    memory = next(doc for doc in cited if doc["kind"] == "memory")
+    assert memory["meta"]["service"] == "chatgpt"
+    assert memory["updated_at"].startswith("2027-01-15")
+    assert "Prefers metric units." in memory["text"]
+    assert "not the complete list" in memory["text"]
+    assert "Prefers" not in memory["title"]
+    assert load_all(chatgpt_adapter, export) == docs
+
+
+def test_chatgpt_pasted_instructions_keep_kind_and_file_date(tmp_path):
+    export = tmp_path / "chatgpt.zip"
+    with zipfile.ZipFile(export, "w") as handle:
+        handle.writestr("conversations.json", "[]")
+    pasted = tmp_path / "chatgpt-instructions.md"
+    pasted.write_text("Answer briefly.\n", encoding="utf-8")
+    os.utime(pasted, (1_800_000_000, 1_800_000_000))
+    doc = load_all(chatgpt_adapter, export)["chatgpt-instructions:pasted"]
+    assert doc["kind"] == "instructions"
+    assert doc["meta"]["service"] == "chatgpt"
+    assert doc["updated_at"].startswith("2027-01-15")
