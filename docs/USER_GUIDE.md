@@ -146,13 +146,13 @@ files, next to the export file of that service (the `path` of the source):
 
 | File | Where to copy the text from |
 |---|---|
-| `claude-memory.md` | claude.ai → Settings → Capabilities → Memory: the full text |
-| `claude-preferences.md` | claude.ai → Settings → General → personal preferences (instructions for Claude) |
+| `claude-memory.md` | claude.ai → Settings → Your Claude → Claude's memory → Open (older layout: Settings → Memory) |
+| `claude-preferences.md` | claude.ai → Settings → Your Claude (older layout: Account) → Instructions (older layout: Instructions for Claude) |
 | `claude-style.md` | claude.ai → style menu in the message box: the instructions of your own style |
 | `chatgpt-memory.md` | ChatGPT → Settings → Personalization → Memory |
 | `chatgpt-instructions.md` | ChatGPT → Settings → Personalization → Custom instructions |
-| `chatgpt-projects.md` | ChatGPT → each project → its instructions |
-| `chatgpt-gpts.md` | ChatGPT → each of your GPTs → Edit → Configure → Instructions |
+| `chatgpt-projects.md` | ChatGPT → each project → ••• → Project settings → Instructions |
+| `chatgpt-gpts.md` | Custom GPTs were retired on 2026-12-11 (some Enterprise workspaces: 2027-02-28): use your saved copies, the skill inside the plugin a GPT was migrated to, or the project that replaced it |
 
 Menu names change over time. Each file with text becomes one document at the
 next ingest; put a heading before each project or GPT to tell them apart. Secrets
