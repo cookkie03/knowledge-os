@@ -6,8 +6,8 @@ extraction, which only reads session transcripts: nothing here turns into a
 fact by itself.
 
 Claude's export holds the memory. ChatGPT's export holds only the fragments that
-an answer cited, so the user may paste the complete text into the files named in
-``PASTED_FILES``, next to the export.
+an answer cited. For what an export lacks or holds only in part, the user may
+paste the text into the files named in ``PASTED_FILES``, next to the export.
 """
 
 import hashlib
@@ -19,12 +19,30 @@ from ...text import iso_from_epoch
 # The owner chose not to index them.
 PEOPLE_FOLDER = "people"
 
-# File next to a ChatGPT export: (uri, document kind, title).
+# The files the user may fill by hand next to an export, per service:
+# file name: (uri, document kind, title). The names differ, so both exports may
+# share one folder.
 PASTED_FILES = {
-    "chatgpt-memory.md": ("chatgpt-memory:pasted", "memory", "ChatGPT memory (copied by hand, full version)"),
-    "chatgpt-instructions.md": (
-        "chatgpt-instructions:pasted", "instructions", "ChatGPT custom instructions (copied by hand, full version)",
-    ),
+    "claude": {
+        "claude-memory.md": ("claude-memory:pasted", "memory", "Claude memory (copied by hand, full version)"),
+        "claude-preferences.md": (
+            "claude-instructions:pasted", "instructions", "Claude personal instructions (copied by hand)",
+        ),
+        "claude-style.md": ("claude-style:pasted", "instructions", "Claude writing style (copied by hand)"),
+    },
+    "chatgpt": {
+        "chatgpt-memory.md": ("chatgpt-memory:pasted", "memory", "ChatGPT memory (copied by hand, full version)"),
+        "chatgpt-instructions.md": (
+            "chatgpt-instructions:pasted", "instructions",
+            "ChatGPT custom instructions (copied by hand, full version)",
+        ),
+        "chatgpt-projects.md": (
+            "chatgpt-projects:pasted", "instructions", "ChatGPT project instructions (copied by hand)",
+        ),
+        "chatgpt-gpts.md": (
+            "chatgpt-gpts:pasted", "instructions", "ChatGPT custom GPT instructions (copied by hand)",
+        ),
+    },
 }
 MAX_PASTED_BYTES = 1024 * 1024
 
@@ -140,12 +158,12 @@ def cited_memory_refs(conversations):
     return refs
 
 
-# Refs for the texts the user pasted next to a ChatGPT export. A missing or
-# blank file yields nothing; a symlink is never followed. The date is the one
-# of the file: when the text was collected.
-def pasted_refs(export_path):
+# Refs for the texts the user pasted next to the export of one service
+# ("claude" or "chatgpt"). A missing or blank file yields nothing; a symlink is
+# never followed. The date is the one of the file: when the text was collected.
+def pasted_refs(export_path, service):
     refs = []
-    for filename, (uri, kind, title) in PASTED_FILES.items():
+    for filename, (uri, kind, title) in PASTED_FILES[service].items():
         path = export_path.parent / filename
         if path.is_symlink() or not path.is_file():
             continue
@@ -159,5 +177,5 @@ def pasted_refs(export_path):
             refs.append({"uri": uri, "problem": f"cannot read {filename}: {error.strerror}"})
             continue
         if content:
-            refs.append(_ref(uri, kind, title, content, iso_from_epoch(info.st_mtime), {"service": "chatgpt"}))
+            refs.append(_ref(uri, kind, title, content, iso_from_epoch(info.st_mtime), {"service": service}))
     return refs
