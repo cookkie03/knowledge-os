@@ -615,3 +615,95 @@ def test_chatgpt_pasted_instructions_keep_kind_and_file_date(tmp_path):
     assert doc["kind"] == "instructions"
     assert doc["meta"]["service"] == "chatgpt"
     assert doc["updated_at"].startswith("2027-01-15")
+
+
+# The files the user fills by hand: name -> (uri, kind, title, service).
+PASTED = {
+    "claude-memory.md": ("claude-memory:pasted", "memory", "Claude memory (copied by hand, full version)", "claude"),
+    "claude-preferences.md": (
+        "claude-instructions:pasted", "instructions", "Claude personal instructions (copied by hand)", "claude"),
+    "claude-style.md": ("claude-style:pasted", "instructions", "Claude writing style (copied by hand)", "claude"),
+    "chatgpt-memory.md": (
+        "chatgpt-memory:pasted", "memory", "ChatGPT memory (copied by hand, full version)", "chatgpt"),
+    "chatgpt-instructions.md": (
+        "chatgpt-instructions:pasted", "instructions", "ChatGPT custom instructions (copied by hand, full version)",
+        "chatgpt"),
+    "chatgpt-projects.md": (
+        "chatgpt-projects:pasted", "instructions", "ChatGPT project instructions (copied by hand)", "chatgpt"),
+    "chatgpt-gpts.md": (
+        "chatgpt-gpts:pasted", "instructions", "ChatGPT custom GPT instructions (copied by hand)", "chatgpt"),
+}
+
+
+# Two empty exports in one folder, as in a shared imports folder.
+def empty_exports(folder):
+    paths = {}
+    for service in ("chatgpt", "claude"):
+        paths[service] = folder / f"{service}.zip"
+        with zipfile.ZipFile(paths[service], "w") as handle:
+            handle.writestr("conversations.json", "[]")
+    return paths
+
+
+def test_each_export_reads_only_its_own_pasted_files(tmp_path):
+    exports = empty_exports(tmp_path)
+    for filename in PASTED:
+        (tmp_path / filename).write_text(f"Synthetic text of {filename}.\n", encoding="utf-8")
+        os.utime(tmp_path / filename, (1_800_000_000, 1_800_000_000))
+    for service, adapter in (("chatgpt", chatgpt_adapter), ("claude", claude_adapter)):
+        docs = load_all(adapter, exports[service])
+        expected = {uri: (filename, kind, title) for filename, (uri, kind, title, owner) in PASTED.items()
+                    if owner == service}
+        assert sorted(docs) == sorted(expected)
+        for uri, (filename, kind, title) in expected.items():
+            assert docs[uri]["kind"] == kind
+            assert docs[uri]["title"] == title
+            assert docs[uri]["meta"] == {"service": service}
+            assert docs[uri]["updated_at"].startswith("2027-01-15")
+            assert docs[uri]["text"] == f"# {title}\n\nSynthetic text of {filename}."
+
+
+def test_claude_pasted_files_that_are_missing_blank_linked_or_too_big(tmp_path):
+    export = empty_exports(tmp_path)["claude"]
+    assert load_all(claude_adapter, export) == {}
+    (tmp_path / "claude-memory.md").write_text(" \n\n", encoding="utf-8")
+    (tmp_path / "elsewhere.txt").write_text("synthetic", encoding="utf-8")
+    os.symlink(tmp_path / "elsewhere.txt", tmp_path / "claude-preferences.md")
+    assert claude_adapter.scan({"path": str(export)}, {}) == []
+    (tmp_path / "claude-style.md").write_text("a" * (1024 * 1024 + 1), encoding="utf-8")
+    refs = claude_adapter.scan({"path": str(export)}, {})
+    assert [ref["uri"] for ref in refs] == ["claude-style:pasted"]
+    assert "larger than" in refs[0]["problem"]
+
+
+def test_pasted_files_are_indexed_once_scrubbed_and_make_no_facts(tmp_path, make_runtime):
+    exports = empty_exports(tmp_path)
+    for filename in PASTED:
+        (tmp_path / filename).write_text(f"I always prefer {filename}.\n", encoding="utf-8")
+    # A made-up token, built here so that no scanner reads it as a real one.
+    token = "ghp_" + "a1B2c3D4e5" * 4
+    (tmp_path / "claude-preferences.md").write_text(f"Use the token {token} for builds.\n", encoding="utf-8")
+    rt = make_runtime(f"""
+[[sources]]
+name = "claude"
+type = "claude-export"
+path = "{exports['claude']}"
+
+[[sources]]
+name = "chatgpt"
+type = "chatgpt-export"
+path = "{exports['chatgpt']}"
+""")
+
+    def run():
+        report = pipeline.run(rt["db"], rt["embedder"], rt["config"], log=lambda message: None)
+        return {name: (stats["added"], stats["updated"]) for name, stats in report["sources"].items()}
+
+    assert run() == {"claude": (3, 0), "chatgpt": (4, 0)}
+    assert run() == {"claude": (0, 0), "chatgpt": (0, 0)}
+    (tmp_path / "claude-memory.md").write_text("I now prefer something else.\n", encoding="utf-8")
+    assert run() == {"claude": (0, 1), "chatgpt": (0, 0)}
+    stored = "".join(row[0] for row in rt["db"].execute("SELECT text FROM chunks"))
+    assert "for builds" in stored and token not in stored
+    assert rt["db"].execute("SELECT count(*) FROM facts").fetchone()[0] == 0
+    assert rt["db"].execute("SELECT count(*) FROM proposals").fetchone()[0] == 0

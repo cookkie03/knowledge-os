@@ -160,7 +160,7 @@ def _chatgpt_scan(source, config):
             "conversation": conversation,
         })
     refs.extend(cited_memory_refs(conversations))
-    refs.extend(pasted_refs(expand_path(source["path"])))
+    refs.extend(pasted_refs(expand_path(source["path"]), "chatgpt"))
     return refs
 
 
@@ -298,6 +298,7 @@ def _claude_scan(source, config):
     refs.extend(problems)
     for memory in memories:
         refs.extend(claude_memory_refs(memory, project_names))
+    refs.extend(pasted_refs(expand_path(source["path"]), "claude"))
     return refs
 
 

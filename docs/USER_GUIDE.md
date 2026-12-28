@@ -139,14 +139,26 @@ the top of that conversation, labelled as such.
 
 A ChatGPT export holds no memory list. It does hold the fragments of memory and
 custom instructions that ChatGPT quoted in its answers: each distinct one becomes
-a document, marked as partial and dated by the last answer that quotes it. For
-the complete text, copy it by hand into
-files next to the export file (the `path` of the source):
+a document, marked as partial and dated by the last answer that quotes it.
 
-- `chatgpt-memory.md`: ChatGPT → Settings → Personalization → Memory
-- `chatgpt-instructions.md`: ChatGPT → Settings → Personalization → Custom instructions
+For what an export lacks or holds only in part, copy the text by hand into these
+files, next to the export file of that service (the `path` of the source):
 
-They are read at the next ingest. None of this becomes a fact by itself.
+| File | Where to copy the text from |
+|---|---|
+| `claude-memory.md` | claude.ai → Settings → Capabilities → Memory: the full text |
+| `claude-preferences.md` | claude.ai → Settings → General → personal preferences (instructions for Claude) |
+| `claude-style.md` | claude.ai → style menu in the message box: the instructions of your own style |
+| `chatgpt-memory.md` | ChatGPT → Settings → Personalization → Memory |
+| `chatgpt-instructions.md` | ChatGPT → Settings → Personalization → Custom instructions |
+| `chatgpt-projects.md` | ChatGPT → each project → its instructions |
+| `chatgpt-gpts.md` | ChatGPT → each of your GPTs → Edit → Configure → Instructions |
+
+Menu names change over time. Each file with text becomes one document at the
+next ingest; put a heading before each project or GPT to tell them apart. Secrets
+are redacted as in any other document, and none of this becomes a fact by itself.
+An empty file adds nothing; emptying a file does not remove a document that was
+already indexed, since exports are archive sources.
 
 ### Google Drive
 
