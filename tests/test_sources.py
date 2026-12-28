@@ -697,7 +697,7 @@ path = "{exports['chatgpt']}"
 
     def run():
         report = pipeline.run(rt["db"], rt["embedder"], rt["config"], log=lambda message: None)
-        return {name: (stats["added"], stats["updated"]) for name, stats in report["sources"].items()}
+        return {name: (stats["added"], stats["updated"]) for name, stats in report.items()}
 
     assert run() == {"claude": (3, 0), "chatgpt": (4, 0)}
     assert run() == {"claude": (0, 0), "chatgpt": (0, 0)}
